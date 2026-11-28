@@ -1,30 +1,28 @@
 import {
-  LayoutDashboard, Receipt, Wallet, PhoneCall,
-  CalendarCheck, ListOrdered, Users, Stethoscope, UserCog,
+  LayoutDashboard, Receipt, Wallet,
+  Users, UserCog, CalendarClock,
 } from 'lucide-react';
-import { RoleLayout, type NavSection } from '../auth/RoleLayout';
+import { RoleLayout, type NavItem, type NavSection } from '../auth/RoleLayout';
 
-const topItems = [
+// Kassir — moliya roli. Sidebar admin paneldagi imkoniyatlardan foydalanib
+// bitta tekis ro'yxatda, foydalanuvchi so'ragan aniq tartibda chiqadi.
+// Hodimlar bo'limi admin panelning hisoblash usullaridan (shared store) foydalanadi,
+// shuning uchun dashboard/admin bilan sinxron ishlaydi.
+const topItems: NavItem[] = [
   { to: '/cashier', end: true, icon: LayoutDashboard, label: 'Dashboard' },
-  { to: '/cashier/kassa', icon: Receipt, label: 'Kassa' },
   { to: '/cashier/finance', icon: Wallet, label: 'Moliya' },
-  { to: '/cashier/call-center', icon: PhoneCall, label: 'Call markaz' },
+  { to: '/cashier/kassa', icon: Receipt, label: 'Kassa' },
+  { to: '/cashier/patients', icon: Users, label: 'Bemorlar' },
+  // Barcha hodimlar ro'yxati (shifokorlar + boshqa hodimlar bitta ro'yxatda)
+  { to: '/cashier/staff', icon: UserCog, label: 'Hodimlar' },
+  // Daromad: barcha hodimlarning daromadi bitta jadvalda (admin hisoblash usuli)
+  { to: '/cashier/payroll', icon: Wallet, label: 'Hodimlar daromadi' },
+  // Davomat: barcha hodimlarning davomati (belgilash imkoni bilan)
+  { to: '/cashier/attendance', icon: CalendarClock, label: 'Hodimlar davomati' },
 ];
 
-const sections: NavSection[] = [
-  { key: 'bemorlar', label: 'Qabul va Bemorlar', items: [
-    { to: '/cashier/appointments', icon: CalendarCheck, label: 'Qabullar' },
-    { to: '/cashier/queue', icon: ListOrdered, label: 'Navbat' },
-    { to: '/cashier/patients', icon: Users, label: 'Bemorlar' },
-  ]},
-  { key: 'hr', label: 'Hodimlar bo‘limi', items: [
-    { to: '/cashier/staff', icon: Stethoscope, label: 'Shifokorlar' },
-    { to: '/cashier/workers', icon: UserCog, label: 'Hodimlar' },
-    { to: '/cashier/attendance', icon: CalendarCheck, label: 'Davomat' },
-    { to: '/cashier/payroll', icon: Wallet, label: 'Oylik maosh va ulushlar' },
-  ]},
-];
+const sections: NavSection[] = [];
 
 export function CashierLayout() {
-  return <RoleLayout brandSub="Kassa / Buxgalteriya" topItems={topItems} sections={sections} />;
+  return <RoleLayout brandSub="Kassa / Moliya" topItems={topItems} sections={sections} />;
 }

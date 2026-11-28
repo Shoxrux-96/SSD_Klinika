@@ -1,5 +1,6 @@
 // Tibbiy texnik buyurtmalar — /api/tech-orders jadvaliga yoziladi.
 import { useEffect, useSyncExternalStore } from 'react';
+import { registerRefetcher } from './realtime';
 
 export type TechOrder = {
   id: string;
@@ -57,6 +58,9 @@ async function hydrate() {
     emit();
   } catch (e) { console.error('tech-orders hydrate failed', e); }
 }
+
+// Real-time: texnik buyurtmalarni majburiy qayta yuklaymiz.
+registerRefetcher(() => { hydrated = false; hydrate().catch(() => {}); });
 
 export function useTechOrders() {
   useEffect(() => { hydrate(); }, []);

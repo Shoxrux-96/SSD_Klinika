@@ -47,11 +47,13 @@ export function verifyPassword(password: string, stored: string): boolean {
 const ROLE_HOME: Record<string, string> = {
   admin: "/admin",
   shifokor: "/clinic",
+  stomatolog: "/clinic",
   laborant: "/clinic",
   registrator: "/reception",
   kassir: "/cashier",
-  buxgalter: "/cashier",
-  oddiy: "/no-access",
+  hamshira: "/clinic",
+  texnik: "/admin/tech-works",
+  hodim: "/no-access",
 };
 
 // Zod sxemalari — inputni qattiq validatsiya qilib SQLi/injectionni butunlay yopadi
@@ -139,7 +141,7 @@ router.post("/auth/login", loginLimiter, async (req, res) => {
     id: sessionId,
     employeeId: row.id,
     username: row.username ?? username,
-    role: row.role ?? "oddiy",
+    role: row.role ?? "hodim",
     ip,
     userAgent: ua,
     createdAt: now,

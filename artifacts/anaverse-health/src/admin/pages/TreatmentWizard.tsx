@@ -1,14 +1,31 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, Save, Search, X } from 'lucide-react';
-import { useQueue, usePatients, useServices, useServiceCategories, useEmployees } from '../store';
-import { addTreatment, updateTreatment, type AdmissionTests, type TechOrderItem, type Treatment, type TreatmentStatus } from '../clinicalData';
+import { useQueue, usePatients, useServices, useServiceCategories, useEmployees, useAssignments } from '../store';
+import { addTreatment, updateTreatment, type AdmissionTests, type TechOrderItem, type TechStaffItem, type Treatment, type TreatmentStatus } from '../clinicalData';
+import { addTechOrder } from '../techOrdersStore';
 import { useTechProducts } from '../techStore';
+import { useTechJobs } from '../techJobsStore';
+import { getTeethByDentition } from '../dental3d/dentalData';
+import type { CustomGlbRegistry } from '../dental3d/glbPipeline';
+import type { DentitionMode, FdiToothId, GingivaMode, JawVisibilityMode } from '../dental3d/types';
+import { useAuth, getAuthToken } from '../../auth/AuthContext';
+import { CalendarField } from '../../components/ui/CalendarField';
+
+// 3D tish maketi — og'ir three.js modullari faqat tish kartasi qadami ochilganda yuklanadi.
+const DentalArchViewport = lazy(() => import('../dental3d/components/DentalArchViewport').then((m) => ({ default: m.DentalArchViewport })));
+const FdiToothChart = lazy(() => import('../dental3d/components/FdiToothChart').then((m) => ({ default: m.FdiToothChart })));
+const ToothInspectorViewport = lazy(() => import('../dental3d/components/ToothInspectorViewport').then((m) => ({ default: m.ToothInspectorViewport })));
+
+function ViewerFallback({ label, height }: { label: string; height: string }) {
+  return <div className="tw-3d-fallback" style={{ height }}>{label}</div>;
+}
 
 type Props = {
   onClose: () => void;
   existing?: Treatment;
   initialPatient?: string;      // navbatdan avto-tanlangan bemor
   initialDoctor?: string;       // joriy shifokorni majburlash
+  asPage?: boolean;             // modal emas — to'liq sahifa ko'rinishida (stomatolog)
   onSaved?: (info: { patient: string; doctor: string; status: TreatmentStatus }) => void;
 };
 
@@ -21,15 +38,19 @@ function todayISO(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-export function TreatmentWizard({ onClose, existing, initialPatient, initialDoctor, onSaved }: Props) {
+export function TreatmentWizard({ onClose, existing, initialPatient, initialDoctor, asPage, onSaved }: Props) {
   const queue = useQueue();
   const patients = usePatients();
   const services = useServices();
   const categories = useServiceCategories();
   const employees = useEmployees();
+  const assignments = useAssignments();
   const techProducts = useTechProducts();
+  const techJobs = useTechJobs();
+  const { user } = useAuth();
 
-  type Step = 1 | 2 | 3 | 4 | 5;
+  type Step = 1 | 2 | 3 | 4 | 5 | 6;
+  type Phase = 'patient' | 'complaints' | 'teeth' | 'services' | 'plan' | 'bayonnoma';
   const [step, setStep] = useState<Step>(1);
 
   // Step 1: patient + date + doctor
@@ -37,6 +58,15 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
   const [patient, setPatient] = useState(existing?.patient ?? initialPatient ?? '');
   const [date, setDate] = useState<string>(existing?.date ?? todayISO());
   const [doctor, setDoctor] = useState(existing?.doctor ?? initialDoctor ?? '');
+
+  // Forma turi (5 qadamli shifokor ↔ 6 qadamli stomatolog tish kartasi) — SHIFOKOR roliga qarab.
+  // Klinika shifokori o'zi uchun yaratsa — o'z roli; admin/registrator boshqa shifokor uchun
+  // yaratsa (yoki tahrirlasa) — tanlangan shifokorning roli bo'yicha aniqlanadi.
+  const selectedDoctorEmp = useMemo(() => employees.find((e) => e.fullName === doctor), [employees, doctor]);
+  const effectiveRole = (user?.role === 'shifokor' || user?.role === 'stomatolog' || user?.role === 'laborant')
+    ? user?.role
+    : (selectedDoctorEmp?.role ?? user?.role);
+  const isStomatolog = effectiveRole === 'stomatolog';
 
   // Agar initialPatient berilgan bo'lsa — navbatdagi ma'lumotlardan avto to'ldirish
   useEffect(() => {
@@ -55,6 +85,13 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
     return all.filter((n) => n.toLowerCase().includes(needle)).slice(0, 15);
   }, [patientQ, queue, patients]);
 
+  // Tanlangan bemor yozuvi — bayonnoma ma'lumotlari shu yerdan avtomatik to'ladi
+  const selPatient = useMemo(
+    () => patients.find((p) => p.fullName === patient)
+      ?? (existing?.patientId ? patients.find((p) => p.id === existing.patientId) : undefined),
+    [patients, patient, existing],
+  );
+
   function pickPatient(name: string) {
     setPatient(name);
     setPatientQ(name);
@@ -64,6 +101,9 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
       const added = new Date(inQueue.addedAt);
       setDate(`${added.getFullYear()}-${String(added.getMonth() + 1).padStart(2, '0')}-${String(added.getDate()).padStart(2, '0')}`);
     }
+    // Bemorning ish joyi bayonnomaga kerak — agar bemor yozuvida bo'lsa, avto to'ldiramiz
+    const p = patients.find((x) => x.fullName === name);
+    if (p && !workplace && (p as any).workplace) setWorkplace((p as any).workplace);
   }
 
   // Step 2: complaints + diagnosis (003 form)
@@ -76,6 +116,13 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
     const nameSet = new Set(existing.services);
     return services.filter((s) => nameSet.has(s.name)).map((s) => s.id);
   });
+  const [serviceQuery, setServiceQuery] = useState('');
+  // Qidiruv paytida xizmatni bosish: tanlaydi va keyingi qadamga o'tadi
+  function pickServiceAndNext(id: string) {
+    setSelectedServiceIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    setServiceQuery('');
+    setStep(4);
+  }
   function toggleService(id: string) {
     setSelectedServiceIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
@@ -96,13 +143,95 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
   }, [categories]);
   const servicesByCategory = useMemo(() => {
     const groups = new Map<string, typeof services>();
-    services.filter((s) => !s.archived).forEach((s) => {
+    const q = serviceQuery.trim().toLowerCase();
+    services.filter((s) => !s.archived && (!q || s.name.toLowerCase().includes(q))).forEach((s) => {
       const key = s.categoryId;
       if (!groups.has(key)) groups.set(key, [] as typeof services);
       groups.get(key)!.push(s);
     });
     return Array.from(groups.entries());
-  }, [services]);
+  }, [services, serviceQuery]);
+
+  // --- Stomatolog tish kartasi qadami uchun ---
+  // Tanlangan tishlar (FDI raqamlari) + tishlar chizmasining turi (katta/sut tishlari).
+  const [dentition, setDentition] = useState<DentitionMode>('adult');
+  const [selectedTeeth, setSelectedTeeth] = useState<string[]>(() => {
+    const t = existing?.teeth;
+    return Array.isArray(t) ? t.map(String) : [];
+  });
+  function toggleTooth(fdi: string) {
+    setSelectedTeeth((prev) => (prev.includes(fdi) ? prev.filter((x) => x !== fdi) : [...prev, fdi]));
+  }
+  const teethRows = useMemo(() => {
+    const list = getTeethByDentition(dentition);
+    const byQuad: Record<number, { fdi: string; label: string }[]> = {};
+    for (const t of list) {
+      (byQuad[t.quadrant] ??= []).push({ fdi: String(t.fdi), label: t.uzShortName });
+    }
+    return byQuad;
+  }, [dentition]);
+
+  // --- 3D tish maketi holati (DentalChart bilan bir xil) ---
+  const [selectedFdi, setSelectedFdi] = useState<FdiToothId>(16);
+  const [hoveredFdi, setHoveredFdi] = useState<FdiToothId | null>(null);
+  const [jawVisibility, setJawVisibility] = useState<JawVisibilityMode>('both');
+  const [gingivaMode, setGingivaMode] = useState<GingivaMode>('clinical');
+  const [jawSeparation, setJawSeparation] = useState(0.34);
+  const [customGlbRegistry, setCustomGlbRegistry] = useState<CustomGlbRegistry>({});
+  const isChildTooth = (fdi: number) => fdi >= 51;
+  const batchSelectedFdi = useMemo(() => new Set(selectedTeeth.map(Number)), [selectedTeeth]);
+
+  // Bemorning mavjud tish yozuvlari (3D kartada "tashxis qo'yilgan" belgisi uchun)
+  const [dentalRows, setDentalRows] = useState<{ tooth: string; condition: string }[]>([]);
+  const resolvedPatientForChart = useMemo(
+    () => patients.find((p) => p.fullName === patient) ?? (existing?.patientId ? { id: existing.patientId } as any : null),
+    [patients, patient, existing],
+  );
+  useEffect(() => {
+    const pid = resolvedPatientForChart?.id;
+    if (!isStomatolog || !pid) { setDentalRows([]); return; }
+    const tok = getAuthToken();
+    fetch(`/api/dental-chart/${pid}`, { headers: tok ? { Authorization: `Bearer ${tok}` } : {} })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((j) => setDentalRows(Array.isArray(j) ? j : []))
+      .catch(() => setDentalRows([]));
+  }, [isStomatolog, resolvedPatientForChart]);
+  const recordedFdi = useMemo(() => new Set(dentalRows.map((r) => Number(r.tooth))), [dentalRows]);
+  const recordedInfo = useMemo(() => {
+    const out: Record<number, string> = {};
+    for (const r of dentalRows) out[Number(r.tooth)] = r.condition;
+    return out;
+  }, [dentalRows]);
+
+  function handleSelectTooth(fdi: FdiToothId) {
+    setSelectedFdi(fdi);
+    if (dentition !== (isChildTooth(fdi) ? 'child' : 'adult')) setDentition(isChildTooth(fdi) ? 'child' : 'adult');
+    toggleTooth(String(fdi));
+  }
+  function changeDentition(m: DentitionMode) {
+    setDentition(m);
+    setHoveredFdi(null);
+    setSelectedFdi(m === 'child' ? 54 : 16);
+  }
+
+  // Tish kartasida ko'rsatiladigan STOMATOLOG xizmatlari — medical toifadagi (laborant bo'lmagan)
+  // xodimlarga biriktirilgan xizmatlar. DentalChart bilan bir xil mantiq.
+  const stomatologServiceIds = useMemo(() => {
+    const ids = new Set(
+      employees.filter((e) => !e.archived && e.category === 'medical' && e.role !== 'laborant').map((e) => e.id),
+    );
+    const out = new Set<string>();
+    for (const a of assignments) if (ids.has(a.employeeId)) out.add(a.serviceId);
+    return out;
+  }, [employees, assignments]);
+  const stomatologServiceList = useMemo(() => {
+    const q = serviceQuery.trim().toLowerCase();
+    // Agar stomatologga biriktirilgan xizmat bo'lmasa — barcha xizmatlarni ko'rsatamiz (yiqilib qolmaslik uchun).
+    const pool = stomatologServiceIds.size > 0
+      ? services.filter((s) => stomatologServiceIds.has(s.id))
+      : services;
+    return pool.filter((s) => !s.archived && (!q || s.name.toLowerCase().includes(q)));
+  }, [services, serviceQuery, stomatologServiceIds]);
 
   // Step 4: plans + advice + tech order
   const [examPlan, setExamPlan] = useState(existing?.examPlan ?? '');
@@ -111,6 +240,8 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
   const [doctorNote, setDoctorNote] = useState(existing?.doctorNote ?? '');
   const [techEnabled, setTechEnabled] = useState(existing?.techOrderEnabled ?? false);
   const [techItems, setTechItems] = useState<TechOrderItem[]>(existing?.techOrderItems ?? []);
+  const [techStaff, setTechStaff] = useState<TechStaffItem[]>(existing?.techStaffItems ?? []);
+  const [productQuery, setProductQuery] = useState('');
 
   // Step 5: 003 form extras
   const [admissionTime, setAdmissionTime] = useState(existing?.admissionTime ?? '');
@@ -126,6 +257,8 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
   const [weight, setWeight] = useState(existing?.weight ?? '');
   const [temperature, setTemperature] = useState(existing?.temperature ?? '');
   const [workplace, setWorkplace] = useState(existing?.workplace ?? '');
+  const [disabilityType, setDisabilityType] = useState(existing?.disabilityType ?? '');
+  const [warVeteran, setWarVeteran] = useState(existing?.warVeteran ?? '');
   const [transport, setTransport] = useState(existing?.transport ?? '');
   const [timeSinceOnset, setTimeSinceOnset] = useState(existing?.timeSinceOnset ?? '');
   const [complication, setComplication] = useState(existing?.complication ?? '');
@@ -170,6 +303,41 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
     [techItems, techProductPrice],
   );
 
+  // Mahsulot qidiruvi
+  const filteredProducts = useMemo(() => {
+    const q = productQuery.trim().toLowerCase();
+    return q ? techProducts.filter((p) => p.name.toLowerCase().includes(q)) : techProducts;
+  }, [techProducts, productQuery]);
+
+  // Texnik buyurtma: texnik xodimlar va ularning xizmatlari (tech_jobs dan)
+  const technicians = useMemo(
+    () => employees.filter((e) => !e.archived && (e.role === 'texnik' || e.position === 'Texnik xodim')),
+    [employees],
+  );
+  const servicesByTech = useMemo(() => {
+    const m = new Map<string, { service: string; amount: number }[]>();
+    for (const j of techJobs) {
+      const list = m.get(j.employeeId) ?? [];
+      if (!list.some((x) => x.service === j.serviceName)) list.push({ service: j.serviceName, amount: j.amount });
+      m.set(j.employeeId, list);
+    }
+    return m;
+  }, [techJobs]);
+  const [staffPick, setStaffPick] = useState('');
+  const pickedServices = staffPick ? (servicesByTech.get(staffPick) ?? []) : [];
+  const pickedTech = technicians.find((t) => t.id === staffPick);
+  function toggleTechStaff(employeeId: string, technician: string, service: string, amount: number) {
+    setTechStaff((prev) => {
+      const found = prev.find((x) => x.employeeId === employeeId && x.service === service);
+      if (found) return prev.filter((x) => !(x.employeeId === employeeId && x.service === service));
+      return [...prev, { employeeId, technician, service, amount }];
+    });
+  }
+  const techStaffTotal = useMemo(() => techStaff.reduce((s, x) => s + (x.amount || 0), 0), [techStaff]);
+  // Bemor to'laydigan jami = xizmatlar + texnik mahsulot + texnik buyurtma
+  const techTotal = techEnabled ? techOrderTotal + techStaffTotal : 0;
+  const grandTotal = totalAmount + techTotal;
+
   // Doctor list for the dropdown when queue doesn't provide one
   const doctorEmployees = useMemo(
     () => employees.filter((e) => e.category === 'medical' && !e.archived),
@@ -181,15 +349,60 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
   const canNext2 = diagnosis.trim().length > 0;
   const canNext3 = selectedServices.length > 0;
 
+  // Qadamlar ketma-ketligi — rolga qarab.
+  // Stomatolog: Bemor → Shikoyat → 3D Tish kartasi → Xizmatlar → Reja → Tibbiy bayonnoma (6 ta).
+  // Boshqa shifokorlar: Bemor → Shikoyat → Xizmatlar → Reja → Tibbiy bayonnoma (5 ta).
+  const stepDefs: { key: Phase; t: string }[] = isStomatolog
+    ? [
+        { key: 'patient', t: 'Bemor va sana' },
+        { key: 'complaints', t: 'Shikoyat va tashxis' },
+        { key: 'teeth', t: '3D Tish kartasi' },
+        { key: 'services', t: 'Xizmatlar' },
+        { key: 'plan', t: 'Reja va maslahatlar' },
+        { key: 'bayonnoma', t: 'Tibbiy bayonnoma' },
+      ]
+    : [
+        { key: 'patient', t: 'Bemor va sana' },
+        { key: 'complaints', t: 'Shikoyat va tashxis' },
+        { key: 'services', t: 'Xizmatlar' },
+        { key: 'plan', t: 'Reja va maslahatlar' },
+        { key: 'bayonnoma', t: 'Tibbiy bayonnoma' },
+      ];
+  const lastStep = stepDefs.length;
+  const phase: Phase | undefined = stepDefs[step - 1]?.key;
+
+  // Stomatolog: tanlangan tishlar + xizmatlarni bemor tish kartasiga ham yozamiz (best-effort).
+  async function saveTeethToDentalChart(patientId?: string, patientJshshir?: string) {
+    if (!isStomatolog || !patientId || selectedTeeth.length === 0) return;
+    try {
+      const tok = getAuthToken();
+      await fetch(`/api/dental-chart/${patientId}/batch`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...(tok ? { Authorization: `Bearer ${tok}` } : {}) },
+        body: JSON.stringify({
+          teeth: selectedTeeth,
+          condition: (diagnosis || 'Davolash').trim(),
+          procedure: selectedServices.map((s) => s.name).join('; '),
+          notes: doctorNote.trim() || null,
+          date,
+          patientJshshir,
+        }),
+      });
+    } catch { /* tish kartasi yozuvi ixtiyoriy — davolash baribir saqlandi */ }
+  }
+
   function handleSave() {
     const serviceNames = selectedServices.map((s) => s.name);
     // Bemorni ismi bo'yicha topamiz — UUID va jshshir kartaga biriktiriladi
     const selectedPatient = patients.find((p) => p.fullName === patient);
     const normalizeJshshir = (v?: string) => (v ?? '').replace(/\s+/g, '').toUpperCase();
+    const resolvedPatientId = selectedPatient?.id ?? existing?.patientId;
+    const resolvedJshshir = normalizeJshshir(selectedPatient?.jshshir) || existing?.patientJshshir;
     const payload = {
       patient,
-      patientId: selectedPatient?.id ?? existing?.patientId,
-      patientJshshir: normalizeJshshir(selectedPatient?.jshshir) || existing?.patientJshshir,
+      patientId: resolvedPatientId,
+      patientJshshir: resolvedJshshir,
+      teeth: selectedTeeth,
       diagnosis,
       service: serviceNames[0],
       services: serviceNames,
@@ -202,6 +415,7 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
       doctorNote,
       techOrderEnabled: techEnabled,
       techOrderItems: techEnabled ? techItems : [],
+      techStaffItems: techEnabled ? techStaff : [],
       doctor,
       date,
       admissionTime,
@@ -217,6 +431,8 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
       weight,
       temperature,
       workplace,
+      disabilityType,
+      warVeteran,
       transport,
       timeSinceOnset,
       complication,
@@ -238,12 +454,34 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
       pathDxComorbid,
       pathologistName,
     };
-    if (existing) {
-      if (isLocked) { onClose(); return; }
-      updateTreatment(existing.id, { ...payload, status });
-    } else {
-      addTreatment({ ...payload, status });
-    }
+    const savePromise = existing
+      ? (isLocked ? Promise.resolve(undefined) : updateTreatment(existing.id, { ...payload, status }))
+      : addTreatment({ ...payload, status });
+    // Texnik buyurtmalarni /api/tech-orders jadvaliga yozish — stomatolog "Yo'naltirgan buyurtmalar" sahifasida ko'rinadi.
+    void Promise.resolve(savePromise).then(async () => {
+      if (!techEnabled || techItems.length === 0) return;
+      const doc = employees.find((e) => e.fullName === doctor || e.id === doctor);
+      const doctorId = doc?.id ?? '';
+      if (!doctorId) return;
+      const treatmentId = existing?.id;
+      for (const it of techItems) {
+        const unitPrice = techProductPrice.get(it.name) ?? 0;
+        if (!it.name || it.qty <= 0 || unitPrice <= 0) continue;
+        try {
+          await addTechOrder({
+            doctorId,
+            patientId: resolvedPatientId,
+            date,
+            productName: it.name,
+            qty: it.qty,
+            unitPrice,
+            note: treatmentId ? `treatmentId:${treatmentId}` : undefined,
+          });
+        } catch (e) { console.warn('tech-order yozishda xatolik', e); }
+      }
+    });
+    // Tish kartasiga yozish — davolash saqlangandan keyin (bloklamaydi).
+    void saveTeethToDentalChart(resolvedPatientId, resolvedJshshir);
     onSaved?.({ patient, doctor, status });
     onClose();
   }
@@ -256,29 +494,27 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
   }, [onClose]);
 
   return (
-    <div className="appt-modal-backdrop" onClick={onClose}>
-      <div className="tw-modal" onClick={(e) => e.stopPropagation()}>
+    <div className={asPage ? 'tw-page' : 'tw-fullscreen'}>
+      <style>{stomDentalCss}</style>
+      <div className={asPage ? 'tw-modal tw-modal-page' : 'tw-modal tw-modal-fullscreen'}>
         <div className="tw-head">
           <h2>{existing ? (isLocked ? 'Davolash (yakunlangan — tahrirlab bo\'lmaydi)' : 'Davolashni tahrirlash') : 'Yangi davolash'}</h2>
           <button className="admin-icon-btn sm" onClick={onClose} aria-label="Yopish"><X size={16} /></button>
         </div>
 
-        <ol className="tw-steps tw-steps-5">
-          {[
-            { n: 1, t: 'Bemor va sana' },
-            { n: 2, t: 'Shikoyat va tashxis' },
-            { n: 3, t: 'Xizmatlar' },
-            { n: 4, t: 'Reja va maslahatlar' },
-            { n: 5, t: '003 forma — qo\'shimcha' },
-          ].map((s) => (
-            <li
-              key={s.n}
-              className={'tw-step' + (step === (s.n as Step) ? ' is-active' : '') + (step > s.n ? ' is-done' : '')}
-            >
-              <span className="tw-step-num">{step > s.n ? <Check size={13} /> : s.n}</span>
-              <span className="tw-step-title">{s.t}</span>
-            </li>
-          ))}
+        <ol className={'tw-steps tw-steps-' + stepDefs.length}>
+          {stepDefs.map((s, i) => {
+            const n = i + 1;
+            return (
+              <li
+                key={s.key}
+                className={'tw-step' + (step === (n as Step) ? ' is-active' : '') + (step > n ? ' is-done' : '')}
+              >
+                <span className="tw-step-num">{step > n ? <Check size={13} /> : n}</span>
+                <span className="tw-step-title">{s.t}</span>
+              </li>
+            );
+          })}
         </ol>
 
         <div className="tw-body">
@@ -288,7 +524,7 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
             </div>
           )}
           <fieldset disabled={isLocked} style={{ border: 0, padding: 0, margin: 0 }}>
-          {step === 1 && (
+          {phase === 'patient' && (
             <div className="tw-pane">
               <h3>1-qadam: Bemor va sana</h3>
               <div className="tw-patient-search">
@@ -325,7 +561,7 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
                 </label>
                 <label className="tw-label">
                   <span>Sana</span>
-                  <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+                  <CalendarField value={date} onChange={setDate} />
                 </label>
               </div>
               {patient && queue.some((q) => q.patient === patient) && (
@@ -333,13 +569,76 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
                   Bemor navbatda topildi — shifokor va sana avtomatik to'ldirildi.
                 </div>
               )}
+
+              {patient && (
+                <div className="tw-card" style={{ marginTop: 12 }}>
+                  <div className="tw-card-head">
+                    <strong>Bemor ma'lumotlari</strong>
+                    <small className="tw-auto" style={{ marginLeft: 8 }}>(bayonnomaga avtomatik yoziladi)</small>
+                  </div>
+                  {selPatient ? (
+                    <>
+                      <div className="appt-modal-row">
+                        <label className="tw-label"><span>F.I.O.</span>
+                          <input type="text" value={selPatient.fullName} readOnly />
+                        </label>
+                        <label className="tw-label"><span>Telefon</span>
+                          <input type="text" value={selPatient.phone || '—'} readOnly />
+                        </label>
+                      </div>
+                      <div className="appt-modal-row">
+                        <label className="tw-label"><span>Jinsi</span>
+                          <input type="text" value={selPatient.gender === 'erkak' ? 'Erkak' : selPatient.gender === 'ayol' ? 'Ayol' : '—'} readOnly />
+                        </label>
+                        <label className="tw-label"><span>Tug'ilgan sana</span>
+                          <input type="text" value={selPatient.birthDate || '—'} readOnly />
+                        </label>
+                      </div>
+                      <label className="tw-label"><span>Doimiy yashash joyi</span>
+                        <input type="text" value={[selPatient.region, selPatient.district, selPatient.address].filter(Boolean).join(', ') || '—'} readOnly />
+                      </label>
+                      <label className="tw-label"><span>5. Ish joyi, kasbi, lavozimi</span>
+                        <input type="text" value={workplace} onChange={(e) => setWorkplace(e.target.value)} placeholder="Bayonnoma uchun — ixtiyoriy" />
+                      </label>
+                      <div className="appt-modal-row">
+                        <label className="tw-label"><span>6. Nogironlikning turi va guruhi</span>
+                          <input type="text" value={disabilityType} onChange={(e) => setDisabilityType(e.target.value)} placeholder="Ixtiyoriy" />
+                        </label>
+                        <label className="tw-label"><span>Urush nogironi</span>
+                          <input type="text" value={warVeteran} onChange={(e) => setWarVeteran(e.target.value)} placeholder="ha / yo'q" />
+                        </label>
+                      </div>
+                      <div className="tw-hint-ok" style={{ marginTop: 4 }}>
+                        Bu ma'lumotlar bemor kartasidan olindi va tibbiy bayonnomada avtomatik ko'rinadi. F.I.O., jinsi, sana va manzilni «Bemorlar» sahifasida o'zgartiriladi.
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="tw-status-warn" style={{ background: '#fff7ed', borderColor: '#fed7aa', color: '#9a3412' }}>
+                        Bu bemor hali «Bemorlar» ro'yxatida yo'q. Saqlashda avtomatik qo'shiladi, F.I.O./jinsi/sana/manzilni keyin to'ldirasiz.
+                      </div>
+                      <label className="tw-label"><span>5. Ish joyi, kasbi, lavozimi</span>
+                        <input type="text" value={workplace} onChange={(e) => setWorkplace(e.target.value)} placeholder="Bayonnoma uchun — ixtiyoriy" />
+                      </label>
+                      <div className="appt-modal-row">
+                        <label className="tw-label"><span>6. Nogironlikning turi va guruhi</span>
+                          <input type="text" value={disabilityType} onChange={(e) => setDisabilityType(e.target.value)} placeholder="Ixtiyoriy" />
+                        </label>
+                        <label className="tw-label"><span>Urush nogironi</span>
+                          <input type="text" value={warVeteran} onChange={(e) => setWarVeteran(e.target.value)} placeholder="ha / yo'q" />
+                        </label>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
-          {step === 2 && (
+          {phase === 'complaints' && (
             <div className="tw-pane">
               <h3>2-qadam: Shikoyat va tashxis</h3>
-              <small className="tw-form-ref">003 forma — bemorning tibbiy baënnomasi uchun</small>
+              <small className="tw-form-ref">Tibbiy bayonnoma — bemorning tibbiy kartasi uchun</small>
               <label className="tw-label">
                 <span>Bemor shikoyati</span>
                 <textarea
@@ -361,13 +660,161 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
             </div>
           )}
 
-          {step === 3 && (
+          {phase === 'teeth' && (
+            <div className="tw-pane">
+              <style>{stomDentalCss}</style>
+              <h3>3-qadam: 3D Tish kartasi</h3>
+              <small className="tw-form-ref">Jag' modelini aylantirib kerakli tishlarni belgilang. Keyingi qadamda xizmatlar tanlanadi.</small>
+
+              {asPage ? (
+                <section className="tc-card tc3d-card tw-3d-card">
+                  <div className="tc-head">
+                    <div>
+                      <h3 style={{ margin: 0 }}>3D tish maketi</h3>
+                      <p>Jag' modelini sichqoncha bilan aylantirib kerakli tishni bosing — har bosish tishni tanlovga qo'shadi yoki olib tashlaydi.</p>
+                    </div>
+                    <div className="tc3d-head-legend">
+                      <span className="tc-legend"><i className="tc-dot tc-dot-sel" /> Tanlangan</span>
+                      <span className="tc-legend"><i className="tc-dot tc-dot-rec" /> Tashxis qo'yilgan</span>
+                      {selectedTeeth.length > 0 && (
+                        <button type="button" className="admin-btn admin-btn-ghost" onClick={() => setSelectedTeeth([])}><X size={13} /> Tozalash</button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="tc3d-workstation">
+                    <div className="tc3d-left">
+                      <div className="tc3d-arch">
+                        <Suspense fallback={<ViewerFallback label="3D jag' modeli yuklanmoqda…" height="100%" />}>
+                          <DentalArchViewport
+                            dentition={dentition} selectedFdi={selectedFdi} hoveredFdi={hoveredFdi}
+                            jawVisibility={jawVisibility} gingivaMode={gingivaMode} jawSeparation={jawSeparation}
+                            customGlbRegistry={customGlbRegistry}
+                            onSelectTooth={handleSelectTooth} onHoverTooth={setHoveredFdi}
+                            onChangeJawVisibility={setJawVisibility} onChangeGingivaMode={setGingivaMode} onChangeJawSeparation={setJawSeparation}
+                          />
+                        </Suspense>
+                      </div>
+                      <div className="tc3d-chart">
+                        <Suspense fallback={<ViewerFallback label="FDI tish kartasi yuklanmoqda…" height="150px" />}>
+                          <FdiToothChart
+                            dentition={dentition} selectedFdi={selectedFdi} hoveredFdi={hoveredFdi}
+                            customGlbRegistry={customGlbRegistry}
+                            recordedFdi={recordedFdi} recordedInfo={recordedInfo} batchSelectedFdi={batchSelectedFdi}
+                            onChangeDentition={changeDentition} onSelectTooth={handleSelectTooth} onHoverTooth={setHoveredFdi}
+                          />
+                        </Suspense>
+                      </div>
+                    </div>
+                    <div className="tc3d-right">
+                      <Suspense fallback={<ViewerFallback label="Tish tekshiruv oynasi yuklanmoqda…" height="100%" />}>
+                        <ToothInspectorViewport
+                          selectedFdi={selectedFdi} customGlbRegistry={customGlbRegistry}
+                          onImportCustomGlb={(fdi, model) => setCustomGlbRegistry((prev) => ({ ...prev, [fdi]: model }))}
+                          onResetCustomGlb={(fdi) => setCustomGlbRegistry((prev) => { const next = { ...prev }; delete next[fdi]; return next; })}
+                        />
+                      </Suspense>
+                    </div>
+                  </div>
+                  {selectedTeeth.length > 0 && (
+                    <div className="std-selected-teeth" style={{ padding: '0 14px 12px' }}>Tanlangan tishlar: <strong>{[...selectedTeeth].sort((a, b) => Number(a) - Number(b)).join(', ')}</strong></div>
+                  )}
+                </section>
+              ) : (
+                <>
+                  <div className="std-dentition">
+                    <button type="button" className={dentition === 'adult' ? 'is-on' : ''} onClick={() => setDentition('adult')}>Katta (doimiy)</button>
+                    <button type="button" className={dentition === 'child' ? 'is-on' : ''} onClick={() => setDentition('child')}>Bola (sut tishlari)</button>
+                    {selectedTeeth.length > 0 && (
+                      <button type="button" className="std-clear" onClick={() => setSelectedTeeth([])}><X size={12} /> Tishlarni tozalash</button>
+                    )}
+                  </div>
+                  <div className="std-chart">
+                    {[[1, 2], [4, 3], [5, 6], [8, 7]].filter(([q]) => teethRows[q]).map((pair, rowIdx) => (
+                      <div className="std-chart-row" key={rowIdx}>
+                        {pair.map((q) => (
+                          <div className={'std-quad std-quad-' + q} key={q}>
+                            {(teethRows[q] ?? []).map((t) => {
+                              const on = selectedTeeth.includes(t.fdi);
+                              return (
+                                <button key={t.fdi} type="button" title={t.label}
+                                  className={'std-tooth' + (on ? ' is-on' : '')}
+                                  onClick={() => toggleTooth(t.fdi)}>
+                                  <span className="std-tooth-fdi">{t.fdi}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                  {selectedTeeth.length > 0 && (
+                    <div className="std-selected-teeth">Tanlangan tishlar: <strong>{[...selectedTeeth].sort((a, b) => Number(a) - Number(b)).join(', ')}</strong></div>
+                  )}
+                </>
+              )}
+
+              {selectedTeeth.length > 0 && (
+                <div className="tw-selected-summary">Tanlangan tishlar: <strong>{[...selectedTeeth].sort((a, b) => Number(a) - Number(b)).join(', ')}</strong></div>
+              )}
+            </div>
+          )}
+
+          {/* Xizmatlar — stomatolog uchun (stomatolog xizmatlari ro'yxati) */}
+          {phase === 'services' && isStomatolog && (
+            <div className="tw-pane">
+              <style>{stomDentalCss}</style>
+              <h3>4-qadam: Xizmatlar</h3>
+              <small className="tw-form-ref">Stomatolog xizmatlarini tanlang. Tanlangan xizmatlar saqlanadi va to'lov uchun kassaga yo'naltiriladi.</small>
+              {selectedTeeth.length > 0 && (
+                <div className="std-selected-teeth" style={{ marginBottom: 8 }}>Tanlangan tishlar: <strong>{[...selectedTeeth].sort((a, b) => Number(a) - Number(b)).join(', ')}</strong></div>
+              )}
+              <div className="tw-patient-search">
+                <Search size={14} />
+                <input type="text" placeholder="Xizmat nomini qidirish..." value={serviceQuery} onChange={(e) => setServiceQuery(e.target.value)} />
+              </div>
+              <div className="std-services">
+                {stomatologServiceList.length === 0 ? (
+                  <div className="tw-empty">{serviceQuery.trim() ? 'Bunday xizmat topilmadi.' : "Xizmatlar ro'yxati bo'sh."}</div>
+                ) : stomatologServiceList.map((s) => {
+                  const active = selectedServiceIds.includes(s.id);
+                  return (
+                    <button key={s.id} type="button"
+                      className={'std-service' + (active ? ' is-on' : '')}
+                      onClick={() => toggleService(s.id)}>
+                      <span className="std-service-name">{s.name}</span>
+                      <span className="std-service-price">{formatSom(s.somValue ?? s.price)}</span>
+                      {active && <Check size={14} className="std-service-check" />}
+                    </button>
+                  );
+                })}
+              </div>
+              {selectedServices.length > 0 && (
+                <div className="tw-selected-summary">
+                  Tanlangan: <strong>{selectedServices.length} ta xizmat</strong> · Kassaga: <strong>{formatSom(totalAmount)}</strong>
+                </div>
+              )}
+            </div>
+          )}
+
+          {phase === 'services' && !isStomatolog && (
             <div className="tw-pane">
               <h3>3-qadam: Xizmatlar</h3>
-              <small className="tw-form-ref">Klinikadagi barcha xizmatlar — keraklisini belgilang</small>
+              <small className="tw-form-ref">Klinikadagi barcha xizmatlar — keraklisini belgilang. Qidiruvda xizmatni bosganingizda u tanlanib, keyingi qadamga o'tiladi.</small>
+              <div className="tw-patient-search">
+                <Search size={14} />
+                <input
+                  type="text"
+                  placeholder="Xizmat nomini yozing..."
+                  value={serviceQuery}
+                  onChange={(e) => setServiceQuery(e.target.value)}
+                />
+              </div>
               <div className="tw-services">
                 {servicesByCategory.length === 0 && (
-                  <div className="tw-empty">Xizmatlar ro'yxati bo'sh.</div>
+                  <div className="tw-empty">
+                    {serviceQuery.trim() ? "Bunday xizmat topilmadi." : "Xizmatlar ro'yxati bo'sh."}
+                  </div>
                 )}
                 {servicesByCategory.map(([catId, items]) => (
                   <div key={catId} className="tw-service-group">
@@ -380,7 +827,7 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
                             key={s.id}
                             type="button"
                             className={'tw-service-item' + (active ? ' is-active' : '')}
-                            onClick={() => toggleService(s.id)}
+                            onClick={() => (serviceQuery.trim() ? pickServiceAndNext(s.id) : toggleService(s.id))}
                           >
                             <div className="tw-service-name">{s.name}</div>
                             <div className="tw-service-price">{formatSom(s.somValue ?? s.price)}</div>
@@ -400,9 +847,9 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
             </div>
           )}
 
-          {step === 4 && (
+          {phase === 'plan' && (
             <div className="tw-pane">
-              <h3>4-qadam: Reja va maslahatlar</h3>
+              <h3>{isStomatolog ? '5' : '4'}-qadam: Reja va maslahatlar</h3>
               <label className="tw-label">
                 <span>Tekshirish rejasi</span>
                 <textarea rows={3} value={examPlan} onChange={(e) => setExamPlan(e.target.value)}
@@ -427,8 +874,8 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
               <div className="tw-card">
                 <div className="tw-card-head">
                   <div>
-                    <strong>Texnik buyurtma</strong>
-                    <small>Zarur asbob/mahsulotlarni belgilang</small>
+                    <strong>Texnik</strong>
+                    <small>Texnik mahsulot va texnik buyurtma (hodim xizmatlari)</small>
                   </div>
                   <label className="tw-switch">
                     <input type="checkbox" checked={techEnabled} onChange={(e) => setTechEnabled(e.target.checked)} />
@@ -436,32 +883,29 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
                   </label>
                 </div>
                 {techEnabled && (
-                  <>
-                    {techProducts.length === 0 ? (
-                      <div className="tw-empty">«Texnik buyurtma» sahifasidan avval mahsulot qo'shing.</div>
-                    ) : (
-                      <div className="tw-tech-list">
-                        {techProducts.map((p) => {
+                  <div className="tw-tech-grid2">
+                    {/* --- Texnik mahsulot --- */}
+                    <div className="tw-tech-col">
+                      <div className="tw-tech-col-head"><strong>Texnik mahsulot</strong>{techItems.length > 0 && <span className="tw-tech-badge">{techItems.length}</span>}</div>
+                      <div className="tw-patient-search">
+                        <Search size={14} />
+                        <input type="text" placeholder="Mahsulotni qidirish..." value={productQuery} onChange={(e) => setProductQuery(e.target.value)} />
+                      </div>
+                      <div className="tw-tech-scroll">
+                        {filteredProducts.length === 0 ? (
+                          <div className="tw-empty">{techProducts.length === 0 ? "«Texnik ishlar → Texnik mahsulot» sahifasidan mahsulot qo'shing." : 'Mahsulot topilmadi.'}</div>
+                        ) : filteredProducts.map((p) => {
                           const sel = techItems.find((t) => t.name === p.name);
                           const lineTotal = sel ? sel.qty * p.salePrice : 0;
                           return (
                             <div key={p.id} className={'tw-tech-item tw-tech-item-wide' + (sel ? ' is-active' : '')}>
                               <label className="tw-tech-check">
                                 <input type="checkbox" checked={!!sel} onChange={() => toggleTechItem(p.name)} />
-                                <span>
-                                  {p.name}
-                                  <small className="tw-tech-price"> — {formatSom(p.salePrice)}</small>
-                                </span>
+                                <span>{p.name}<small className="tw-tech-price"> — {formatSom(p.salePrice)}</small></span>
                               </label>
                               {sel && (
                                 <>
-                                  <input
-                                    type="number"
-                                    min={1}
-                                    value={sel.qty}
-                                    onChange={(e) => updateTechItem(p.name, { qty: Math.max(1, Number(e.target.value) || 1) })}
-                                    className="tw-tech-qty"
-                                  />
+                                  <input type="number" min={1} value={sel.qty} onChange={(e) => updateTechItem(p.name, { qty: Math.max(1, Number(e.target.value) || 1) })} className="tw-tech-qty" />
                                   <div className="tw-tech-line-total">{formatSom(lineTotal)}</div>
                                 </>
                               )}
@@ -469,206 +913,57 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
                           );
                         })}
                       </div>
-                    )}
-                    {techItems.length > 0 && (
-                      <div className="tw-selected-summary">
-                        Texnik buyurtma jami: <strong>{formatSom(techOrderTotal)}</strong>
+                      {techItems.length > 0 && <div className="tw-selected-summary">Mahsulot jami: <strong>{formatSom(techOrderTotal)}</strong></div>}
+                    </div>
+
+                    {/* --- Texnik buyurtma (hodim xizmatlari) --- */}
+                    <div className="tw-tech-col">
+                      <div className="tw-tech-col-head"><strong>Texnik buyurtma</strong>{techStaff.length > 0 && <span className="tw-tech-badge">{techStaff.length}</span>}</div>
+                      <select className="tw-input" value={staffPick} onChange={(e) => setStaffPick(e.target.value)}>
+                        <option value="">Texnik hodimni tanlang...</option>
+                        {technicians.map((t) => <option key={t.id} value={t.id}>{t.fullName}</option>)}
+                      </select>
+                      <div className="tw-tech-scroll">
+                        {!staffPick ? (
+                          <div className="tw-empty">Avval texnik hodimni tanlang.</div>
+                        ) : pickedServices.length === 0 ? (
+                          <div className="tw-empty">Bu hodimda xizmat yo'q — «Texnik ishlar» sahifasidan qo'shing.</div>
+                        ) : pickedServices.map((sv) => {
+                          const on = techStaff.some((x) => x.employeeId === staffPick && x.service === sv.service);
+                          return (
+                            <div key={sv.service} className={'tw-tech-item tw-tech-item-wide' + (on ? ' is-active' : '')}>
+                              <label className="tw-tech-check">
+                                <input type="checkbox" checked={on} onChange={() => toggleTechStaff(staffPick, pickedTech?.fullName ?? '', sv.service, sv.amount)} />
+                                <span>{sv.service}<small className="tw-tech-price"> — {formatSom(sv.amount)}</small></span>
+                              </label>
+                            </div>
+                          );
+                        })}
                       </div>
-                    )}
-                  </>
+                      {techStaff.length > 0 && (
+                        <>
+                          <div className="tw-tech-chosen">
+                            {techStaff.map((x) => (
+                              <span key={x.employeeId + x.service} className="tw-tech-chip">
+                                {x.technician}: {x.service} <button type="button" aria-label="Olib tashlash" onClick={() => toggleTechStaff(x.employeeId, x.technician, x.service, x.amount)}><X size={11} /></button>
+                              </span>
+                            ))}
+                          </div>
+                          <div className="tw-selected-summary">Buyurtma jami: <strong>{formatSom(techStaffTotal)}</strong></div>
+                        </>
+                      )}
+                    </div>
+                  </div>
                 )}
               </div>
 
             </div>
           )}
 
-          {step === 5 && (
+          {phase === 'bayonnoma' && (
             <div className="tw-pane">
-              <h3>5-qadam: 003 forma — qo'shimcha ma'lumotlar</h3>
-              <small className="tw-form-ref">Hujjat shabloniga avtomatik yoziladi</small>
-
-              <div className="tw-card">
-                <div className="tw-card-head"><strong>Kasalxona ma'lumotlari</strong></div>
-                <div className="appt-modal-row">
-                  <label className="tw-label"><span>Yotqizilgan vaqti</span>
-                    <input type="time" value={admissionTime} onChange={(e) => setAdmissionTime(e.target.value)} />
-                  </label>
-                  <label className="tw-label"><span>Chiqarilgan sana</span>
-                    <input type="date" value={dischargeDate} onChange={(e) => setDischargeDate(e.target.value)} />
-                  </label>
-                  <label className="tw-label"><span>Chiqarilgan vaqti</span>
-                    <input type="time" value={dischargeTime} onChange={(e) => setDischargeTime(e.target.value)} />
-                  </label>
-                </div>
-                <div className="appt-modal-row">
-                  <label className="tw-label"><span>Bo'lim</span>
-                    <input type="text" value={department} onChange={(e) => setDepartment(e.target.value)} />
-                  </label>
-                  <label className="tw-label"><span>Xona №</span>
-                    <input type="text" value={roomNo} onChange={(e) => setRoomNo(e.target.value)} />
-                  </label>
-                  <label className="tw-label"><span>Kun ётib davolangan</span>
-                    <input type="number" min={0} value={stayDays} onChange={(e) => setStayDays(e.target.value)} />
-                  </label>
-                </div>
-              </div>
-
-              <div className="tw-card">
-                <div className="tw-card-head"><strong>Sog'liq ma'lumotlari</strong></div>
-                <div className="appt-modal-row">
-                  <label className="tw-label"><span>Qon guruhi</span>
-                    <select value={bloodGroup} onChange={(e) => setBloodGroup(e.target.value)}>
-                      <option value="">—</option>
-                      <option>I (O)</option><option>II (A)</option><option>III (B)</option><option>IV (AB)</option>
-                    </select>
-                  </label>
-                  <label className="tw-label"><span>Rezus</span>
-                    <select value={rh} onChange={(e) => setRh(e.target.value)}>
-                      <option value="">—</option>
-                      <option>Rh+</option><option>Rh−</option>
-                    </select>
-                  </label>
-                  <label className="tw-label"><span>Harorati (°C)</span>
-                    <input type="text" value={temperature} onChange={(e) => setTemperature(e.target.value)} placeholder="36.6" />
-                  </label>
-                </div>
-                <div className="appt-modal-row">
-                  <label className="tw-label"><span>Bo'yi (sm)</span>
-                    <input type="text" value={height} onChange={(e) => setHeight(e.target.value)} />
-                  </label>
-                  <label className="tw-label"><span>Vazni (kg)</span>
-                    <input type="text" value={weight} onChange={(e) => setWeight(e.target.value)} />
-                  </label>
-                </div>
-                <label className="tw-label"><span>Dorilarning nojo'ya ta'siri</span>
-                  <textarea rows={2} value={drugAllergy} onChange={(e) => setDrugAllergy(e.target.value)} placeholder="Dori nomi va ta'siri" />
-                </label>
-              </div>
-
-              <div className="tw-card">
-                <div className="tw-card-head"><strong>Shaxsiy va kelish ma'lumotlari</strong></div>
-                <label className="tw-label"><span>Ish joyi, kasbi, lavozimi</span>
-                  <input type="text" value={workplace} onChange={(e) => setWorkplace(e.target.value)} />
-                </label>
-                <div className="appt-modal-row">
-                  <label className="tw-label"><span>Qanday transportda</span>
-                    <input type="text" value={transport} onChange={(e) => setTransport(e.target.value)} />
-                  </label>
-                  <label className="tw-label"><span>Kasallik boshlangandan o'tgan vaqt</span>
-                    <input type="text" value={timeSinceOnset} onChange={(e) => setTimeSinceOnset(e.target.value)} placeholder="3 kun / 2 hafta" />
-                  </label>
-                </div>
-              </div>
-
-              <div className="tw-card">
-                <div className="tw-card-head"><strong>Tashxis to'ldirmalari (12. b, v)</strong></div>
-                <label className="tw-label"><span>Asosiy kasallikning asorati</span>
-                  <textarea rows={2} value={complication} onChange={(e) => setComplication(e.target.value)} />
-                </label>
-                <label className="tw-label"><span>Aniqlangan hamroh kasalliklar</span>
-                  <textarea rows={2} value={comorbidity} onChange={(e) => setComorbidity(e.target.value)} />
-                </label>
-                <div className="appt-modal-row">
-                  <label className="tw-label"><span>Ketish turi</span>
-                    <select value={admissionCount} onChange={(e) => setAdmissionCount(e.target.value as 'first' | 'repeat')}>
-                      <option value="first">Birinchi marta</option>
-                      <option value="repeat">Qayta</option>
-                    </select>
-                  </label>
-                  <label className="tw-label"><span>Jami marta</span>
-                    <input type="number" min={1} value={totalAdmissions} onChange={(e) => setTotalAdmissions(e.target.value)} />
-                  </label>
-                  <label className="tw-label"><span>Og'riqsizlantirish usuli</span>
-                    <input type="text" value={anesthesia} onChange={(e) => setAnesthesia(e.target.value)} placeholder="Mahalliy / umumiy" />
-                  </label>
-                </div>
-              </div>
-
-              <div className="tw-card">
-                <div className="tw-card-head"><strong>Natija va xulosa (17-20)</strong></div>
-                <label className="tw-label"><span>Davolash natijasi</span>
-                  <select value={treatmentResult} onChange={(e) => setTreatmentResult(e.target.value)}>
-                    <option value="">—</option>
-                    <option>Tuzaldi</option>
-                    <option>Bir oz yaxshilandi</option>
-                    <option>O'zgarishsiz</option>
-                    <option>Og'irlashgan holda</option>
-                    <option>Boshqa muassasaga o'tkazildi</option>
-                  </select>
-                </label>
-                <label className="tw-label"><span>Mehnat qobiliyati</span>
-                  <select value={workCapacity} onChange={(e) => setWorkCapacity(e.target.value)}>
-                    <option value="">—</option>
-                    <option>Tiklandi</option>
-                    <option>Sustlashdi</option>
-                    <option>Vaqtincha yo'qoldi</option>
-                    <option>Butunlay yo'qoldi</option>
-                    <option>Boshqa sabablarga ko'ra</option>
-                  </select>
-                </label>
-                <label className="tw-label"><span>Mehnatga yaroqsizlik varag'i №</span>
-                  <input type="text" value={sickLeave} onChange={(e) => setSickLeave(e.target.value)} />
-                </label>
-                <label className="tw-label"><span>Ekspertizaga yuborish uchun xulosa</span>
-                  <textarea rows={2} value={expertiseConclusion} onChange={(e) => setExpertiseConclusion(e.target.value)} />
-                </label>
-                <label className="tw-label"><span>Alohida belgilar</span>
-                  <textarea rows={2} value={specialMarks} onChange={(e) => setSpecialMarks(e.target.value)} />
-                </label>
-              </div>
-
-              <div className="tw-card">
-                <div className="tw-card-head"><strong>21. Qabul qilinganda tekshirildi</strong></div>
-                <div className="tw-checks-grid">
-                  {([
-                    ['rw', 'Qon (RW, OITS va boshqa)'],
-                    ['feces', 'Axlat posevi'],
-                    ['pediculosis', 'Pedikulyoz'],
-                    ['oits', 'Mavhum kasalliklar'],
-                  ] as const).map(([key, lbl]) => (
-                    <label key={key} className="tw-tech-check">
-                      <input
-                        type="checkbox"
-                        checked={!!admissionTests[key]}
-                        onChange={(e) => setAdmissionTests({ ...admissionTests, [key]: e.target.checked })}
-                      />
-                      <span>{lbl}</span>
-                    </label>
-                  ))}
-                </div>
-                <label className="tw-label"><span>Boshqa / izoh</span>
-                  <input type="text" value={admissionTests.other ?? ''} onChange={(e) => setAdmissionTests({ ...admissionTests, other: e.target.value })} />
-                </label>
-              </div>
-
-              <div className="tw-card">
-                <div className="tw-card-head"><strong>Xodimlar va yozuvlar</strong></div>
-                <label className="tw-label"><span>Bo'lim mudiri (F.I.O.)</span>
-                  <input type="text" value={headOfDepartment} onChange={(e) => setHeadOfDepartment(e.target.value)} />
-                </label>
-                <label className="tw-label"><span>Qabulxona shifokorining yozuvi</span>
-                  <textarea rows={3} value={receptionNote} onChange={(e) => setReceptionNote(e.target.value)} />
-                </label>
-              </div>
-
-              <div className="tw-card">
-                <div className="tw-card-head"><strong>Patologoanatom xulosasi (ixtiyoriy)</strong></div>
-                <label className="tw-label"><span>Xulosa matni</span>
-                  <textarea rows={3} value={pathologyConclusion} onChange={(e) => setPathologyConclusion(e.target.value)} />
-                </label>
-                <label className="tw-label"><span>a) Asosiy tashxis</span>
-                  <input type="text" value={pathDxMain} onChange={(e) => setPathDxMain(e.target.value)} />
-                </label>
-                <label className="tw-label"><span>b) Asosiy kasallik asorati</span>
-                  <input type="text" value={pathDxComplication} onChange={(e) => setPathDxComplication(e.target.value)} />
-                </label>
-                <label className="tw-label"><span>v) Yo'ldosh kasalliklar</span>
-                  <input type="text" value={pathDxComorbid} onChange={(e) => setPathDxComorbid(e.target.value)} />
-                </label>
-                <label className="tw-label"><span>Patolog shifokor (F.I.O.)</span>
-                  <input type="text" value={pathologistName} onChange={(e) => setPathologistName(e.target.value)} />
-                </label>
-              </div>
+              <h3>{isStomatolog ? '6' : '5'}-qadam: Tibbiy bayonnoma</h3>
+              <small className="tw-form-ref">Bemor ma'lumotlari 1-qadamdan, shikoyat/tashxis/davolash rejasi 2–4 qadamdan tibbiy bayonnomaga avtomatik yoziladi. To‘liq ko‘rish, tahrirlash va chop etish «Tibbiy bayonnoma» sahifasida.</small>
 
               <div className="tw-card">
                 <div className="tw-card-head"><strong>Davolash holati</strong></div>
@@ -703,8 +998,8 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
                   <div><small>Shifokor</small><strong>{doctor || '—'}</strong></div>
                   <div><small>Sana</small><strong>{date}</strong></div>
                   <div><small>Tashxis</small><strong>{diagnosis || '—'}</strong></div>
-                  <div><small>Bo'lim · xona</small><strong>{department || '—'} · {roomNo || '—'}</strong></div>
-                  <div><small>Qon guruhi · Rh</small><strong>{bloodGroup || '—'} · {rh || '—'}</strong></div>
+                  {isStomatolog && <div><small>Tishlar</small><strong>{selectedTeeth.length ? [...selectedTeeth].sort((a, b) => Number(a) - Number(b)).join(', ') : '—'}</strong></div>}
+                  <div><small>Ish joyi</small><strong>{workplace || '—'}</strong></div>
                   <div><small>Natija</small><strong>{treatmentResult || '—'}</strong></div>
                   <div><small>Holat</small><strong>{status}</strong></div>
                 </div>
@@ -725,19 +1020,38 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
                 </div>
                 {techEnabled && techItems.length > 0 && (
                   <div className="tw-summary-services">
-                    <small>Texnik buyurtma:</small>
+                    <small>Texnik mahsulot:</small>
                     <ul>
                       {techItems.map((it) => (
                         <li key={it.name}>
                           <span>{it.name} × {it.qty}</span>
+                          <strong>{formatSom(it.qty * (techProductPrice.get(it.name) ?? 0))}</strong>
                         </li>
                       ))}
                     </ul>
                   </div>
                 )}
+                {techEnabled && techStaff.length > 0 && (
+                  <div className="tw-summary-services">
+                    <small>Texnik buyurtma:</small>
+                    <ul>
+                      {techStaff.map((x) => (
+                        <li key={x.employeeId + x.service}>
+                          <span>{x.service}{x.technician ? ` — ${x.technician}` : ''}</span>
+                          <strong>{formatSom(x.amount)}</strong>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                <div className="tw-summary-breakdown">
+                  <div><span>Xizmatlar ({selectedServices.length})</span><strong>{formatSom(totalAmount)}</strong></div>
+                  {techEnabled && techOrderTotal > 0 && <div><span>Texnik mahsulot</span><strong>{formatSom(techOrderTotal)}</strong></div>}
+                  {techEnabled && techStaffTotal > 0 && <div><span>Texnik buyurtma</span><strong>{formatSom(techStaffTotal)}</strong></div>}
+                </div>
                 <div className="tw-summary-total">
-                  <span>Jami summa</span>
-                  <strong>{formatSom(totalAmount)}</strong>
+                  <span>Bemor to'laydigan jami</span>
+                  <strong>{formatSom(grandTotal)}</strong>
                 </div>
               </div>
             </div>
@@ -749,19 +1063,18 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
           <button
             type="button"
             className="admin-btn admin-btn-ghost"
-            disabled={step === 1}
-            onClick={() => setStep((s) => (s > 1 ? ((s - 1) as Step) : s))}
+            onClick={() => (step > 1 ? setStep((s) => (s - 1) as Step) : onClose())}
           >
             <ChevronLeft size={15} /> Orqaga
           </button>
-          {step < 5 ? (
+          {step < lastStep ? (
             <button
               type="button"
               className="admin-btn admin-btn-primary"
               disabled={
-                (step === 1 && !canNext1) ||
-                (step === 2 && !canNext2) ||
-                (step === 3 && !canNext3)
+                (phase === 'patient' && !canNext1) ||
+                (phase === 'complaints' && !canNext2) ||
+                (phase === 'services' && !canNext3)
               }
               onClick={() => setStep((s) => (s + 1) as Step)}
             >
@@ -784,3 +1097,48 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
     </div>
   );
 }
+
+const stomDentalCss = `
+.std-dentition { display:flex; gap:8px; align-items:center; margin:10px 0 14px; flex-wrap:wrap; }
+.std-dentition button { background:#f1f5f9; border:1px solid #e2e8f0; color:#475569; padding:6px 12px; border-radius:8px; font-size:12.5px; font-weight:600; cursor:pointer; }
+.std-dentition button.is-on { background:#4f46e5; border-color:#4f46e5; color:#fff; }
+.std-dentition .std-clear { margin-left:auto; display:inline-flex; align-items:center; gap:4px; background:#fff; color:#e11d48; border-color:#fecdd3; }
+.std-chart { display:flex; flex-direction:column; gap:6px; background:#f8fafc; border:1px solid #eef2f7; border-radius:12px; padding:12px; }
+.std-chart-row { display:flex; gap:14px; justify-content:center; }
+.std-quad { display:flex; gap:4px; }
+.std-quad-1, .std-quad-5 { flex-direction:row-reverse; }
+.std-quad-4, .std-quad-8 { flex-direction:row-reverse; }
+.std-tooth { width:34px; height:40px; border:1px solid #cbd5e1; border-radius:6px 6px 8px 8px; background:#fff; cursor:pointer; display:flex; align-items:flex-end; justify-content:center; padding-bottom:3px; transition:all .1s; }
+.std-tooth:hover { border-color:#4f46e5; background:#eef2ff; }
+.std-tooth.is-on { background:#4f46e5; border-color:#4f46e5; }
+.std-tooth.is-on .std-tooth-fdi { color:#fff; }
+.std-tooth-fdi { font-size:10.5px; font-weight:700; color:#64748b; font-variant-numeric:tabular-nums; }
+.std-selected-teeth { margin-top:10px; font-size:13px; color:#334155; }
+.std-serv-head { margin:18px 0 8px; font-size:13px; font-weight:700; color:#0f172a; }
+.std-services { display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:8px; margin-top:10px; max-height:260px; overflow:auto; }
+.std-service { position:relative; text-align:left; border:1px solid #e2e8f0; background:#fff; border-radius:10px; padding:10px 12px; cursor:pointer; display:flex; flex-direction:column; gap:3px; }
+.std-service:hover { border-color:#4f46e5; }
+.std-service.is-on { border-color:#4f46e5; background:#eef2ff; }
+.std-service-name { font-size:12.5px; font-weight:600; color:#0f172a; }
+.std-service-price { font-size:12px; color:#059669; font-weight:600; }
+.std-service-check { position:absolute; top:8px; right:8px; color:#4f46e5; }
+@media (max-width:640px){ .std-tooth { width:26px; height:34px; } .std-chart-row { gap:6px; } }
+
+/* --- Sahifa ko'rinishi (modal emas) — sidebar ichida to'liq sahifa --- */
+.tw-page { width:100%; }
+.tw-modal.tw-modal-page { max-width:none; width:100%; max-height:none; height:auto; border-radius:14px; box-shadow:0 1px 3px rgba(15,23,42,.06); margin:0; overflow:visible; }
+.tw-modal.tw-modal-page .tw-body { max-height:none; overflow:visible; }
+/* Orqaga / Davom etish tugmalari doim pastda (scrolldan alohida) */
+.tw-modal.tw-modal-page .tw-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  background:#fff;
+  border-top:1px solid #e2e8f0;
+  border-radius:0 0 14px 14px;
+  box-shadow:0 -4px 14px rgba(15,23,42,.06);
+}
+.tw-3d-card { margin:14px 0; padding:0; overflow:hidden; }
+.tw-3d-card .tc-head { padding:14px 16px 10px; }
+.tw-3d-fallback { display:flex; align-items:center; justify-content:center; border-radius:12px; background:#111722; color:#94a3b8; font-size:12px; }
+`;

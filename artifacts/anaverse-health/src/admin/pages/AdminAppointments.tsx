@@ -14,6 +14,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { CalendarField } from '../../components/ui/CalendarField';
 import {
   type Appointment,
   type Status,
@@ -21,12 +22,9 @@ import {
   setAppointmentStatus,
   deleteAppointment,
   useAppointments,
-  useAssignments,
   useEmployees,
-  useServices,
+  usePatients,
 } from '../store';
-
-const SERVICES: string[] = [];
 
 // Half-hour slots from 09:00 to 23:00 (last slot: 22:30–23:00)
 const HOURS: string[] = (() => {
@@ -99,14 +97,13 @@ function sameMonth(a: Date, b: Date) {
 export function AdminAppointments() {
   const appointments = useAppointments();
   const employees = useEmployees();
-  const assignments = useAssignments();
   const doctorList = useMemo(() => {
-    const assigned = new Set(assignments.map((a) => a.employeeId));
+    const allowed = new Set(['shifokor', 'stomatolog', 'laborant']);
     return employees
-      .filter((e) => !e.archived && e.category === 'medical' && assigned.has(e.id))
+      .filter((e) => !e.archived && (allowed.has(e.role ?? '') || (e.category === 'medical' && !e.role)))
       .sort((a, b) => a.fullName.localeCompare(b.fullName, 'uz'))
       .map((e) => e.fullName);
-  }, [employees, assignments]);
+  }, [employees]);
   const [view, setView] = useState<ViewMode>('calendar');
   const [range, setRange] = useState<CalendarRange>('day');
   const [cursor, setCursor] = useState<Date>(() => startOfDay(new Date()));
@@ -474,7 +471,6 @@ function DayView({
                   <div key={`${d}-${h}`} className={`appt-slot filled status-${statusCls(appt.status)}`}>
                     <StatusActions appt={appt} vertical />
                     <strong>{appt.patient}</strong>
-                    <span>{appt.service}</span>
                     {statusChip(appt.status)}
                   </div>
                 ) : (
@@ -626,14 +622,13 @@ function TableView({ items }: { items: Appointment[] }) {
               <th>Vaqt</th>
               <th>Bemor</th>
               <th>Shifokor</th>
-              <th>Xizmat</th>
               <th>Holat</th>
               <th className="admin-cell-right">Amallar</th>
             </tr>
           </thead>
           <tbody>
             {items.length === 0 && (
-              <tr><td colSpan={7} className="admin-cell-muted" style={{ textAlign: 'center', padding: 24 }}>Qabullar topilmadi</td></tr>
+              <tr><td colSpan={6} className="admin-cell-muted" style={{ textAlign: 'center', padding: 24 }}>Qabullar topilmadi</td></tr>
             )}
             {pg.pageRows.map((a) => (
               <tr key={a.id} className={`appt-row status-${statusCls(a.status)}`}>
@@ -641,7 +636,6 @@ function TableView({ items }: { items: Appointment[] }) {
                 <td className="admin-cell-time">{a.time}</td>
                 <td><strong>{a.patient}</strong></td>
                 <td className="admin-cell-muted">{a.doctor}</td>
-                <td>{a.service}</td>
                 <td>{statusChip(a.status)}</td>
                 <td className="admin-cell-right">
                   <StatusActions appt={a} />
@@ -668,16 +662,15 @@ function AppointmentModal({
   onSave: (a: Omit<Appointment, 'id' | 'status'>) => void;
 }) {
   const employees = useEmployees();
-  const services = useServices();
-  const assignments = useAssignments();
+  const patients = usePatients();
 
+  // Qabullar: shifokor, stomatolog, laborant rollari (hamshira emas).
   const doctorEmployees = useMemo(() => {
-    const assigned = new Set(assignments.map((a) => a.employeeId));
+    const allowed = new Set(['shifokor', 'stomatolog', 'laborant']);
     return employees.filter(
-      (e) => !e.archived && e.category === 'medical' && assigned.has(e.id),
+      (e) => !e.archived && (allowed.has(e.role ?? '') || (e.category === 'medical' && !e.role)),
     );
-  }, [employees, assignments]);
-  const activeServices = useMemo(() => services.filter((s) => !s.archived), [services]);
+  }, [employees]);
 
   const doctorNames = useMemo(
     () => doctorEmployees.map((e) => e.fullName),
@@ -685,46 +678,42 @@ function AppointmentModal({
   );
 
   const [patient, setPatient] = useState('');
-  const [date, setDate] = useState(prefill.date ?? '2026-10-31');
+  const [patientId, setPatientId] = useState<string | undefined>(undefined);
+  const [phone, setPhone] = useState('');
+  const [patientFocus, setPatientFocus] = useState(false);
+  const todayStr = toISO(new Date());
+  const [date, setDate] = useState(
+    prefill.date && prefill.date >= todayStr ? prefill.date : todayStr,
+  );
   const [time, setTime] = useState(prefill.time ?? '09:00');
   const [doctor, setDoctor] = useState(prefill.doctor ?? doctorNames[0] ?? '');
 
-  const availableServices = useMemo(() => {
-    const emp = doctorEmployees.find((e) => e.fullName === doctor);
-    if (!emp) return activeServices;
-    const ids = new Set(
-      assignments.filter((a) => a.employeeId === emp.id).map((a) => a.serviceId),
-    );
-    const list = activeServices.filter((s) => ids.has(s.id));
-    return list.length ? list : [];
-  }, [doctor, doctorEmployees, assignments, activeServices]);
+  const patientMatches = useMemo(() => {
+    const q = patient.trim().toLowerCase();
+    if (!q || patientId) return [];
+    return patients
+      .filter((p) => p.fullName.toLowerCase().includes(q) || (p.phone ?? '').includes(q))
+      .slice(0, 8);
+  }, [patient, patientId, patients]);
 
-  const [service, setService] = useState<string>(
-    availableServices[0]?.name ?? SERVICES[0],
-  );
-
-  useEffect(() => {
-    if (availableServices.length === 0) {
-      setService('');
-      return;
-    }
-    if (!availableServices.some((s) => s.name === service)) {
-      setService(availableServices[0].name);
-    }
-  }, [availableServices, service]);
+  const pickPatient = (p: typeof patients[number]) => {
+    setPatient(p.fullName);
+    setPhone(p.phone ?? '');
+    setPatientId(p.id);
+    setPatientFocus(false);
+  };
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!patient.trim() || !service) return;
-    // UUID'larni qidirib topamiz — tarixiy barqarorlik uchun
+    if (!patient.trim() || !phone.trim() || !doctor) return;
     const emp = doctorEmployees.find((e) => e.fullName === doctor);
-    const svc = availableServices.find((s) => s.name === service);
     onSave({
       patient: patient.trim(),
-      date, time, doctor, service,
+      patientId,
+      phone: phone.trim(),
+      date, time, doctor, service: '',
       doctorId: emp?.id,
-      serviceId: svc?.id,
-    });
+    } as any);
   };
 
   return (
@@ -737,14 +726,47 @@ function AppointmentModal({
           </button>
         </div>
         <div className="appt-modal-body">
-          <label>
+          <label style={{ position: 'relative' }}>
             <span>Bemor ismi</span>
-            <input value={patient} onChange={(e) => setPatient(e.target.value)} placeholder="Ism Familiya" required />
+            <input
+              value={patient}
+              onChange={(e) => { setPatient(e.target.value); setPatientId(undefined); }}
+              onFocus={() => setPatientFocus(true)}
+              onBlur={() => setTimeout(() => setPatientFocus(false), 150)}
+              placeholder="Ism Familiya — mavjud bemorni qidirish uchun yozing"
+              autoComplete="off"
+              required
+            />
+            {patientFocus && patientMatches.length > 0 && (
+              <div className="appt-patient-pop">
+                {patientMatches.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className="appt-patient-item"
+                    onMouseDown={(e) => { e.preventDefault(); pickPatient(p); }}
+                  >
+                    <strong>{p.fullName}</strong>
+                    <span>{p.phone || '—'}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </label>
+          <label>
+            <span>Telefon raqam</span>
+            <input
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="+998 __ ___ __ __"
+              inputMode="tel"
+              required
+            />
           </label>
           <div className="appt-modal-row">
             <label>
               <span>Sana</span>
-              <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
+              <CalendarField value={date} onChange={setDate} min={todayStr} />
             </label>
             <label>
               <span>Vaqt</span>
@@ -773,22 +795,10 @@ function AppointmentModal({
               );
             })()}
           </label>
-          <label>
-            <span>Xizmat {availableServices.length > 0 && <small style={{ color: 'var(--admin-muted)', fontWeight: 400 }}>({availableServices.length} ta biriktirilgan)</small>}</span>
-            {availableServices.length > 0 ? (
-              <select value={service} onChange={(e) => setService(e.target.value)}>
-                {availableServices.map((s) => <option key={s.id} value={s.name}>{s.name}</option>)}
-              </select>
-            ) : (
-              <div className="appt-no-services">
-                Ushbu shifokorga hali xizmat biriktirilmagan. «Xizmat biriktirish» sahifasidan biriktiring.
-              </div>
-            )}
-          </label>
         </div>
         <div className="appt-modal-foot">
           <button type="button" className="admin-btn admin-btn-ghost" onClick={onClose}>Bekor qilish</button>
-          <button type="submit" className="admin-btn admin-btn-primary" disabled={!service}><Plus size={15} /> Saqlash</button>
+          <button type="submit" className="admin-btn admin-btn-primary" disabled={!doctor || !patient.trim() || !phone.trim()}><Plus size={15} /> Saqlash</button>
         </div>
       </form>
     </div>

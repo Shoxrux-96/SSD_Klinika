@@ -133,13 +133,33 @@ const DOCTOR_POSITIONS = [
   'Boshqa',
 ];
 
+const STAFF_POSITIONS = [
+  'Hamshira',
+  'Yordamchi hamshira',
+  'Laborant',
+  'Laborant yordamchisi',
+  'Registrator',
+  'Administrator',
+  'Farrosh',
+  'Qarovul',
+  'Haydovchi',
+  'Oshpaz',
+  'Texnik xodim',
+  'IT xodim',
+  'Hamshira',
+  'Kassir',
+  'Boshqa',
+];
+
+// Shifokorlar va boshqa hodimlar — bitta sahifada (turi bo'yicha filtr bilan).
 export function AdminStaff() {
   return (
     <EmployeeList
-      category="medical"
-      title="Shifokorlar"
-      subtitle="Klinikaning shifokorlar bazasi — mutaxassislik, tajriba va diplom ma’lumotlari bilan."
-      positions={DOCTOR_POSITIONS}
+      category="all"
+      title="Hodimlar"
+      subtitle="Klinikaning barcha xodimlari — shifokorlar va boshqa hodimlar bitta ro‘yxatda."
+      positionsMedical={DOCTOR_POSITIONS}
+      positionsService={STAFF_POSITIONS}
     />
   );
 }

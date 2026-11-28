@@ -147,16 +147,46 @@ router.post("/assignments/toggle", async (req, res) => {
   res.json({ assigned: true });
 });
 
+// Shifokor–xizmat ulushini yangilash (foizda, 0–100)
+router.patch("/assignments/share", async (req, res) => {
+  const { employeeId, serviceId } = req.body ?? {};
+  const share = Math.round(Number(req.body?.doctorShare));
+  if (!employeeId || !serviceId) {
+    return res.status(400).json({ error: "employeeId and serviceId required" });
+  }
+  if (!Number.isFinite(share) || share < 0 || share > 100) {
+    return res.status(400).json({ error: "Ulush 0 dan 100 gacha bo'lishi kerak" });
+  }
+  const [row] = await db
+    .update(serviceAssignmentsTable)
+    .set({ doctorShare: share })
+    .where(
+      and(
+        eq(serviceAssignmentsTable.employeeId, employeeId),
+        eq(serviceAssignmentsTable.serviceId, serviceId),
+      ),
+    )
+    .returning();
+  if (!row) return res.status(404).json({ error: "Biriktirish topilmadi" });
+  res.json(row);
+});
+
 router.put("/assignments/:employeeId", async (req, res) => {
   const { employeeId } = req.params;
   const serviceIds: string[] = Array.isArray(req.body?.serviceIds) ? req.body.serviceIds : [];
+  // Avvalgi ulushlarni saqlab qolamiz — biriktirishni qayta saqlash ulushni o'chirmasin
+  const previous = await db
+    .select()
+    .from(serviceAssignmentsTable)
+    .where(eq(serviceAssignmentsTable.employeeId, employeeId));
+  const shareOf = new Map(previous.map((r) => [r.serviceId, r.doctorShare]));
   await db
     .delete(serviceAssignmentsTable)
     .where(eq(serviceAssignmentsTable.employeeId, employeeId));
   if (serviceIds.length > 0) {
     await db
       .insert(serviceAssignmentsTable)
-      .values(serviceIds.map((serviceId) => ({ employeeId, serviceId })));
+      .values(serviceIds.map((serviceId) => ({ employeeId, serviceId, doctorShare: shareOf.get(serviceId) ?? 0 })));
   }
   const rows = await db
     .select()

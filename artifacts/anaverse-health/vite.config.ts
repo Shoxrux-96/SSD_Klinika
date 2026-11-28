@@ -79,6 +79,7 @@ export default defineConfig({
       '/api': {
         target: process.env.API_URL ?? 'http://localhost:4000',
         changeOrigin: true,
+        ws: true, // /api/ws — real-time WebSocket upgrade'ni backendга proxy qiladi
       },
     },
   },

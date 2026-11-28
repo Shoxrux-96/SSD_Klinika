@@ -147,8 +147,8 @@ router.post("/public/appointment", appointmentLimiter, async (req, res) => {
     if (isPastDateTime(date, time)) {
       return res.status(400).json({ error: "O'tgan vaqtni tanlab bo'lmaydi" });
     }
-    if (!doctor || !doctorId || !service || !serviceId) {
-      return res.status(400).json({ error: "Shifokor va xizmat talab qilinadi" });
+    if (!doctor || !doctorId) {
+      return res.status(400).json({ error: "Shifokor talab qilinadi" });
     }
 
     // Slot konflikt tekshiruvi

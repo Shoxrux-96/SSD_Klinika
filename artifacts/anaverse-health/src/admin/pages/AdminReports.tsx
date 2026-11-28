@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { useAppointments, usePatients, useQueue, useEmployees, useServices } from '../store';
 import { useTreatments, usePrescriptions, useLabTests } from '../clinicalData';
-import { useDebts } from '../debtsStore';
+import { usePatientDebts } from '../patientDebts';
 import { exportCsv, todayStamp } from '../lib/exportCsv';
 import { usePagination, TablePagination } from '../components/TablePagination';
 import {
@@ -74,7 +74,7 @@ export function AdminReports() {
   const treatments = useTreatments();
   const prescriptions = usePrescriptions();
   const labs = useLabTests();
-  const debts = useDebts();
+  const debtSummary = usePatientDebts();
 
   const [txns, setTxns] = useState<Txn[]>([]);
   const [callTasks, setCallTasks] = useState<CallTask[]>([]);
@@ -155,14 +155,14 @@ export function AdminReports() {
         <OverviewReport
           period={period} chartP={chartP} from={from} fromMs={fromMs}
           patients={patients} appts={appts} treatments={treatments} labs={labs}
-          txns={txns} debts={debts} queue={queue} employees={employees}
+          txns={txns} debts={debtSummary} queue={queue} employees={employees}
         />
       )}
       {tab === 'patients' && <PatientsReport patients={patients} appts={appts} fromMs={fromMs} chartP={chartP} period={period} />}
       {tab === 'appointments' && <AppointmentsReport appts={appts} from={from} services={services} chartP={chartP} />}
       {tab === 'clinical' && <ClinicalReport treatments={treatments} prescriptions={prescriptions} from={from} chartP={chartP} />}
       {tab === 'laboratory' && <LaboratoryReport labs={labs} fromMs={fromMs} chartP={chartP} />}
-      {tab === 'finance' && <FinanceReport txns={txns} debts={debts} fromMs={fromMs} chartP={chartP} period={period} />}
+      {tab === 'finance' && <FinanceReport txns={txns} debts={debtSummary} fromMs={fromMs} chartP={chartP} period={period} />}
       {tab === 'staff' && <StaffReport employees={employees} treatments={treatments} from={from} />}
       {tab === 'callcenter' && <CallCenterReport tasks={callTasks} fromMs={fromMs} chartP={chartP} />}
       {tab === 'inventory' && <InventoryReport techProducts={techProducts} techOrders={techOrders} fromMs={fromMs} chartP={chartP} />}
@@ -176,7 +176,7 @@ function OverviewReport({ period, chartP, from, fromMs, patients, appts, treatme
   const periodTreat = treatments.filter((t: any) => (t.date ?? '') >= from);
   const periodTxns = txns.filter((t: Txn) => t.createdAt >= fromMs);
   const periodLabs = labs.filter((l: any) => (l.docDate ?? '') >= from);
-  const openDebts = debts.filter((d: any) => d.status === 'ochiq');
+  const openDebts = debts.list;
 
   const income = periodTxns.filter((t: Txn) => t.type === 'income').reduce((s: number, t: Txn) => s + t.amount, 0);
   const expense = periodTxns.filter((t: Txn) => t.type === 'expense').reduce((s: number, t: Txn) => s + t.amount, 0);
@@ -571,11 +571,10 @@ function FinanceReport({ txns, debts, fromMs, chartP, period }: any) {
     return incomeSeries.map((b: any, i: number) => ({ label: b.label, value: b.value - (expenseSeries[i]?.value ?? 0) }));
   }, [incomeSeries, expenseSeries]);
 
-  const openDebts = debts.filter((d: any) => d.status === 'ochiq');
-  const totalOpen = openDebts.reduce((s: number, d: any) => s + d.amount, 0);
-  const today = new Date().toISOString().slice(0, 10);
-  const overdue = openDebts.filter((d: any) => d.dueDate && d.dueDate < today);
-  const paid = debts.filter((d: any) => d.status === "to'landi");
+  const openDebts = debts.list;
+  const totalOpen = debts.total;
+  const overdue = openDebts.filter((d: any) => d.overdue);
+  const partialPayers = debts.partialCount;
 
   return (
     <>
@@ -606,7 +605,7 @@ function FinanceReport({ txns, debts, fromMs, chartP, period }: any) {
         <div className="rep-mini"><small>Ochiq qarzlar</small><strong>{openDebts.length}</strong></div>
         <div className="rep-mini"><small>Ochiq summa</small><strong style={{ color: '#f59e0b' }}>{fmtSom(totalOpen)}</strong></div>
         <div className="rep-mini"><small>Muddati o'tgan</small><strong style={{ color: '#dc2626' }}>{overdue.length}</strong></div>
-        <div className="rep-mini"><small>To'langan</small><strong style={{ color: '#059669' }}>{paid.length}</strong></div>
+        <div className="rep-mini"><small>Bo'lib to'laganlar</small><strong style={{ color: '#059669' }}>{partialPayers}</strong></div>
       </div>
     </>
   );

@@ -32,11 +32,13 @@ $PSQL -c "CREATE UNIQUE INDEX IF NOT EXISTS employees_username_uq ON employees(u
 
 upsert admin@ssdklinika.uz       'Admin@2026'       admin       "Tizim Admini"    admin   ""            "Admin"
 upsert shifokor@ssdklinika.uz    'Shifokor@2026'    shifokor    "Dr. Shifokorov"  medical ""            "Terapevt"
+upsert stomatolog@ssdklinika.uz  'Stomatolog@2026'  stomatolog  "Dr. Stomatologov" medical ""           "Stomatolog"
 upsert laborant@ssdklinika.uz    'Laborant@2026'    laborant    "Laborantov L."   medical ""            "Laborant"
 upsert registrator@ssdklinika.uz 'Registrator@2026' registrator "Registratorova"  staff   "Registrator" ""
 upsert kassir@ssdklinika.uz      'Kassir@2026'      kassir      "Kassirova"       staff   "Kassir"      ""
-upsert buxgalter@ssdklinika.uz   'Buxgalter@2026'   buxgalter   "Buxgalterova"    staff   "Buxgalter"   ""
-upsert hodim@ssdklinika.uz       'Hodim@2026'       oddiy       "Oddiy Hodim"     staff   "Yordamchi"   ""
+upsert hamshira@ssdklinika.uz    'Hamshira@2026'    hamshira    "Hamshira Hamshirova"   service   "Hamshira"   ""
+upsert texnik@ssdklinika.uz     'Texnik@2026'      texnik      "Texnikov T."     staff   "Texnik xodim" ""
+upsert hodim@ssdklinika.uz       'Hodim@2026'       hodim       "Hodim Xodimov"   staff   "Yordamchi"   ""
 
 echo ""
 echo "✅ Barcha foydalanuvchilar tayyor."

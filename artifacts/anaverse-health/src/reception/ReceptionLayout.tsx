@@ -1,26 +1,31 @@
 import {
-  LayoutDashboard, CalendarCheck, Users, ListOrdered, PhoneCall, Briefcase, Receipt, Wallet,
+  LayoutDashboard, Receipt, CalendarCheck, ListOrdered, Users, PhoneCall, Wallet, Syringe,
+  UserCog, Shield, Settings,
 } from 'lucide-react';
 import { RoleLayout } from '../auth/RoleLayout';
 
+// Registrator sidebar — foydalanuvchi so'ragan aniq tartibda.
+// RoleLayout itemlarni tekis ro'yxatga yig'adi: avval topItems, keyin sections.
 const topItems = [
   { to: '/reception', end: true, icon: LayoutDashboard, label: 'Dashboard' },
-  { to: '/reception/call-center', icon: PhoneCall, label: 'Call markaz' },
 ];
 
 const sections = [
-  { key: 'qabul', label: 'Qabul', items: [
+  { key: 'asosiy', label: 'Asosiy', items: [
+    { to: '/reception/cashier', icon: Receipt, label: 'Kassa' },
     { to: '/reception/appointments', icon: CalendarCheck, label: 'Qabullar' },
     { to: '/reception/queue', icon: ListOrdered, label: 'Navbat' },
     { to: '/reception/patients', icon: Users, label: 'Bemorlar' },
-  ]},
-  { key: 'xizmat', label: 'Xizmat va kassa', items: [
-    { to: '/reception/services', icon: Briefcase, label: 'Xizmatlar' },
-    { to: '/reception/cashier', icon: Receipt, label: 'Kassa' },
-  ]},
-  { key: 'shaxsiy', label: 'Hodim boshqaruvi', items: [
+    { to: '/reception/call-center', icon: PhoneCall, label: 'Call markaz' },
+    { to: '/reception/nurse-jobs', icon: Syringe, label: 'Hamshira ishlari' },
     { to: '/reception/attendance', icon: CalendarCheck, label: 'Davomat (boshqarish)' },
-    { to: '/reception/payroll', icon: Wallet, label: 'Oylik' },
+    { to: '/reception/my-earnings', icon: Wallet, label: 'Mening daromadim' },
+  ]},
+  // Boshqaruv — admin bergan qo'shimcha ruxsatlar: hodimlar, rollar, sozlamalar.
+  { key: 'boshqaruv', label: 'Boshqaruv', items: [
+    { to: '/reception/staff', icon: UserCog, label: 'Hodimlar' },
+    { to: '/reception/roles', icon: Shield, label: 'Rollar va huquqlar' },
+    { to: '/reception/settings', icon: Settings, label: 'Sozlamalar' },
   ]},
 ];
 

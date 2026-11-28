@@ -54,11 +54,13 @@ function pickPw(login, envKey) {
 const USERS = [
   { username: "admin@ssdklinika.uz",       role: "admin",       fullName: "Tizim Admini",   category: "admin",   specialty: "Admin",    position: "",            env: "SEED_ADMIN" },
   { username: "shifokor@ssdklinika.uz",    role: "shifokor",    fullName: "Dr. Shifokorov", category: "medical", specialty: "Terapevt", position: "",            env: "SEED_SHIFOKOR" },
+  { username: "stomatolog@ssdklinika.uz",  role: "stomatolog",  fullName: "Dr. Stomatologov", category: "medical", specialty: "Stomatolog", position: "",          env: "SEED_STOMATOLOG" },
   { username: "laborant@ssdklinika.uz",    role: "laborant",    fullName: "Laborantov L.",  category: "medical", specialty: "Laborant", position: "",            env: "SEED_LABORANT" },
   { username: "registrator@ssdklinika.uz", role: "registrator", fullName: "Registratorova", category: "service", specialty: "",         position: "Registrator", env: "SEED_REGISTRATOR" },
   { username: "kassir@ssdklinika.uz",      role: "kassir",      fullName: "Kassirova",      category: "service", specialty: "",         position: "Kassir",      env: "SEED_KASSIR" },
-  { username: "buxgalter@ssdklinika.uz",   role: "buxgalter",   fullName: "Buxgalterova",   category: "service", specialty: "",         position: "Buxgalter",   env: "SEED_BUXGALTER" },
-  { username: "hodim@ssdklinika.uz",       role: "oddiy",       fullName: "Oddiy Hodim",    category: "service", specialty: "",         position: "Yordamchi",   env: "SEED_HODIM" },
+  { username: "hamshira@ssdklinika.uz",    role: "hamshira",    fullName: "Hamshira Hamshirova", category: "service", specialty: "Hamshira", position: "Hamshira",    env: "SEED_HAMSHIRA" },
+  { username: "texnik@ssdklinika.uz",      role: "texnik",      fullName: "Texnikov T.",    category: "service", specialty: "",         position: "Texnik xodim", env: "SEED_TEXNIK" },
+  { username: "hodim@ssdklinika.uz",       role: "hodim",       fullName: "Hodim Xodimov",  category: "service", specialty: "",         position: "Yordamchi",   env: "SEED_HODIM" },
 ];
 
 const client = new Client({ connectionString: DATABASE_URL });

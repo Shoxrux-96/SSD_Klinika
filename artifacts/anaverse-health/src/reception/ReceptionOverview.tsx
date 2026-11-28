@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { usePatients, useAppointments, useQueue } from '../admin/store';
 import { useTreatments } from '../admin/clinicalData';
-import { useDebts } from '../admin/debtsStore';
+import { usePatientDebts } from '../admin/patientDebts';
 import {
   CalendarCheck, Users, PhoneCall, ListOrdered, TrendingUp, UserPlus, FileText, AlertCircle,
 } from 'lucide-react';
@@ -29,7 +29,7 @@ export function ReceptionOverview() {
   const appts = useAppointments();
   const queue = useQueue();
   const treatments = useTreatments();
-  const debts = useDebts();
+  const debtSummary = usePatientDebts();
   const { period, setPeriod } = usePeriod('month');
 
   const periodLabel = periodLabelOf(period);
@@ -52,8 +52,8 @@ export function ReceptionOverview() {
   );
 
   // Ochiq qarzlar (registrator qarz bo'yicha qayta murojaat haqida xabar beradi)
-  const openDebts = useMemo(() => debts.filter((d) => d.status === 'ochiq'), [debts]);
-  const openDebtTotal = openDebts.reduce((s, d) => s + (d.amount ?? 0), 0);
+  const openDebts = debtSummary.list;
+  const openDebtTotal = debtSummary.total;
 
   const apptSeries = useMemo(
     () => bucketize(appts, (a) => a.date, () => 1, period),

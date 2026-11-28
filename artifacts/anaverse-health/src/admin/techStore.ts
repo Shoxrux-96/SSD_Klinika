@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react';
+import { registerRefetcher } from './realtime';
 
 export type TechProduct = {
   id: string;
@@ -45,8 +46,11 @@ async function hydrate() {
   } catch (e) { console.error('tech-products hydrate failed', e); }
 }
 
-export function useTechProducts() {
-  useEffect(() => { hydrate(); }, []);
+// Real-time: texnik mahsulotlarni majburiy qayta yuklaymiz.
+registerRefetcher(() => { hydrated = false; hydrate().catch(() => {}); });
+
+export function useTechProducts(enabled: boolean = true) {
+  useEffect(() => { if (enabled) hydrate(); }, [enabled]);
   return useSyncExternalStore(subscribe, () => state, () => state);
 }
 

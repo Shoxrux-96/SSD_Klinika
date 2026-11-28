@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { usePagination, TablePagination } from '../components/TablePagination';
+import { useAuth } from '../../auth/AuthContext';
 import {
   Archive,
   ArchiveRestore,
@@ -7,6 +8,7 @@ import {
   Briefcase,
   Edit3,
   Eye,
+  EyeOff,
   GraduationCap,
   LayoutGrid,
   Mail,
@@ -30,21 +32,31 @@ import {
   type EmployeeRole,
 } from '../store';
 
-const ROLE_OPTIONS: { value: EmployeeRole; label: string }[] = [
-  { value: 'oddiy',       label: "Oddiy (kira olmaydi)" },
-  { value: 'admin',       label: 'Administrator' },
-  { value: 'shifokor',    label: 'Shifokor' },
-  { value: 'laborant',    label: 'Laborant' },
-  { value: 'registrator', label: 'Registrator' },
-  { value: 'kassir',      label: 'Kassir' },
-  { value: 'buxgalter',   label: 'Buxgalter' },
+// Turi va rol birlashtirilgan: har bir variant kategoriya (shifokor/hodim) va tizim roli (login) ni belgilaydi.
+type TypeOption = { key: string; label: string; category: EmployeeCategory; role: EmployeeRole; login: boolean; loginOptional?: boolean };
+export const TYPE_OPTIONS: TypeOption[] = [
+  { key: 'shifokor',       label: 'Shifokor',                  category: 'medical', role: 'shifokor',    login: true },
+  { key: 'stomatolog',     label: 'Stomatolog (tish shifokori)', category: 'medical', role: 'stomatolog', login: true },
+  { key: 'laborant',       label: 'Laborant',                  category: 'service', role: 'laborant',    login: true },
+  { key: 'registrator',    label: 'Registrator',               category: 'service', role: 'registrator', login: true },
+  { key: 'kassir',         label: 'Kassir',                    category: 'service', role: 'kassir',      login: true },
+  { key: 'hamshira',       label: 'Hamshira',                  category: 'service', role: 'hamshira',    login: true },
+  { key: 'admin',          label: 'Administrator',             category: 'service', role: 'admin',       login: true },
+  { key: 'texnik',         label: 'Texnik xodim',              category: 'service', role: 'texnik',      login: true },
+  { key: 'hodim',          label: 'Hodim',                     category: 'service', role: 'hodim',       login: true, loginOptional: true },
 ];
+export function typeKeyFor(category: EmployeeCategory, role?: string | null): string {
+  if (category === 'medical') return role === 'stomatolog' ? 'stomatolog' : 'shifokor';
+  const hit = TYPE_OPTIONS.find((o) => o.category === 'service' && o.role === role);
+  return hit ? hit.key : 'hodim';
+}
 
 type Props = {
-  category: EmployeeCategory;
+  category: EmployeeCategory | 'all';
   title: string;
   subtitle: string;
-  positions: string[];
+  positionsMedical: string[];
+  positionsService: string[];
 };
 
 function fmtDate(ms: number) {
@@ -56,8 +68,16 @@ function initials(name: string) {
   return name.split(' ').map((n) => n[0]).slice(0, 2).join('').toUpperCase();
 }
 
-export function EmployeeList({ category, title, subtitle, positions }: Props) {
+export function EmployeeList({ category, title, subtitle, positionsMedical, positionsService }: Props) {
   const all = useEmployees();
+  // Hodim qo'shish/tahrirlash/arxivlash — faqat admin va registrator (RBAC: /employees write).
+  // Boshqalar (masalan kassir) faqat ko'radi — aks holda yozuv 403 bermasligi uchun tugmalar yashiriladi.
+  const { user } = useAuth();
+  const canManage = user?.role === 'admin' || user?.role === 'registrator';
+  // 'all' bo'lsa — yuqorida Barchasi / Shifokorlar / Hodimlar bo'yicha bo'linadi
+  const [scope, setScope] = useState<'all' | EmployeeCategory>('all');
+  const activeCat: 'all' | EmployeeCategory = category === 'all' ? scope : category;
+  const positions = activeCat === 'medical' ? positionsMedical : activeCat === 'service' ? positionsService : [...positionsMedical, ...positionsService];
   const [tab, setTab] = useState<'active' | 'archived'>('active');
   const [position, setPosition] = useState<string>('all');
   const [query, setQuery] = useState('');
@@ -69,7 +89,7 @@ export function EmployeeList({ category, title, subtitle, positions }: Props) {
   const list = useMemo(() => {
     const q = query.trim().toLowerCase();
     return all
-      .filter((e) => e.category === category)
+      .filter((e) => activeCat === 'all' || e.category === activeCat)
       .filter((e) => (tab === 'active' ? !e.archived : e.archived))
       .filter((e) => position === 'all' || e.position === position)
       .filter((e) =>
@@ -80,11 +100,11 @@ export function EmployeeList({ category, title, subtitle, positions }: Props) {
         e.specialty.toLowerCase().includes(q),
       )
       .sort((a, b) => b.addedAt - a.addedAt);
-  }, [all, category, tab, position, query]);
+  }, [all, activeCat, tab, position, query]);
 
-  const pg = usePagination(list, [category, tab, position, query, list.length]);
+  const pg = usePagination(list, [activeCat, tab, position, query, list.length]);
 
-  const total = all.filter((e) => e.category === category);
+  const total = all.filter((e) => activeCat === 'all' || e.category === activeCat);
   const active = total.filter((e) => !e.archived).length;
   const archived = total.length - active;
 
@@ -95,11 +115,13 @@ export function EmployeeList({ category, title, subtitle, positions }: Props) {
           <h1>{title}</h1>
           <p>{subtitle}</p>
         </div>
-        <div className="admin-page-actions">
-          <button className="admin-btn admin-btn-primary" onClick={() => setAdding(true)}>
-            <Plus size={15} /> Yangi {category === 'medical' ? 'hodim' : 'ishchi'}
-          </button>
-        </div>
+        {canManage && (
+          <div className="admin-page-actions">
+            <button className="admin-btn admin-btn-primary" onClick={() => setAdding(true)}>
+              <Plus size={15} /> Yangi {activeCat === 'medical' ? 'hodim' : activeCat === 'service' ? 'ishchi' : 'xodim'}
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="admin-stat-grid">
@@ -122,6 +144,13 @@ export function EmployeeList({ category, title, subtitle, positions }: Props) {
       </div>
 
       <section className="admin-card patients-toolbar">
+        {category === 'all' && (
+          <div className="patients-tabs">
+            <button className={scope === 'all' ? 'active' : ''} onClick={() => { setScope('all'); setPosition('all'); }}>Barchasi</button>
+            <button className={scope === 'medical' ? 'active' : ''} onClick={() => { setScope('medical'); setPosition('all'); }}>Shifokorlar</button>
+            <button className={scope === 'service' ? 'active' : ''} onClick={() => { setScope('service'); setPosition('all'); }}>Hodimlar</button>
+          </div>
+        )}
         <div className="patients-tabs">
           <button className={tab === 'active' ? 'active' : ''} onClick={() => setTab('active')}>Faol ({active})</button>
           <button className={tab === 'archived' ? 'active' : ''} onClick={() => setTab('archived')}>Arxiv ({archived})</button>
@@ -168,7 +197,7 @@ export function EmployeeList({ category, title, subtitle, positions }: Props) {
                 <div className="emp-photo-3x4">
                   {e.photo ? (
                     <img src={e.photo} alt={e.fullName} />
-                  ) : category === 'medical' ? (
+                  ) : e.category === 'medical' ? (
                     <img src="/assets/doctor-default.jpg" alt={e.fullName} />
                   ) : (
                     <div className="emp-photo-placeholder">{initials(e.fullName)}</div>
@@ -180,12 +209,12 @@ export function EmployeeList({ category, title, subtitle, positions }: Props) {
                     <strong className="emp-card-name">{e.fullName}</strong>
                     <div className="emp-card-foot">
                       <button className="admin-icon-btn sm" title="Ko‘rish" onClick={() => setViewing(e)}><Eye size={14} /></button>
-                      <button className="admin-icon-btn sm ok" title="Tahrirlash" onClick={() => setEditing(e)}><Edit3 size={14} /></button>
-                      {e.archived ? (
+                      {canManage && <button className="admin-icon-btn sm ok" title="Tahrirlash" onClick={() => setEditing(e)}><Edit3 size={14} /></button>}
+                      {canManage && (e.archived ? (
                         <button className="admin-icon-btn sm" title="Arxivdan chiqarish" onClick={() => unarchiveEmployee(e.id)}><ArchiveRestore size={14} /></button>
                       ) : (
                         <button className="admin-icon-btn sm missed" title="Arxivga olish" onClick={() => archiveEmployee(e.id)}><Archive size={14} /></button>
-                      )}
+                      ))}
                     </div>
                   </div>
                   <div className="emp-card-meta">
@@ -222,7 +251,7 @@ export function EmployeeList({ category, title, subtitle, positions }: Props) {
                       <div className="emp-table-photo">
                         {e.photo ? (
                           <img src={e.photo} alt={e.fullName} />
-                        ) : category === 'medical' ? (
+                        ) : e.category === 'medical' ? (
                           <img src="/assets/doctor-default.jpg" alt={e.fullName} />
                         ) : (
                           <span>{initials(e.fullName)}</span>
@@ -238,12 +267,12 @@ export function EmployeeList({ category, title, subtitle, positions }: Props) {
                     <td className="admin-cell-muted">{e.diploma}</td>
                     <td className="admin-cell-right">
                       <button className="admin-icon-btn sm" title="Ko‘rish" onClick={() => setViewing(e)}><Eye size={14} /></button>
-                      <button className="admin-icon-btn sm ok" title="Tahrirlash" onClick={() => setEditing(e)}><Edit3 size={14} /></button>
-                      {e.archived ? (
+                      {canManage && <button className="admin-icon-btn sm ok" title="Tahrirlash" onClick={() => setEditing(e)}><Edit3 size={14} /></button>}
+                      {canManage && (e.archived ? (
                         <button className="admin-icon-btn sm" title="Arxivdan chiqarish" onClick={() => unarchiveEmployee(e.id)}><ArchiveRestore size={14} /></button>
                       ) : (
                         <button className="admin-icon-btn sm missed" title="Arxivga olish" onClick={() => archiveEmployee(e.id)}><Archive size={14} /></button>
-                      )}
+                      ))}
                     </td>
                   </tr>
                 ))}
@@ -257,17 +286,19 @@ export function EmployeeList({ category, title, subtitle, positions }: Props) {
       {adding && (
         <EmployeeModal
           mode="add"
-          category={category}
-          positions={positions}
+          category={activeCat === 'service' ? 'service' : 'medical'}
+          positionsMedical={positionsMedical}
+          positionsService={positionsService}
           onClose={() => setAdding(false)}
-          onSave={(data) => { addEmployee({ ...data, category }); setAdding(false); }}
+          onSave={(data) => { addEmployee(data); setAdding(false); }}
         />
       )}
       {editing && (
         <EmployeeModal
           mode="edit"
-          category={category}
-          positions={positions}
+          category={editing.category}
+          positionsMedical={positionsMedical}
+          positionsService={positionsService}
           initial={editing}
           onClose={() => setEditing(null)}
           onSave={(data) => { updateEmployee(editing.id, data); setEditing(null); }}
@@ -276,6 +307,7 @@ export function EmployeeList({ category, title, subtitle, positions }: Props) {
       {viewing && (
         <EmployeeViewModal
           emp={viewing}
+          canEdit={canManage}
           onClose={() => setViewing(null)}
           onEdit={() => { setEditing(viewing); setViewing(null); }}
         />
@@ -286,7 +318,7 @@ export function EmployeeList({ category, title, subtitle, positions }: Props) {
 
 /* -------- View modal -------- */
 
-function EmployeeViewModal({ emp, onClose, onEdit }: { emp: Employee; onClose: () => void; onEdit: () => void }) {
+function EmployeeViewModal({ emp, onClose, onEdit, canEdit }: { emp: Employee; onClose: () => void; onEdit: () => void; canEdit?: boolean }) {
   return (
     <div className="appt-modal-backdrop" onClick={onClose}>
       <div className="appt-modal emp-view-modal" onClick={(e) => e.stopPropagation()}>
@@ -319,7 +351,7 @@ function EmployeeViewModal({ emp, onClose, onEdit }: { emp: Employee; onClose: (
             <strong>
               {emp.username ? (
                 <>
-                  <code>{emp.username}</code> · rol: <code>{emp.role ?? 'oddiy'}</code>
+                  <code>{emp.username}</code> · rol: <code>{emp.role ?? 'hodim'}</code>
                   {emp.hasPassword ? ' · parol o\'rnatilgan' : ' · parol o\'rnatilmagan'}
                 </>
               ) : "Login yaratilmagan"}
@@ -328,48 +360,70 @@ function EmployeeViewModal({ emp, onClose, onEdit }: { emp: Employee; onClose: (
         </div>
         <div className="appt-modal-foot">
           <button type="button" className="admin-btn admin-btn-ghost" onClick={onClose}>Yopish</button>
-          <button type="button" className="admin-btn admin-btn-primary" onClick={onEdit}>
-            <Edit3 size={15} /> Tahrirlash
-          </button>
+          {canEdit && (
+            <button type="button" className="admin-btn admin-btn-primary" onClick={onEdit}>
+              <Edit3 size={15} /> Tahrirlash
+            </button>
+          )}
         </div>
       </div>
     </div>
   );
 }
 
-/* -------- Add / Edit modal -------- */
+/* -------- Add / Edit modal (ixcham) -------- */
+
+const modalGrid: React.CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '10px 12px' };
+const full: React.CSSProperties = { gridColumn: '1 / -1' };
+const miniLabel: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: '#475569' };
 
 function EmployeeModal({
   mode,
   category,
-  positions,
+  positionsMedical,
+  positionsService,
   initial,
   onClose,
   onSave,
 }: {
   mode: 'add' | 'edit';
   category: EmployeeCategory;
-  positions: string[];
+  positionsMedical: string[];
+  positionsService: string[];
   initial?: Employee;
   onClose: () => void;
   onSave: (
-    data: Omit<Employee, 'id' | 'addedAt' | 'archived' | 'category' | 'hasPassword'> & { password?: string },
+    data: Omit<Employee, 'id' | 'addedAt' | 'archived' | 'hasPassword'> & { password?: string },
   ) => void;
 }) {
   const [photo, setPhoto] = useState<string>(initial?.photo ?? '');
   const [fullName, setFullName] = useState(initial?.fullName ?? '');
   const [phone, setPhone] = useState(initial?.phone ?? '+998 ');
   const [email, setEmail] = useState(initial?.email ?? '');
-  const [position, setPosition] = useState(initial?.position ?? positions[0]);
+  const [typeKey, setTypeKey] = useState<string>(
+    initial ? typeKeyFor(initial.category, initial.role) : (category === 'medical' ? 'shifokor' : 'hodim'),
+  );
+  const opt = TYPE_OPTIONS.find((o) => o.key === typeKey) ?? TYPE_OPTIONS[0];
+  const positions = opt.category === 'medical' ? positionsMedical : positionsService;
+  const [position, setPosition] = useState(initial?.position && positions.includes(initial.position) ? initial.position : positions[0]);
   const [specialty, setSpecialty] = useState(initial?.specialty ?? '');
   const [experience, setExperience] = useState(initial?.experience ?? '');
   const [diploma, setDiploma] = useState(initial?.diploma ?? '');
-  // Tizimga kirish
   const [username, setUsername] = useState(initial?.username ?? '');
-  const [role, setRole] = useState<EmployeeRole>((initial?.role as EmployeeRole) ?? 'oddiy');
   const [password, setPassword] = useState('');
   const [showPwd, setShowPwd] = useState(false);
-  const [pwdErr, setPwdErr] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  // Hodim uchun login/parol ixtiyoriy: ikkalasi ham bo'sh bo'lsa — tizimga kirmaydi.
+  const hasLogin = opt.login && (!opt.loginOptional || username.trim() !== '' || password !== '');
+  const needPassword = hasLogin && (mode === 'add' || !initial?.hasPassword);
+
+  const changeType = (key: string) => {
+    const next = TYPE_OPTIONS.find((o) => o.key === key) ?? TYPE_OPTIONS[0];
+    setTypeKey(key);
+    const list = next.category === 'medical' ? positionsMedical : positionsService;
+    if (!list.includes(position)) setPosition(list[0]);
+  };
 
   const onPhotoFile = (file: File | null) => {
     if (!file) return;
@@ -380,21 +434,19 @@ function EmployeeModal({
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fullName.trim()) return;
-    setPwdErr(null);
-    // Agar login ma'lumotlari to'ldirilgan bo'lsa — validatsiya
-    const wantsLogin = Boolean(username.trim()) || role !== 'oddiy';
-    if (wantsLogin && !username.trim()) {
-      setPwdErr("Rol tanlanganida login (foydalanuvchi nomi) ham kerak"); return;
+    setErr(null);
+    if (!fullName.trim()) { setErr("To‘liq ism majburiy"); return; }
+    if (!phone.trim() || phone.trim() === '+998') { setErr("Telefon raqami majburiy"); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setErr("Email to‘g‘ri kiritilishi kerak"); return; }
+    if (!position) { setErr("Lavozimni tanlang"); return; }
+    if (hasLogin) {
+      if (!username.trim()) { setErr("Login majburiy"); return; }
+      if (needPassword && password.length === 0) { setErr("Parol majburiy (kamida 8 belgi)"); return; }
     }
-    // Yangi hodim bo'lsa va rol belgilansa — parol majburiy
-    if (mode === 'add' && wantsLogin && password.length === 0) {
-      setPwdErr("Yangi hodim uchun parol o'rnatish kerak (kamida 8 belgi)"); return;
-    }
-    if (password.length > 0 && password.length < 8) {
-      setPwdErr("Parol kamida 8 ta belgi bo'lishi kerak"); return;
-    }
+    if (password.length > 0 && password.length < 8) { setErr("Parol kamida 8 ta belgi bo‘lishi kerak"); return; }
     onSave({
+      category: opt.category,
+      role: hasLogin ? opt.role : 'hodim',
       photo: photo || undefined,
       fullName: fullName.trim(),
       phone: phone.trim(),
@@ -403,135 +455,116 @@ function EmployeeModal({
       specialty: specialty.trim(),
       experience: experience.trim(),
       diploma: diploma.trim(),
-      username: username.trim() || null,
-      role,
-      ...(password ? { password } : {}),
+      username: hasLogin ? username.trim() : null,
+      ...(hasLogin && password ? { password } : {}),
     });
   };
 
   return (
     <div className="appt-modal-backdrop" onClick={onClose}>
-      <form className="appt-modal emp-modal" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
-        <div className="appt-modal-head">
-          <h3>
-            {mode === 'add' ? <Plus size={18} /> : <Edit3 size={18} />}
-            {mode === 'add' ? `Yangi ${category === 'medical' ? 'hodim' : 'ishchi'} qo‘shish` : 'Tahrirlash'}
+      <form
+        className="appt-modal"
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={submit}
+        style={{ maxWidth: 560, width: '100%' }}
+      >
+        <div className="appt-modal-head" style={{ padding: '12px 16px' }}>
+          <h3 style={{ fontSize: 16, margin: 0 }}>
+            {mode === 'add' ? <Plus size={16} /> : <Edit3 size={16} />}
+            {mode === 'add' ? 'Yangi xodim qo‘shish' : 'Xodimni tahrirlash'}
           </h3>
           <button type="button" className="admin-icon-btn sm" onClick={onClose} aria-label="Yopish"><X size={16} /></button>
         </div>
-        <div className="appt-modal-body emp-form-body">
-          <div className="emp-form-photo">
-            {photo ? (
-              <img src={photo} alt="" className="emp-view-avatar img" />
-            ) : (
-              <div className="emp-view-avatar">{fullName ? initials(fullName) : '?'}</div>
-            )}
-            <label className="emp-upload-btn">
-              <Upload size={14} /> {photo ? 'Rasmni almashtirish' : 'Rasm yuklash'}
-              <input type="file" accept="image/*" onChange={(e) => onPhotoFile(e.target.files?.[0] ?? null)} hidden />
+
+        <div className="appt-modal-body" style={{ padding: 16, ...modalGrid }}>
+          <div style={{ ...full, display: 'flex', alignItems: 'center', gap: 12 }}>
+            <label className="emp-photo-pick" title="Rasm yuklash" style={{ cursor: 'pointer', flexShrink: 0 }}>
+              <div style={{ width: 52, height: 52, borderRadius: '50%', overflow: 'hidden', display: 'grid', placeItems: 'center', background: '#eef2ff', color: '#4f46e5', fontWeight: 700 }}>
+                {photo ? <img src={photo} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <Plus size={18} />}
+              </div>
+              <input type="file" accept="image/*" hidden onChange={(e) => onPhotoFile(e.target.files?.[0] ?? null)} />
             </label>
-            {photo && (
-              <button type="button" className="emp-upload-btn ghost" onClick={() => setPhoto('')}>
-                <X size={13} /> O‘chirish
-              </button>
-            )}
+            <label style={{ ...miniLabel, flex: 1 }}>
+              <span>To‘liq ism *</span>
+              <input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Ism Familiya" autoFocus />
+            </label>
           </div>
 
-          <label>
-            <span>To‘liq ism</span>
-            <input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Ism Familiya" required autoFocus />
+          <label style={miniLabel}>
+            <span>Telefon *</span>
+            <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+998 90 ..." required />
+          </label>
+          <label style={miniLabel}>
+            <span>Email *</span>
+            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="user@ssdklinika.uz" required />
           </label>
 
-          <div className="appt-modal-row">
-            <label>
-              <span>Telefon raqami</span>
-              <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+998 90 ..." />
-            </label>
-            <label>
-              <span>Email</span>
-              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="user@ssdklinika.uz" />
-            </label>
-          </div>
+          <label style={miniLabel}>
+            <span>Turi / rol *</span>
+            <select value={typeKey} onChange={(e) => changeType(e.target.value)}>
+              {TYPE_OPTIONS.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+            </select>
+          </label>
+          <label style={miniLabel}>
+            <span>Lavozim *</span>
+            <select value={position} onChange={(e) => setPosition(e.target.value)}>
+              {positions.map((p) => <option key={p} value={p}>{p}</option>)}
+            </select>
+          </label>
 
-          <div className="appt-modal-row">
-            <label>
-              <span>Lavozim</span>
-              <select value={position} onChange={(e) => setPosition(e.target.value)}>
-                {positions.map((p) => <option key={p} value={p}>{p}</option>)}
-              </select>
-            </label>
-            <label>
-              <span>Mutaxassislik</span>
-              <input value={specialty} onChange={(e) => setSpecialty(e.target.value)} placeholder="Masalan: Ortodont" />
-            </label>
-          </div>
+          <label style={miniLabel}>
+            <span>Mutaxassislik</span>
+            <input value={specialty} onChange={(e) => setSpecialty(e.target.value)} placeholder="Masalan: Ortodont" />
+          </label>
+          <label style={miniLabel}>
+            <span>Tajriba</span>
+            <input value={experience} onChange={(e) => setExperience(e.target.value)} placeholder="5 yil" />
+          </label>
+          <label style={{ ...miniLabel, ...full }}>
+            <span>Diplom</span>
+            <input value={diploma} onChange={(e) => setDiploma(e.target.value)} placeholder="TTA, 2018 — stomatologiya" />
+          </label>
 
-          <div className="appt-modal-row">
-            <label>
-              <span>Tajriba</span>
-              <input value={experience} onChange={(e) => setExperience(e.target.value)} placeholder="5 yil" />
-            </label>
-            <label>
-              <span>Diplom</span>
-              <input value={diploma} onChange={(e) => setDiploma(e.target.value)} placeholder="TTA, 2018 — stomatologiya" />
-            </label>
-          </div>
-
-          <div className="emp-auth-section">
-            <div className="emp-auth-head">
-              <strong>Tizimga kirish ma'lumotlari</strong>
-              <small>Hodim o'z paneliga kirishi uchun. Bo'sh qoldirsangiz — hodim tizimga kira olmaydi.</small>
-            </div>
-            <div className="appt-modal-row">
-              <label>
-                <span>Login (foydalanuvchi nomi)</span>
-                <input
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="masalan: aqodirov"
-                  autoComplete="off"
-                />
+          {opt.login && (
+            <>
+              <label style={miniLabel}>
+                <span>{opt.loginOptional ? 'Login' : 'Login *'}</span>
+                <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="masalan: aqodirov" autoComplete="off" />
               </label>
-              <label>
-                <span>Rol</span>
-                <select value={role} onChange={(e) => setRole(e.target.value as EmployeeRole)}>
-                  {ROLE_OPTIONS.map((r) => (
-                    <option key={r.value} value={r.value}>{r.label}</option>
-                  ))}
-                </select>
+              <label style={miniLabel}>
+                <span>{mode === 'edit' && initial?.hasPassword ? 'Yangi parol (ixtiyoriy)' : opt.loginOptional ? 'Parol' : 'Parol *'}</span>
+                <div style={{ position: 'relative' }}>
+                  <input
+                    type={showPwd ? 'text' : 'password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={mode === 'edit' && initial?.hasPassword ? 'O‘zgarmaydi' : 'Kamida 8 belgi'}
+                    autoComplete="new-password"
+                    style={{ width: '100%', paddingRight: 40 }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPwd((v) => !v)}
+                    aria-label={showPwd ? 'Parolni yashirish' : 'Parolni ko‘rsatish'}
+                    title={showPwd ? 'Yashirish' : 'Ko‘rsatish'}
+                    style={{ position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)', display: 'grid', placeItems: 'center', width: 28, height: 28, background: 'transparent', border: 0, color: '#64748b', cursor: 'pointer' }}
+                  >
+                    {showPwd ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
               </label>
+            </>
+          )}
+          {opt.loginOptional && (
+            <div style={{ ...full, fontSize: 12, color: '#64748b', background: '#f8fafc', borderRadius: 8, padding: '8px 10px' }}>
+              Login va parol ixtiyoriy. Bo‘sh qoldirsangiz, hodim tizimga kirmaydi. Biri to‘ldirilsa — ikkalasi ham majburiy.
             </div>
-            <label>
-              <span>
-                {mode === 'edit' && initial?.hasPassword ? "Parolni yangilash (ixtiyoriy)" : "Parol"}
-                <small style={{ color: '#64748b', fontWeight: 400 }}> — kamida 8 ta belgi</small>
-              </span>
-              <div style={{ position: 'relative' }}>
-                <input
-                  type={showPwd ? 'text' : 'password'}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder={mode === 'edit' && initial?.hasPassword ? "Bo'sh qoldirsangiz o'zgarmaydi" : "Yangi parol"}
-                  autoComplete="new-password"
-                  style={{ paddingRight: 72 }}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPwd((v) => !v)}
-                  style={{
-                    position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)',
-                    padding: '4px 8px', fontSize: 12, background: 'transparent',
-                    border: 0, color: '#4f46e5', cursor: 'pointer',
-                  }}
-                >
-                  {showPwd ? "Yashirish" : "Ko'rsatish"}
-                </button>
-              </div>
-            </label>
-            {pwdErr && <div className="emp-auth-err">{pwdErr}</div>}
-          </div>
+          )}
         </div>
-        <div className="appt-modal-foot">
+
+        {err && <div style={{ padding: '0 16px 8px', color: '#dc2626', fontSize: 13 }}>{err}</div>}
+
+        <div className="appt-modal-foot" style={{ padding: '10px 16px' }}>
           <button type="button" className="admin-btn admin-btn-ghost" onClick={onClose}>Bekor qilish</button>
           <button type="submit" className="admin-btn admin-btn-primary">
             {mode === 'add' ? <><Plus size={15} /> Qo‘shish</> : 'Saqlash'}

@@ -1,23 +1,8 @@
-import { pgTable, text, bigint, integer, boolean, jsonb, index } from "drizzle-orm/pg-core";
+import { pgTable, text, bigint, integer, boolean, index, uniqueIndex } from "drizzle-orm/pg-core";
 
 // Barcha tibbiy yozuvlar `patientId` + `patientJshshir` juftligi bilan bog'lanadi.
 // Birlamchi JOIN kaliti — `patientId` (patients.id UUID). `patientJshshir` esa
 // qo'shimcha tekshiruv va xavfsizlik uchun (ism-familya o'zgarsa ham karta qoladi).
-
-export const prescriptionsTable = pgTable(
-  "prescriptions",
-  {
-    id: text("id").primaryKey(),
-    patientId: text("patient_id").notNull(), // patients.id (UUID)
-    patientJshshir: text("patient_jshshir"), // ikkinchi darajali identifikator
-    doctorId: text("doctor_id").notNull(),
-    date: text("date").notNull(),
-    medications: jsonb("medications").notNull().default([]),
-    notes: text("notes"),
-    createdAt: bigint("created_at", { mode: "number" }).notNull(),
-  },
-  (t) => ({ byPatient: index("rx_patient_idx").on(t.patientId) }),
-);
 
 export const treatmentsTable = pgTable(
   "treatments",
@@ -36,6 +21,40 @@ export const treatmentsTable = pgTable(
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
   },
   (t) => ({ byPatient: index("tr_patient_idx").on(t.patientId) }),
+);
+
+// Statsionar (yotib davolanish) — bemor klinikada N kun yotadi.
+// jami = kun × kunlik narx. Olib boruvchi shifokorga foiz ulush (default 40%),
+// shu ulushdan yo'naltirgan shifokorga belgilangan summa (default 50 000).
+export const stationaryTreatmentsTable = pgTable(
+  "stationary_treatments",
+  {
+    id: text("id").primaryKey(),
+    patientId: text("patient_id"),
+    patientJshshir: text("patient_jshshir"),
+    patientName: text("patient_name").notNull().default(""),
+    doctorId: text("doctor_id"),            // olib boruvchi shifokor
+    doctorName: text("doctor_name").notNull().default(""),
+    referrerId: text("referrer_id"),        // yo'naltirgan shifokor
+    referrerName: text("referrer_name").notNull().default(""),
+    diagnosis: text("diagnosis"),
+    department: text("department"),
+    roomNo: text("room_no"),
+    admitDate: text("admit_date").notNull(),
+    dischargeDate: text("discharge_date"),
+    days: integer("days").notNull().default(1),
+    dailyPrice: integer("daily_price").notNull().default(0),
+    totalAmount: integer("total_amount").notNull().default(0),
+    doctorSharePercent: integer("doctor_share_percent").notNull().default(40),
+    referrerAmount: integer("referrer_amount").notNull().default(50000),
+    status: text("status").notNull().default("yotibdi"), // yotibdi | chiqarildi
+    note: text("note"),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+  },
+  (t) => ({
+    byPatient: index("stat_patient_idx").on(t.patientId),
+    byStatus: index("stat_status_idx").on(t.status),
+  }),
 );
 
 export const labResultsTable = pgTable(
@@ -74,10 +93,14 @@ export const dentalRecordsTable = pgTable(
     date: text("date").notNull(),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
   },
-  (t) => ({ byPatient: index("dental_patient_idx").on(t.patientId) }),
+  (t) => ({
+    byPatient: index("dental_patient_idx").on(t.patientId),
+    // Har bir bemorning har bir tishi uchun bitta yozuv (upsert shu kalit bo'yicha)
+    byTooth: uniqueIndex("dental_patient_tooth_uniq").on(t.patientId, t.tooth),
+  }),
 );
 
-export type Prescription = typeof prescriptionsTable.$inferSelect;
+export type StationaryTreatment = typeof stationaryTreatmentsTable.$inferSelect;
 export type Treatment = typeof treatmentsTable.$inferSelect;
 export type LabResult = typeof labResultsTable.$inferSelect;
 export type DentalRecord = typeof dentalRecordsTable.$inferSelect;

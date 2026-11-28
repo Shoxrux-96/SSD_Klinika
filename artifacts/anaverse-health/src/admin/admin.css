@@ -1,8 +1,10 @@
 /* ===== ADMIN DASHBOARD ===== */
 .admin-shell {
   display: grid;
-  grid-template-columns: 268px 1fr;
+  /* minmax(0, 1fr) — kontent ustuni ekranʼdan oshib ketmaydi; keng jadvallar o'z ichida scroll bo'ladi */
+  grid-template-columns: 268px minmax(0, 1fr);
   min-height: 100vh;
+  width: 100%;
   background: #eceff8;
   font-family: var(--app-font-sans, 'DM Sans', sans-serif);
   color: #0b1230;
@@ -26,6 +28,7 @@
   justify-content: space-between;
   gap: 10px;
   padding: 20px 20px 16px;
+  flex: none; /* header doim tepada qoladi, qisqarmaydi */
 }
 .admin-brand {
   display: flex;
@@ -72,7 +75,10 @@
 }
 
 .admin-nav {
-  flex: 1;
+  flex: 1 1 auto;
+  /* min-height:0 — flex ichida nav o'z balandligidan oshsa ichkarida scroll bo'ladi,
+     shunda sidebar o'zi cho'zilmaydi va footer (chiqish tugmasi) doim ko'rinadi */
+  min-height: 0;
   padding: 10px 12px 20px;
   overflow-y: auto;
 }
@@ -158,6 +164,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
+  flex: none; /* footer doim ko'rinadi, scroll faqat nav ichida bo'ladi */
 }
 .admin-user-chip {
   display: flex;
@@ -385,6 +392,8 @@
   display: flex;
   flex-direction: column;
   gap: 24px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* Page shell */
@@ -392,6 +401,24 @@
   display: flex;
   flex-direction: column;
   gap: 22px;
+  min-width: 0;
+  max-width: 100%;
+}
+/* Sahifa ichidagi bevosita bloklar kontent kengligidan oshmasin (keng bo'lsa — o'z scroll'i) */
+.admin-page > * { min-width: 0; max-width: 100%; }
+/* min-width:0 — karta grid/flex ichida bo'lsa, ichidagi keng jadval uni cho'zmaydi;
+   jadval o'z .admin-table-wrap ichida scroll bo'ladi */
+.admin-card { max-width: 100%; min-width: 0; }
+
+/* Ikki ustunli responsive grid: keng ekranda 2 ustun, tor ekranda 1 ustun.
+   minmax(0,1fr) — ustunlar ichidagi kontent kengligidan oshmasin. */
+.admin-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+@media (max-width: 900px) {
+  .admin-grid-2 { grid-template-columns: 1fr; }
 }
 .admin-page-head {
   display: flex;
@@ -457,7 +484,7 @@
 /* Stats */
 .admin-stat-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
   gap: 16px;
 }
 .admin-stat-card {
@@ -557,6 +584,8 @@
 /* Table */
 .admin-table-wrap {
   overflow-x: auto;
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
 }
 .admin-table {
   width: 100%;
@@ -586,7 +615,7 @@
   border-bottom: 0;
 }
 .admin-cell-right {
-  text-align: right;
+  text-align: left;
   white-space: nowrap;
 }
 .admin-cell-center {
@@ -850,7 +879,7 @@
   .admin-row { grid-template-columns: 1fr; }
 }
 @media (max-width: 820px) {
-  .admin-shell { grid-template-columns: 1fr; }
+  .admin-shell { grid-template-columns: minmax(0, 1fr); }
   .admin-sidebar {
     position: fixed;
     top: 0;
@@ -917,7 +946,7 @@
 
 /* Dashboard analytics */
 .dashboard-kpis {
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
 }
 .dashboard-row {
   display: grid;
@@ -1723,6 +1752,20 @@
   border-color: #ff3c00;
   box-shadow: 0 0 0 3px rgba(255,60,0,.12);
 }
+.appt-patient-pop {
+  position: absolute; top: calc(100% + 2px); left: 0; right: 0;
+  background: #fff; border: 1px solid #e2e8f0; border-radius: 10px;
+  box-shadow: 0 10px 30px -8px rgba(15,23,42,.18); z-index: 20;
+  max-height: 240px; overflow-y: auto; padding: 4px;
+}
+.appt-patient-item {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  width: 100%; padding: 8px 10px; border: 0; background: transparent;
+  border-radius: 6px; cursor: pointer; text-align: left; font-size: 13px;
+}
+.appt-patient-item:hover { background: #f1f5f9; }
+.appt-patient-item strong { color: #0f172a; font-weight: 600; }
+.appt-patient-item span { color: #64748b; font-size: 12px; }
 .appt-modal-foot {
   display: flex;
   justify-content: flex-end;
@@ -1757,6 +1800,195 @@
 .appt-modal-foot .admin-btn[disabled] {
   opacity: .5;
   cursor: not-allowed;
+}
+
+/* Yangi bemor modali — qidiruvli geo tanlov dropdown'i kesilmasin */
+.patient-add-modal { overflow: visible; }
+.patient-add-modal .appt-modal-head { border-top-left-radius: 14px; border-top-right-radius: 14px; }
+.patient-add-modal .appt-modal-foot { border-bottom-left-radius: 14px; border-bottom-right-radius: 14px; }
+
+/* Qidiruvli tanlov (viloyat / tuman / mahalla) */
+.geo-select { position: relative; }
+.appt-modal-body .geo-select-input {
+  width: 100%;
+  padding: 10px 34px 10px 12px;
+  border: 1px solid #e5e8f5;
+  border-radius: 8px;
+  font-size: 13px;
+  color: #0e1430;
+  background: #fff;
+  transition: .15s;
+}
+.geo-select-input::placeholder { color: #9aa0b8; }
+.appt-modal-body .geo-select-input:focus {
+  outline: 0;
+  border-color: #ff3c00;
+  box-shadow: 0 0 0 3px rgba(255, 60, 0, .12);
+}
+.geo-select.is-disabled .geo-select-input {
+  background: #f3f4f8;
+  color: #9aa0b8;
+  cursor: not-allowed;
+}
+.geo-select-caret {
+  position: absolute;
+  right: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: #9aa0b8;
+  pointer-events: none;
+}
+.geo-select-drop {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 60;
+  background: #fff;
+  border: 1px solid #e5e8f5;
+  border-radius: 10px;
+  box-shadow: 0 14px 34px rgba(14, 20, 48, .18);
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 4px;
+}
+.geo-select-opt {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border: 0;
+  background: transparent;
+  border-radius: 7px;
+  font-size: 13px;
+  color: #0e1430;
+  cursor: pointer;
+  font-family: inherit;
+}
+.geo-select-opt:hover,
+.geo-select-opt.is-active { background: #f1f3fb; }
+.geo-select-opt.is-selected { color: #ff3c00; font-weight: 600; }
+.geo-select-empty,
+.geo-select-more {
+  padding: 8px 10px;
+  font-size: 12px;
+  color: #8a90ab;
+}
+.geo-select-more { border-top: 1px solid #eef0f8; margin-top: 2px; }
+
+/* ===== Registrator "Mening daromadim" ===== */
+.me2-filter { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.me2-tabs {
+  display: inline-flex;
+  background: #eef1f8;
+  border: 1px solid #e2e6f1;
+  border-radius: 10px;
+  padding: 3px;
+  gap: 2px;
+}
+.me2-tabs button {
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: #58608a;
+  padding: 7px 15px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: .15s;
+}
+.me2-tabs button:hover { color: #0e1430; }
+.me2-tabs button.active { background: #fff; color: #ff3c00; box-shadow: 0 1px 3px rgba(14, 20, 48, .12); }
+.me2-date { max-width: 170px; }
+
+.me2-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.me2-pill-ok { background: #e8f6ef; color: #0e8e52; }
+.me2-pill-warn { background: #fff6e0; color: #a86a00; }
+.me2-pill-bad { background: #fde6df; color: #c2410c; }
+.me2-row-off td { background: #fafbfe; color: #9aa0b8; }
+
+/* Davomat xulosa kartalari — ikona rang urg'usi */
+.admin-stat-card.me2-ok .admin-stat-icon { background: #e8f6ef; color: #0e8e52; }
+.admin-stat-card.me2-warn .admin-stat-icon { background: #fff6e0; color: #a86a00; }
+.admin-stat-card.me2-bad .admin-stat-icon { background: #fde6df; color: #c2410c; }
+
+/* Kunlik davomat — kalendar ko'rinishi */
+.me2-cal-total { font-size: 13px; color: #58608a; white-space: nowrap; }
+.me2-cal-total strong { color: #0e8e52; font-variant-numeric: tabular-nums; }
+.me2-cal {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+.me2-cal-dow {
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: #58608a;
+  text-transform: uppercase;
+  letter-spacing: .4px;
+  padding: 2px 0 4px;
+}
+.me2-cal-dow.sun { color: #c2410c; }
+.me2-cal-cell {
+  min-height: 92px;
+  border: 1px solid #e8eaf4;
+  border-radius: 10px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: #fff;
+  min-width: 0;
+}
+.me2-cal-cell.empty { border: 0; background: transparent; }
+.me2-cal-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.me2-cal-day { font-size: 14px; font-weight: 700; color: #0e1430; }
+.me2-cal-tag {
+  font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
+  letter-spacing: .3px; white-space: nowrap;
+}
+.me2-cal-amt { margin-top: auto; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.me2-cal-amt small { font-weight: 600; font-size: 10px; color: #94a3b8; margin-left: 2px; }
+.me2-cal-sub { margin-top: auto; font-size: 11px; color: #9aa0b8; }
+/* holat ranglari */
+.me2-cal-cell.keldi { background: #f0faf4; border-color: #cdecda; }
+.me2-cal-cell.keldi .me2-cal-tag { background: #e8f6ef; color: #0e8e52; }
+.me2-cal-cell.keldi .me2-cal-amt { color: #0e8e52; }
+.me2-cal-cell.kech { background: #fffaf0; border-color: #f3e3bf; }
+.me2-cal-cell.kech .me2-cal-tag { background: #fff6e0; color: #a86a00; }
+.me2-cal-cell.kech .me2-cal-amt { color: #0e8e52; }
+.me2-cal-cell.kelmagan { background: #fdf4f1; border-color: #f4d6cb; }
+.me2-cal-cell.kelmagan .me2-cal-tag { background: #fde6df; color: #c2410c; }
+.me2-cal-cell.sunday { background: #fafbfe; border-style: dashed; }
+.me2-cal-cell.sunday .me2-cal-day { color: #9aa0b8; }
+.me2-cal-cell.today { box-shadow: 0 0 0 2px rgba(255, 60, 0, .2); border-color: #ff3c00; }
+.me2-cal-legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 16px; font-size: 12px; color: #58608a; }
+.me2-cal-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.me2-cal-legend i { width: 12px; height: 12px; border-radius: 4px; display: inline-block; border: 1px solid rgba(14, 20, 48, .08); }
+
+@media (max-width: 720px) {
+  .me2-cal { gap: 4px; }
+  .me2-cal-cell { min-height: 66px; padding: 5px; border-radius: 8px; gap: 2px; }
+  .me2-cal-day { font-size: 12px; }
+  .me2-cal-amt { font-size: 11px; }
+  .me2-cal-amt small { display: none; }
+  .me2-cal-tag { font-size: 9px; padding: 1px 5px; }
+  .me2-cal-dow { font-size: 9px; }
+}
+@media (max-width: 460px) {
+  .me2-cal-tag { display: none; }
+  .me2-cal-cell { min-height: 56px; }
 }
 
 @media (max-width: 820px) {
@@ -2127,7 +2359,7 @@
 /* ===== Current-call cards on left column (kabinetda + keyingi) ===== */
 .tv-call-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
   gap: 12px;
   flex-shrink: 0;
   margin-bottom: 4px;
@@ -3993,7 +4225,7 @@ input, select, textarea {
   border-bottom: 1px solid #e2e8f0;
   padding: 14px 18px;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
   gap: 14px;
 }
 .lab-doc-body .lab-doc-sidepanel .lab-section { margin: 0; }
@@ -4415,7 +4647,7 @@ input, select, textarea {
 .med-visit-modal-head { background: linear-gradient(90deg, #fff5ef, #fff); border-bottom-color: #fde4d9; }
 .med-visit-modal-head h3 { color: #8a2000; }
 .med-visit-form { overflow-y: auto; flex: 1; }
-.med-visit-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; margin-top: 10px; }
+.med-visit-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 10px; margin-top: 10px; }
 .med-visit-field { display: grid; gap: 4px; }
 .med-visit-field > span {
   display: inline-flex;
@@ -4522,7 +4754,7 @@ input, select, textarea {
 .rep-kpi-primary small, .rep-kpi-primary strong, .rep-kpi-primary .rep-kpi-sub { color: #fff; }
 .rep-kpi-primary .rep-kpi-sub { opacity: .85; }
 
-.rep-table .rep-num { text-align: right; font-variant-numeric: tabular-nums; }
+.rep-table .rep-num { text-align: left; font-variant-numeric: tabular-nums; }
 .rep-table tfoot td { background: #f8fafc; border-top: 2px solid #e2e8f0; }
 .rep-empty { padding: 32px; text-align: center; color: #64748b; }
 
@@ -4658,6 +4890,7 @@ input, select, textarea {
   border-bottom: 1px solid #e2e8f0;
 }
 .tw-steps-5 { grid-template-columns: repeat(5, 1fr); }
+.tw-steps-6 { grid-template-columns: repeat(6, 1fr); }
 .tw-checks-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
@@ -5220,7 +5453,7 @@ input, select, textarea {
 }
 
 .debt-table th, .debt-table td { font-size: 13px; }
-.debt-table .t-right { text-align: right; }
+.debt-table .t-right { text-align: left; }
 
 .debt-phone {
   display: inline-flex; align-items: center; gap: 4px;
@@ -5390,15 +5623,22 @@ input, select, textarea {
   font-size: 13px;
 }
 .tw-summary-services li strong { color: #ff3c00; }
+.tw-summary-breakdown {
+  display: flex; flex-direction: column; gap: 4px;
+  margin-top: 8px; padding: 8px 12px;
+  background: #f8fafc; border: 1px solid #eef2f7; border-radius: 8px;
+}
+.tw-summary-breakdown > div { display: flex; justify-content: space-between; font-size: 13px; color: #475569; }
+.tw-summary-breakdown > div strong { color: #0f172a; font-weight: 600; }
 .tw-summary-total {
-  display: flex; justify-content: space-between;
-  padding: 10px 12px;
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 11px 12px; margin-top: 8px;
   background: #ff3c00;
   color: #fff;
   border-radius: 8px;
-  font-size: 14px;
+  font-size: 14px; font-weight: 600;
 }
-.tw-summary-total strong { font-size: 16px; }
+.tw-summary-total strong { font-size: 17px; }
 
 .tw-foot {
   display: flex;
@@ -5409,9 +5649,38 @@ input, select, textarea {
   background: #fff;
 }
 
+/* --- Yangi davolash / tahrirlash — to'liq sahifa ko'rinishi (modal emas) --- */
+.tw-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: #eef2f7;
+  display: flex;
+  justify-content: center;
+}
+.tw-modal.tw-modal-fullscreen {
+  width: 100%;
+  max-width: 1000px;
+  height: 100%;
+  max-height: none;
+  border-radius: 0;
+  box-shadow: 0 0 0 1px #e2e8f0;
+  overflow: hidden;              /* ichki tw-body o'zi scroll bo'ladi */
+}
+/* Faqat tana (tw-body) scroll bo'ladi; sarlavha, qadamlar va footer joyida qoladi */
+.tw-modal.tw-modal-fullscreen .tw-head,
+.tw-modal.tw-modal-fullscreen .tw-steps,
+.tw-modal.tw-modal-fullscreen .tw-foot { flex: 0 0 auto; }
+.tw-modal.tw-modal-fullscreen .tw-body { flex: 1 1 auto; overflow-y: auto; min-height: 0; }
+.tw-modal.tw-modal-fullscreen .tw-foot { box-shadow: 0 -4px 14px rgba(15, 23, 42, .06); }
+@media (max-width: 1040px) {
+  .tw-modal.tw-modal-fullscreen { max-width: 100%; }
+}
+
 @media (max-width: 640px) {
   .tw-steps { grid-template-columns: repeat(2, 1fr); }
   .tw-steps-5 { grid-template-columns: repeat(2, 1fr); }
+  .tw-steps-6 { grid-template-columns: repeat(2, 1fr); }
   .tw-summary-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 720px) {
@@ -5613,3 +5882,410 @@ input, select, textarea {
 @media (max-width: 640px) {
   .admin-map-picker, .admin-map-picker-map { height: 260px; }
 }
+
+/* Shifokor ulushi (foiz) — xizmat biriktirish sahifasida */
+.assign-share { display: inline-flex; align-items: center; gap: 4px; background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 3px 8px; }
+.assign-share input { width: 56px; border: 0; outline: none; text-align: right; font-weight: 700; font-size: 13px; background: transparent; }
+.assign-share span { color: #64748b; font-size: 12px; font-weight: 600; }
+.assign-share:focus-within { border-color: #4f46e5; }
+.svc-share-chip.muted { color: #94a3b8; background: transparent; }
+.assign-share-note { font-size: 11px; font-weight: 600; color: #64748b; margin-left: 4px; }
+.assign-share-note.ok { color: #059669; }
+.assign-share-note.err { color: #dc2626; }
+
+/* Texnik buyurtma — birlashgan hisobot jadvali */
+.tj-report .tr-toolbar { flex-wrap: wrap; gap: 8px 10px; }
+.tj-report .tr-toolbar .admin-input { height: 34px; font-size: 13px; }
+.tj-table-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; padding: 10px 4px 6px; font-size: 13px; color: #475569; }
+.tj-table-head strong { font-size: 14px; color: #0f172a; }
+.tj-expand { display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; padding: 0; cursor: pointer; color: inherit; font: inherit; }
+.tj-sub-row td { background: #f8fafc; font-size: 13px; }
+.tj-sub-name { padding-left: 28px !important; }
+.tj-total-row td { border-top: 2px solid #e2e8f0; background: #f1f5f9; }
+
+/* ===== Topbar bemor qidiruvi ===== */
+.pt-search { position: relative; }
+.pt-search-drop {
+  position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 60;
+  background: #fff; border: 1px solid #e2e8f0; border-radius: 10px;
+  box-shadow: 0 12px 30px rgba(15,23,42,.14); max-height: 360px; overflow: auto; padding: 4px;
+}
+.pt-search-item {
+  display: flex; width: 100%; flex-direction: column; align-items: flex-start; gap: 2px;
+  padding: 8px 10px; border: 0; background: transparent; border-radius: 8px; cursor: pointer; text-align: left;
+}
+.pt-search-item strong { font-size: 13px; color: #0f172a; }
+.pt-search-item small { font-size: 12px; color: #64748b; }
+.pt-search-item.is-active { background: #eef2ff; }
+.pt-search-empty { padding: 12px; font-size: 13px; color: #64748b; text-align: center; }
+.pt-name-link { color: inherit; text-decoration: none; }
+.pt-name-link:hover strong { color: #4f46e5; text-decoration: underline; }
+
+/* ===== Bemor sahifasi ===== */
+.pp-page { display: flex; flex-direction: column; gap: 14px; }
+.pp-topbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+.pp-crumbs { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #64748b; }
+.pp-crumbs a { color: #4f46e5; text-decoration: none; }
+.pp-crumbs strong { color: #0f172a; }
+.pp-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.pp-hero { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(0, 2fr); gap: 20px; padding: 18px; }
+.pp-person { display: flex; gap: 14px; align-items: flex-start; }
+.pp-avatar {
+  width: 56px; height: 56px; border-radius: 50%; flex: 0 0 56px;
+  display: grid; place-items: center; font-weight: 700; color: #fff;
+  background: linear-gradient(135deg, #4f46e5, #0891b2);
+}
+.pp-person h1 { margin: 0 0 4px; font-size: 20px; color: #0f172a; }
+.pp-meta { display: flex; gap: 10px; flex-wrap: wrap; font-size: 13px; color: #475569; margin-bottom: 6px; }
+.pp-phone, .pp-addr { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #334155; margin-top: 4px; }
+.pp-phone { color: #4f46e5; text-decoration: none; }
+.pp-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px; }
+.pp-stat { border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; background: #f8fafc; }
+.pp-stat small { font-size: 11px; text-transform: uppercase; letter-spacing: .03em; color: #64748b; }
+.pp-stat strong { font-size: 15px; color: #0f172a; }
+.pp-accent { color: #4f46e5 !important; }
+.pp-bad { color: #dc2626 !important; }
+.pp-good { color: #059669 !important; }
+.pp-mono { font-family: ui-monospace, monospace; }
+.pp-badge { align-self: flex-start; font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #e0e7ff; color: #3730a3; }
+.pp-tabs { align-self: flex-start; }
+.pp-body { padding: 4px 0 8px; }
+.pp-status { display: inline-block; font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; }
+.pp-visit-detail { display: grid; gap: 4px; font-size: 13px; color: #334155; padding: 6px 0; }
+.pp-visit-detail p, .pp-notes p { margin: 0; }
+.pp-notes { list-style: none; margin: 0; padding: 8px 14px; display: grid; gap: 10px; }
+.pp-notes li { border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 12px; font-size: 13px; color: #334155; }
+.pp-note-head { display: flex; justify-content: space-between; margin-bottom: 6px; color: #0f172a; }
+.pp-note-head span { color: #64748b; }
+.pp-empty { padding: 28px; text-align: center; color: #64748b; font-size: 14px; }
+@media (max-width: 900px) { .pp-hero { grid-template-columns: 1fr; } }
+
+.pp-section-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 14px 4px; }
+.pp-section-head h3 { margin: 0; font-size: 15px; color: #0f172a; display: flex; align-items: center; gap: 8px; }
+.pp-count { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: #e0e7ff; color: #3730a3; }
+
+/* ===== To'lovlar: sana bo'yicha ===== */
+.pp-payfilter { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.pp-day { border: 1px solid #e2e8f0; border-radius: 10px; margin: 0 14px 10px; overflow: hidden; }
+.pp-day-head { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px; background: #f8fafc; border: 0; cursor: pointer; font-size: 13px; color: #334155; text-align: left; flex-wrap: wrap; }
+.pp-day-head strong { color: #0f172a; }
+
+/* ===== Aloqa tarixi qo'ng'iroq qatori ===== */
+.pp-call-line { display: grid; grid-template-columns: 160px 110px 60px 1fr; gap: 10px; font-size: 13px; padding: 4px 0; align-items: center; }
+
+/* ===== Tish kartasi (DentAtlas 3D) — qorong'i karta ===== */
+.tc-root { display: flex; flex-direction: column; gap: 14px; }
+.tc-card {
+  background: linear-gradient(180deg, #212d48 0%, #1b2640 100%);
+  border: 1px solid rgba(148, 163, 184, .16);
+  border-radius: 20px;
+  padding: 28px 30px 30px;
+  color: #e2e8f0;
+  box-shadow: 0 12px 32px rgba(2, 6, 23, .28);
+}
+.tc-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 22px; }
+.tc-head h3 { margin: 0 0 8px; font-size: 22px; line-height: 1.2; font-weight: 800; color: #f8fafc; letter-spacing: -.01em; display: flex; align-items: center; gap: 10px; }
+.tc-head p { margin: 0; font-size: 14.5px; color: #cbd5e1; max-width: 720px; }
+.tc-badge { font-size: 11px; font-weight: 700; color: #cbd5e1; border: 1px solid rgba(148,163,184,.4); border-radius: 999px; padding: 2px 8px; letter-spacing: 0; }
+
+/* Kartadan tashqaridagi kichik panel: belgilar va tanlash tugmalari */
+.tc-toolbar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; font-size: 12.5px; color: #94a3b8; padding: 0 4px; }
+.tc-legend { display: inline-flex; align-items: center; gap: 6px; }
+.tc-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.tc-dot-rec { background: #f8b4b4; border: 1px solid #dc2626; }
+.tc-dot-sel { background: #dbeafe; border: 2px solid #2563eb; }
+.tc-toolbar-actions { margin-left: auto; display: flex; gap: 8px; }
+
+/* Tahrir va yozuvlar kartalari */
+.tc-editor, .tc-records { padding: 22px 24px; }
+.tc-section-head { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+.tc-section-head h4 { margin: 0; font-size: 16px; font-weight: 700; color: #f8fafc; }
+.tc-pill { font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 999px; background: rgba(29,107,243,.2); color: #93c5fd; }
+.tc-editor-body { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: 18px; align-items: start; }
+.tc-editor-body-solo { grid-template-columns: 1fr !important; }
+.tc-form { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.tc-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #cbd5e1; }
+.tc-field > span { font-weight: 600; }
+.tc-field em { font-style: normal; color: #93c5fd; font-weight: 500; }
+.tc-input { width: 100%; box-sizing: border-box; background: rgba(15,23,42,.55); border: 1px solid rgba(148,163,184,.3); border-radius: 10px; padding: 9px 12px; color: #f1f5f9; font: inherit; font-size: 14px; }
+.tc-input:focus { outline: none; border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59,130,246,.25); }
+.tc-input[type="date"] { color-scheme: dark; }
+.tc-search { display: flex; align-items: center; gap: 8px; background: rgba(15,23,42,.55); border: 1px solid rgba(148,163,184,.3); border-radius: 10px; padding: 0 12px; color: #94a3b8; }
+.tc-search input { flex: 1; min-width: 0; background: transparent; border: 0; padding: 9px 0; color: #f1f5f9; font: inherit; font-size: 14px; outline: none; }
+.tc-services { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px; max-height: 220px; overflow: auto; padding: 2px; }
+.tc-service { display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: left; font: inherit; font-size: 13px; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(148,163,184,.22); background: rgba(15,23,42,.35); color: #e2e8f0; cursor: pointer; }
+.tc-service:hover { border-color: rgba(148,163,184,.45); }
+.tc-service.is-on { border-color: #3b82f6; background: rgba(37,99,235,.22); color: #fff; }
+.tc-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.tc-chip { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 12.5px; padding: 5px 11px; border-radius: 999px; border: 1px solid rgba(148,163,184,.32); background: rgba(15,23,42,.35); color: #cbd5e1; cursor: pointer; }
+.tc-chip:hover { color: #fff; }
+.tc-chip.is-on { background: rgba(29,107,243,.25); border-color: #3b82f6; color: #dbeafe; }
+.tc-chip button { background: none; border: 0; padding: 0; cursor: pointer; color: inherit; display: inline-flex; }
+.tc-two { display: grid; grid-template-columns: minmax(0, 1fr) 180px; gap: 12px; }
+.tc-error { color: #fca5a5; font-size: 13px; margin-top: 12px; }
+.tc-editor-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.tc-btn { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 13.5px; font-weight: 600; padding: 9px 16px; border-radius: 10px; border: 1px solid rgba(148,163,184,.35); background: transparent; color: #e2e8f0; cursor: pointer; }
+.tc-btn:hover:not(:disabled) { background: rgba(148,163,184,.1); }
+.tc-btn:disabled { opacity: .55; cursor: not-allowed; }
+.tc-btn-primary { background: #1d6bf3; border-color: #1d6bf3; color: #fff; }
+.tc-btn-primary:hover:not(:disabled) { background: #1a5fd8; }
+.tc-btn-danger { color: #fca5a5; border-color: rgba(248,113,113,.45); }
+.tc-table-wrap { overflow-x: auto; }
+.tc-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.tc-table th { text-align: left; font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: #94a3b8; font-weight: 700; padding: 10px 12px; border-bottom: 1px solid rgba(148,163,184,.2); }
+.tc-table td { padding: 11px 12px; border-bottom: 1px solid rgba(148,163,184,.12); color: #e2e8f0; }
+.tc-table tr.is-clickable { cursor: pointer; }
+.tc-table tr.is-clickable:hover td { background: rgba(148,163,184,.07); }
+.tc-muted { color: #94a3b8 !important; }
+.tc-empty { padding: 22px; text-align: center; color: #94a3b8; font-size: 14px; }
+
+/* Jag'lar oralig'i slayderi (DentAtlas 3D boshqaruv paneli) */
+input[type="range"].clinical-slider { -webkit-appearance: none; appearance: none; background: transparent; cursor: pointer; }
+input[type="range"].clinical-slider::-webkit-slider-runnable-track { height: 4px; border-radius: 9999px; background: rgba(148,163,184,.25); }
+input[type="range"].clinical-slider::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 14px; height: 14px; border-radius: 9999px; background: #3b82f6; border: 2px solid #0f172a; margin-top: -5px; }
+input[type="range"].clinical-slider::-moz-range-track { height: 4px; border-radius: 9999px; background: rgba(148,163,184,.25); }
+input[type="range"].clinical-slider::-moz-range-thumb { width: 14px; height: 14px; border-radius: 9999px; background: #3b82f6; border: 2px solid #0f172a; }
+
+/* ===== DentAtlas 3D ish stoli (jag' modeli + FDI karta + 360° tekshiruv) ===== */
+.tc3d-card { padding: 22px 22px 24px; }
+.tc3d-head-legend { display: flex; gap: 16px; flex-wrap: wrap; padding-top: 4px; }
+.tc3d-workstation {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 390px;
+  gap: 14px;
+  align-items: stretch;
+}
+.tc3d-left {
+  display: flex; flex-direction: column; min-width: 0;
+  border-radius: 16px; overflow: hidden;
+  border: 1px solid rgba(148,163,184,.18);
+  background: #0f1520;
+}
+.tc3d-arch { height: clamp(440px, 62vh, 720px); min-height: 440px; }
+.tc3d-chart { flex: 0 0 auto; }
+.tc3d-right {
+  min-width: 0; overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid rgba(148,163,184,.18);
+  background: #121824;
+}
+.tc3d-right > aside { height: 100%; }
+
+@media (max-width: 1200px) {
+  .tc3d-workstation { grid-template-columns: 1fr; }
+  .tc3d-right { height: 720px; overflow-y: auto; }
+}
+@media (max-width: 760px) {
+  .tc-card { padding: 20px 16px; }
+  .tc-editor-body, .tc-two { grid-template-columns: 1fr; }
+  .tc3d-card { padding: 16px 12px 18px; }
+  .tc3d-arch { height: 380px; min-height: 380px; }
+  .tc3d-right { height: 660px; }
+}
+
+/* Bemor sahifasi: tish kartasi tabida oq karta foni olib tashlanadi */
+.admin-card.pp-body-bare { background: transparent !important; border: 0 !important; box-shadow: none !important; padding: 0 !important; }
+
+/* ===== Statsionar davolash ===== */
+.stat-suggest {
+  position: absolute; top: 100%; left: 0; right: 0; z-index: 40; margin-top: 2px;
+  background: #fff; border: 1px solid #e2e8f0; border-radius: 10px;
+  box-shadow: 0 10px 26px rgba(15,23,42,.14); overflow: hidden;
+}
+.stat-suggest button {
+  display: block; width: 100%; text-align: left; border: 0; background: transparent;
+  padding: 8px 12px; cursor: pointer; font: inherit; color: #0f172a;
+}
+.stat-suggest button:hover { background: #eef2ff; }
+.stat-suggest small { color: #64748b; }
+.stat-calc {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); gap: 10px;
+  background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px; margin: 4px 0;
+}
+.stat-calc > div { display: flex; flex-direction: column; gap: 3px; }
+.stat-calc small { font-size: 11px; color: #64748b; }
+.stat-calc strong { font-size: 15px; color: #0f172a; }
+.stat-calc-net strong { color: #4f46e5; }
+
+/* ===== Statsionar: bemor kartasi havolasi va to'liq oyna ===== */
+.stat-card-link {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  background: #eef2ff; border: 1px solid #c7d2fe; border-radius: 10px; padding: 8px 12px;
+  font-size: 13px; color: #3730a3;
+}
+.stat-card-modal {
+  background: #f4f6fb; border-radius: 16px; width: min(1100px, 96vw); height: min(90vh, 900px);
+  display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 24px 60px rgba(2,6,23,.4);
+}
+.stat-card-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 16px; background: #fff; border-bottom: 1px solid #e6e9f3;
+}
+.stat-card-head strong { font-size: 15px; color: #0f172a; }
+.stat-card-body { flex: 1; overflow: auto; padding: 16px; }
+.stat-card-body .admin-page { padding: 0; }
+
+/* ===== Statsionar: bemor tarixi paneli va tashxis ===== */
+.stat-history { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px; margin: 4px 0; display: flex; flex-direction: column; gap: 10px; }
+.stat-history-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 13px; color: #334155; }
+.stat-dx-list { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.stat-dx-list small { color: #64748b; font-size: 12px; margin-right: 2px; }
+.stat-dx-chip { font: inherit; font-size: 12.5px; padding: 4px 10px; border-radius: 999px; border: 1px solid #cbd5e1; background: #fff; color: #334155; cursor: pointer; }
+.stat-dx-chip:hover { border-color: #6366f1; color: #4338ca; }
+.stat-dx-chip.is-on { background: #e0e7ff; border-color: #6366f1; color: #3730a3; }
+.stat-history-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.stat-history-table th { text-align: left; color: #64748b; font-weight: 600; padding: 4px 8px; border-bottom: 1px solid #e2e8f0; }
+.stat-history-table td { padding: 5px 8px; border-bottom: 1px solid #eef1f6; color: #334155; }
+.stat-history-empty { font-size: 12.5px; color: #64748b; }
+.stat-dx-input { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; font-size: 14px; line-height: 1.4; padding: 9px 12px; border: 1px solid #cbd5e1; border-radius: 10px; }
+.stat-dx-input:focus { outline: none; border-color: #6366f1; box-shadow: 0 0 0 3px rgba(99,102,241,.15); }
+.stat-dx-shown { margin-top: 5px; font-size: 13px; color: #334155; background: #eef2ff; border-radius: 8px; padding: 6px 10px; }
+.stat-dx-shown strong { color: #3730a3; }
+
+/* ===== Statsionar: majburiy maydon belgisi ===== */
+.stat-req { color: #dc2626; font-weight: 700; }
+.stat-missing { font-size: 13px; color: #b45309; background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 8px 12px; margin-top: 8px; }
+
+.stat-auto { color: #64748b; font-weight: 500; font-size: 11px; }
+
+/* ===== Statsionar modal: ixcham ko'rinish ===== */
+.stat-patient-link { background: none; border: 0; padding: 0; margin: 0; cursor: pointer; text-align: left; font: inherit; color: inherit; }
+.stat-patient-link:hover strong { color: #4f46e5; text-decoration: underline; }
+.stat-modal { max-width: 640px; }
+.stat-modal .tw-body { display: flex; flex-direction: column; gap: 11px; padding-top: 14px; }
+.stat-modal .tw-label > span { font-size: 12.5px; margin-bottom: 3px; }
+.stat-modal .tw-label input,
+.stat-modal .tw-label select,
+.stat-modal .stat-dx-input { padding: 8px 10px; font-size: 13.5px; }
+.stat-modal .appt-modal-row { gap: 10px; }
+.stat-days { display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 12px; border-radius: 10px; background: #eef2ff; border: 1px solid #c7d2fe; font-weight: 700; font-size: 16px; color: #3730a3; }
+.stat-days em { font-style: normal; font-weight: 500; font-size: 12px; color: #6366f1; }
+.stat-modal .stat-history { padding: 10px; gap: 8px; }
+.stat-modal .stat-calc { padding: 10px; gap: 8px; }
+
+/* ===== Statsionar: moliyaviy (admin) maydonlar ===== */
+.stat-pricing { border: 1px dashed #c7d2fe; border-radius: 12px; padding: 10px 12px; background: #fafbff; }
+.stat-pricing-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.stat-pricing-head span { font-size: 13px; font-weight: 600; color: #3730a3; }
+.stat-pricing-head small { font-size: 11px; color: #94a3b8; }
+.stat-ro { display: flex; align-items: center; height: 36px; padding: 0 12px; border-radius: 10px; background: #f1f5f9; border: 1px solid #e2e8f0; color: #334155; font-weight: 600; font-size: 13.5px; }
+
+/* ===== Mening hisobim (MyEarnings) ===== */
+.me-period { display: flex; align-items: center; gap: 8px; color: #64748b; margin-bottom: 14px; }
+.me-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 12px; margin-bottom: 16px; }
+.me-card { display: flex; align-items: center; gap: 12px; background: #fff; border: 1px solid #e6e9f3; border-radius: 14px; padding: 14px; box-shadow: 0 1px 3px rgba(14,20,48,.04); }
+.me-ic { width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center; flex: 0 0 40px; }
+.me-card > div:last-child { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.me-card small { font-size: 11.5px; text-transform: uppercase; letter-spacing: .03em; color: #64748b; }
+.me-card strong { font-size: 18px; color: #0f172a; line-height: 1.15; }
+.me-card span { font-size: 12px; color: #94a3b8; }
+.me-card-total { background: linear-gradient(135deg, #4f46e5, #0891b2); border: 0; justify-content: center; }
+.me-card-total small { color: rgba(255,255,255,.85); }
+.me-card-total strong { color: #fff; font-size: 22px; }
+.me-card-total span { color: rgba(255,255,255,.8); }
+
+/* ===== Navbat: xona konfiguratsiyasi va Kirildi oqimi ===== */
+.dq-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.dq-room-config { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #475569; background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 10px; padding: 6px 10px; }
+.dq-room-config .admin-input { height: 32px; padding: 4px 8px; font-size: 13px; }
+.dq-room-badge { display: inline-flex; align-items: center; font-size: 12.5px; font-weight: 600; color: #3730a3; background: #e0e7ff; border-radius: 999px; padding: 3px 9px; white-space: nowrap; }
+.admin-icon-btn.sm.dq-entered { color: #2563eb; }
+.admin-icon-btn.sm.dq-entered:hover { background: rgba(37,99,235,.12); }
+.dq-entered-btn { background: #2563eb !important; border-color: #2563eb !important; }
+
+/* ===== TV ekran: chaqirilgan bemor yonib-o'chadi ===== */
+@keyframes tvCallBlink {
+  0%, 100% { opacity: 1; box-shadow: 0 0 0 3px rgba(239,68,68,.55), 0 10px 30px rgba(239,68,68,.35); }
+  50%      { opacity: .55; box-shadow: 0 0 0 3px rgba(239,68,68,.15), 0 6px 18px rgba(239,68,68,.12); }
+}
+.tv-call-card.is-calling {
+  background: linear-gradient(135deg, rgba(239,68,68,.28), rgba(239,68,68,.12));
+  border: 2px solid rgba(248,113,113,.9);
+  animation: tvCallBlink 1s ease-in-out infinite;
+}
+.tv-call-card.is-calling .tv-call-num { background: #ef4444; color: #fff; }
+.tv-call-room { color: #fecaca !important; font-weight: 700 !important; }
+.tv-queue-room { color: #93c5fd; font-weight: 600; }
+
+/* ===== Davolash wizard: Texnik (mahsulot + buyurtma) 2 ustun ===== */
+.tw-tech-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.tw-tech-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; border: 1px solid #e6e9f3; border-radius: 12px; padding: 12px; background: #fafbff; }
+.tw-tech-col-head { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: #0f172a; }
+.tw-tech-col-head strong { font-size: 14px; }
+.tw-tech-badge { font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: #e0e7ff; color: #3730a3; }
+.tw-tech-scroll { display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow-y: auto; padding-right: 2px; }
+.tw-input { width: 100%; box-sizing: border-box; height: 38px; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 10px; font: inherit; font-size: 14px; background: #fff; }
+.tw-input:focus { outline: none; border-color: #6366f1; box-shadow: 0 0 0 3px rgba(99,102,241,.15); }
+.tw-tech-chosen { display: flex; flex-wrap: wrap; gap: 6px; }
+.tw-tech-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 4px 9px; border-radius: 999px; background: #eef2ff; border: 1px solid #c7d2fe; color: #3730a3; }
+.tw-tech-chip button { background: none; border: 0; padding: 0; cursor: pointer; color: inherit; display: inline-flex; }
+@media (max-width: 760px) { .tw-tech-grid2 { grid-template-columns: 1fr; } }
+
+/* ==================================================================
+   GLOBAL FORM CLARITY — barcha rol va barcha sahifa uchun.
+   Input / select / textarea / label / tugmalar orqa fondan aniq ajralib tursin.
+   ================================================================== */
+
+/* Haqiqiy matn kontrollari — aniq chegara (checkbox/radio/range/switch bundan mustasno).
+   :where(...) ishlatiladi — bu umumiy qoida past spetsifiklikda qoladi (0,0,1),
+   shuning uchun quyidagi "pill" istisnolari uni osongina qayta yozadi (double border bo'lmaydi). */
+input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]):not([type="button"]):not([type="submit"]):not([type="image"])),
+select,
+textarea {
+  border: 1.5px solid #94a3b8 !important;
+  border-radius: 9px;
+  color: #0f172a;
+  background-color: #fff;   /* ichi oq — past spetsifiklik, qorong'i/pill inputlar o'z fonini saqlaydi */
+}
+input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]):not([type="button"]):not([type="submit"]):not([type="image"])):hover,
+select:hover,
+textarea:hover { border-color: #6b7a93 !important; }
+
+/* Qayerda yozayotgani aniq bilinsin — kuchli fokus halqasi */
+input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]):not([type="button"]):not([type="submit"]):not([type="image"])):focus,
+select:focus,
+textarea:focus {
+  outline: none !important;
+  border-color: #4f46e5 !important;
+  box-shadow: 0 0 0 3px rgba(79, 70, 229, .22) !important;
+}
+::placeholder { color: #8b94a7 !important; opacity: 1; }
+
+/* Qidiruv "pill" va hujjat jadvali inputlari — ichki chegara yo'q (ikki chegara bo'lmasin) */
+.admin-search input, .patients-search input, .lab-search input,
+.tr-search input, .tw-patient-search input, .debt-search input,
+.assign-share input, .tc-search input,
+.lab-doc-input, .lab-doc-cell-input {
+  border: 0 !important;
+  box-shadow: none !important;
+}
+.tc-search input:focus, .lab-doc-input:focus, .lab-doc-cell-input:focus,
+.assign-share input:focus { box-shadow: none !important; }
+
+/* Qidiruv "pill" konteynerlari orqa fondan ajralib tursin */
+.admin-search, .patients-search, .lab-search,
+.tr-search, .tw-patient-search, .debt-search {
+  border: 1.5px solid #94a3b8 !important;
+  background: #fff;
+}
+.admin-search:focus-within, .patients-search:focus-within, .lab-search:focus-within,
+.tr-search:focus-within, .tw-patient-search:focus-within, .debt-search:focus-within {
+  border-color: #4f46e5 !important;
+  box-shadow: 0 0 0 3px rgba(79, 70, 229, .18);
+}
+
+/* Label va maydon sarlavhalari aniq o'qiladi */
+label,
+.tw-label > span,
+.field-label,
+.appt-modal-field > span,
+.pp-field > label,
+.admin-field > label { color: #1e293b; }
+
+/* Ghost / ikkilamchi tugmalar orqa fondan ajralsin — ko'rinadigan chegara */
+.admin-btn-ghost,
+.admin-btn-secondary {
+  border: 1.5px solid #cbd5e1;
+}
+.admin-btn-ghost:hover,
+.admin-btn-secondary:hover { border-color: #94a3b8; background: #f8fafc; }

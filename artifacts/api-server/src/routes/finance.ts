@@ -24,6 +24,19 @@ router.use(crudRouter({
   orderBy: transactionsTable.createdAt,
 }));
 
+// Har bir xodim o'z oylik konfiguratsiyasini ko'ra oladi (shifokor/stomatolog
+// /payrolls ga kira olmaydi — moliya roli). crud /payrolls/:id dan OLDIN turishi shart.
+router.get("/payrolls/me", async (req, res) => {
+  const authUser = (req as any).authUser as { sub?: string } | undefined;
+  const meId = authUser?.sub;
+  if (!meId) return res.json([]);
+  const rows = await db
+    .select()
+    .from(payrollsTable)
+    .where(eq(payrollsTable.employeeId, meId));
+  res.json(rows);
+});
+
 router.use(crudRouter({
   path: "/payrolls",
   table: payrollsTable,

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Edit, Eye, Plus, Search, UserCheck, AlertCircle } from 'lucide-react';
 import { useTreatments, type Treatment, type TreatmentStatus } from '../admin/clinicalData';
 import { TreatmentWizard } from '../admin/pages/TreatmentWizard';
@@ -15,6 +16,11 @@ function formatSom(n?: number): string {
 
 export function DoctorTreatments() {
   const { user } = useAuth();
+  const navigate = useNavigate();
+  // Stomatolog — "Yangi davolash" to'liq sahifada ochiladi (3D tish maketi bilan).
+  const isStomatolog = user?.role === 'stomatolog';
+  // Davolash yozuvini yaratish/tahrirlash — faqat shifokor rollari. Hamshira va laborant: faqat ko'rish.
+  const canEditTreatment = ['admin', 'shifokor', 'stomatolog'].includes(user?.role ?? '');
   const allTreatments = useTreatments();
   const queue = useQueue();
 
@@ -35,12 +41,9 @@ export function DoctorTreatments() {
 
   const [q, setQ] = useState('');
   const [serviceFilter, setServiceFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
   const [pageSize, setPageSize] = useState<number>(15);
   const [page, setPage] = useState(1);
-  const [autoPatient, setAutoPatient] = useState<string | undefined>();
-  const [autoQueueId, setAutoQueueId] = useState<string | undefined>();
-  const [wizardOpen, setWizardOpen] = useState(false);
-  const [editing, setEditing] = useState<Treatment | null>(null);
   const [viewing, setViewing] = useState<Treatment | null>(null);
 
   const services = useMemo(() => {
@@ -54,49 +57,23 @@ export function DoctorTreatments() {
     return treatments.filter((t) => {
       if (needle && !t.patient.toLowerCase().includes(needle)) return false;
       if (serviceFilter !== 'all' && t.service !== serviceFilter) return false;
+      if (statusFilter !== 'all' && t.status !== statusFilter) return false;
       return true;
     });
-  }, [treatments, q, serviceFilter]);
+  }, [treatments, q, serviceFilter, statusFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
-  useEffect(() => { setPage(1); }, [q, serviceFilter, pageSize]);
+  useEffect(() => { setPage(1); }, [q, serviceFilter, statusFilter, pageSize]);
   useEffect(() => { if (page > totalPages) setPage(totalPages); }, [page, totalPages]);
   const start = (page - 1) * pageSize;
   const pageRows = filtered.slice(start, start + pageSize);
   const rangeFrom = filtered.length === 0 ? 0 : start + 1;
   const rangeTo = Math.min(start + pageSize, filtered.length);
 
+  // "Yangi davolash" — barcha rollar uchun sidebar ichidagi to'liq sahifada ochiladi.
+  // Navbatdan avto-qabul va saqlashdan keyingi navbat holati NewTreatment sahifasida boshqariladi.
   function openNew() {
-    if (nextInQueue) {
-      // Navbatdagi keyingi bemorni avtomatik qabul qilamiz
-      setAutoPatient(nextInQueue.patient);
-      setAutoQueueId(nextInQueue.id);
-      if (nextInQueue.status === 'navbatda') {
-        setQueueStatus(nextInQueue.id, 'kabinetda');
-      }
-    } else {
-      setAutoPatient(undefined);
-      setAutoQueueId(undefined);
-    }
-    setWizardOpen(true);
-  }
-
-  function handleWizardClose() {
-    setWizardOpen(false);
-    setAutoPatient(undefined);
-    setAutoQueueId(undefined);
-  }
-
-  function handleSaved({ status }: { patient: string; doctor: string; status: TreatmentStatus }) {
-    if (!autoQueueId) return;
-    // Faqat yakunlangan bo'lsa navbatdan o'chiramiz.
-    // "davolanmoqda" — bemor hali kabinetda, navbat holati o'zgarmaydi.
-    // "rejalashtirildi" — navbatga qaytariladi.
-    if (status === 'yakunlandi') {
-      removeFromQueue(autoQueueId);
-    } else if (status === 'rejalashtirildi') {
-      setQueueStatus(autoQueueId, 'navbatda');
-    }
+    navigate('/clinic/treatments/new');
   }
 
   return (
@@ -120,12 +97,14 @@ export function DoctorTreatments() {
           <h1>Davolash tarixi</h1>
           <p>Faqat siz davolagan bemorlar ro‘yxati.</p>
         </div>
-        <div className="admin-page-actions">
-          <button className="admin-btn admin-btn-primary" onClick={openNew}>
-            <Plus size={15} /> Yangi davolash
-            {nextInQueue && <span style={{ marginLeft: 6, fontSize: 11, opacity: .8 }}>· {nextInQueue.patient}</span>}
-          </button>
-        </div>
+        {canEditTreatment && (
+          <div className="admin-page-actions">
+            <button className="admin-btn admin-btn-primary" onClick={openNew}>
+              <Plus size={15} /> Yangi davolash
+              {nextInQueue && <span style={{ marginLeft: 6, fontSize: 11, opacity: .8 }}>· {nextInQueue.patient}</span>}
+            </button>
+          </div>
+        )}
       </div>
 
       {nextInQueue ? (
@@ -160,6 +139,15 @@ export function DoctorTreatments() {
               {services.map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
           </div>
+          <div className="tr-filter">
+            <label>Holat:</label>
+            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+              <option value="all">Barchasi</option>
+              <option value="rejalashtirildi">Rejalashtirildi</option>
+              <option value="davolanmoqda">Davolanmoqda</option>
+              <option value="yakunlandi">Yakunlandi</option>
+            </select>
+          </div>
           <div className="tr-count">Topildi: <strong>{filtered.length}</strong></div>
         </div>
 
@@ -183,8 +171,8 @@ export function DoctorTreatments() {
                   <td className="admin-cell-right"><strong>{formatSom(t.amount)}</strong></td>
                   <td><span className={`admin-chip chip-${t.status === 'yakunlandi' ? 'ok' : t.status === 'davolanmoqda' ? 'wait' : 'muted'}`}>{t.status}</span></td>
                   <td className="admin-cell-right">
-                    <button className="admin-icon-btn sm" title="003 forma" onClick={() => setViewing(t)}><Eye size={14} /></button>
-                    {(() => {
+                    <button className="admin-icon-btn sm" title="Tibbiy karta" onClick={() => setViewing(t)}><Eye size={14} /></button>
+                    {canEditTreatment && (() => {
                       // 1 kunlik grace: yakunlangan bo'lsa ham bugun yoki kecha bo'lsa tahrir mumkin
                       const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000)
                         .toISOString().slice(0, 10);
@@ -192,7 +180,8 @@ export function DoctorTreatments() {
                       return (
                         <button className="admin-icon-btn sm"
                           title={locked ? "Yakunlanganidan 1 kundan ko'p o'tgan" : 'Tahrirlash'}
-                          disabled={locked} onClick={() => setEditing(t)}><Edit size={14} /></button>
+                          disabled={locked}
+                          onClick={() => navigate(`/clinic/treatments/new?id=${t.id}`)}><Edit size={14} /></button>
                       );
                     })()}
                   </td>
@@ -220,15 +209,6 @@ export function DoctorTreatments() {
         </div>
       </section>
 
-      {wizardOpen && (
-        <TreatmentWizard
-          onClose={handleWizardClose}
-          initialPatient={autoPatient}
-          initialDoctor={user?.fullName}
-          onSaved={handleSaved}
-        />
-      )}
-      {editing && <TreatmentWizard existing={editing} onClose={() => setEditing(null)} />}
       {viewing && <Form003View treatment={viewing} onClose={() => setViewing(null)} />}
     </div>
   );

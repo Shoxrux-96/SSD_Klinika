@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 
-export type Role = 'admin' | 'shifokor' | 'laborant' | 'registrator' | 'kassir' | 'buxgalter' | 'oddiy';
+export type Role = 'admin' | 'shifokor' | 'laborant' | 'registrator' | 'kassir' | 'hamshira' | 'texnik' | 'hodim' | 'stomatolog';
 
 export type AuthUser = {
   id: string;

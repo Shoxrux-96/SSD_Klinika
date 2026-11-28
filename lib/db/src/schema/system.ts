@@ -1,4 +1,4 @@
-import { pgTable, text, bigint, jsonb, boolean } from "drizzle-orm/pg-core";
+import { pgTable, text, bigint, jsonb, boolean, integer } from "drizzle-orm/pg-core";
 
 export const rolesTable = pgTable("roles", {
   id: text("id").primaryKey(),
@@ -71,6 +71,22 @@ export const loginAttemptsTable = pgTable("login_attempts", {
   at: bigint("at", { mode: "number" }).notNull(),
 });
 
+// Server xarajatlari — admin sozlamalarda kiritadigan server/infra to'lovlari.
+// currency: som | usd | rubl. date avtomatik (kiritilgan kun). link — ixtiyoriy havola.
+export const serverExpensesTable = pgTable("server_expenses", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  amount: integer("amount").notNull().default(0),
+  currency: text("currency").notNull().default("som"),
+  link: text("link"),
+  date: text("date").notNull(), // YYYY-MM-DD — to'lov sanasi
+  // To'lov davri: one (bir martalik) | monthly (oylik) | yearly (yillik).
+  // Keyingi to'lov sanasi va eslatma bildirishnomalari shundan hisoblanadi.
+  period: text("period").notNull().default("monthly"),
+  note: text("note"),
+  createdAt: bigint("created_at", { mode: "number" }).notNull(),
+});
+
 export type Role = typeof rolesTable.$inferSelect;
 export type User = typeof usersTable.$inferSelect;
 export type Setting = typeof settingsTable.$inferSelect;
@@ -78,3 +94,4 @@ export type AuditLog = typeof auditLogsTable.$inferSelect;
 export type ApiKey = typeof apiKeysTable.$inferSelect;
 export type AuthSession = typeof authSessionsTable.$inferSelect;
 export type LoginAttempt = typeof loginAttemptsTable.$inferSelect;
+export type ServerExpense = typeof serverExpensesTable.$inferSelect;

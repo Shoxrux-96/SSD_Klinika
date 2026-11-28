@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import { randomUUID } from "node:crypto";
-import { db, appointmentsTable } from "@workspace/db";
+import { db, appointmentsTable, patientsTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { safeErrorMessage } from "../lib/safeError";
 
@@ -23,12 +23,46 @@ router.get("/appointments/:id", async (req, res) => {
 router.post("/appointments", async (req, res) => {
   try {
     const b = req.body ?? {};
+    const fullName = String(b.patient ?? "").trim();
+    const phone = String(b.phone ?? "").trim();
+    let patientId: string | null = b.patientId ?? null;
+
+    // Faqat bugungi va keyingi sanalarga qabulga yozilish mumkin.
+    const date = String(b.date ?? "");
+    const today = new Date();
+    const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+    if (date && date < todayStr) {
+      return res.status(400).json({ error: "O'tgan sanaga qabulga yozib bo'lmaydi" });
+    }
+
+    // Bemorni telefon/ism bo'yicha upsert qilamiz — qabulda bemor doimo mavjud bo'lsin.
+    if (!patientId && (phone || fullName)) {
+      if (phone) {
+        const [found] = await db
+          .select({ id: patientsTable.id })
+          .from(patientsTable)
+          .where(eq(patientsTable.phone, phone))
+          .limit(1);
+        if (found) patientId = found.id;
+      }
+      if (!patientId && fullName) {
+        patientId = randomUUID();
+        await db.insert(patientsTable).values({
+          id: patientId,
+          fullName,
+          phone: phone || "",
+          address: "",
+          addedAt: Date.now(),
+        });
+      }
+    }
+
     const row = {
       id: b.id ?? randomUUID(),
-      date: b.date ?? "",
+      date,
       time: b.time ?? "",
-      patient: b.patient ?? "",
-      patientId: b.patientId ?? null,
+      patient: fullName,
+      patientId,
       doctor: b.doctor ?? "",
       doctorId: b.doctorId ?? null,
       service: b.service ?? "",

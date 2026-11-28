@@ -91,8 +91,14 @@ export async function apiKeyAuth(req: Request, res: Response, next: NextFunction
 
       (req as any).authUser = payload;
       return next();
-    } catch {
-      // JWT emas — API key sifatida tekshiramiz
+    } catch (err) {
+      // Muddati o'tgan login tokeni — API key bo'la olmaydi. 401 qaytaramiz:
+      // frontend tokenni tozalab, foydalanuvchini login sahifasiga yo'naltiradi
+      // (403 bo'lsa, avtomatik logout ishlamay, foydalanuvchi xato ekranida qotib qoladi).
+      if (err instanceof jwt.TokenExpiredError) {
+        return res.status(401).json({ error: "Sessiya muddati tugagan, qayta kiring" });
+      }
+      // Boshqa holatlar (noto'g'ri imzo/format) — balki API key'dir, quyida tekshiramiz.
     }
   }
 

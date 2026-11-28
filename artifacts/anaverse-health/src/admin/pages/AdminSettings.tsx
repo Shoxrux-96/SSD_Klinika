@@ -1,10 +1,15 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { MapContainer, CircleMarker, Marker, TileLayer, useMapEvents, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {
-  Building2, MapPin, Pencil, Phone as PhoneIcon, Plus, Share2, Ticket, Trash2, X,
+  Building2, ExternalLink, MapPin, Pencil, Phone as PhoneIcon, Plus, Server, Share2, Ticket, Trash2, X,
 } from 'lucide-react';
+import {
+  useServerExpenses, addServerExpense, updateServerExpense, removeServerExpense,
+  nextDueDate, daysUntilLabel,
+  type ServerExpense, type Currency, type ExpensePeriod,
+} from '../serverExpensesStore';
 import {
   addPhone, addSocial, removePhone, removeSocial,
   updateContactSettings, updatePhone, updateSocial,
@@ -25,13 +30,21 @@ const PLATFORMS: { value: SocialPlatform; label: string }[] = [
   { value: 'other',     label: 'Boshqa' },
 ];
 
-type SettingsTab = 'clinic' | 'promo';
+type SettingsTab = 'clinic' | 'promo' | 'server';
 
 export function AdminSettings() {
   const contact = useContactSettings();
   const [editPhone, setEditPhone] = useState<ContactPhone | 'new' | null>(null);
   const [editSocial, setEditSocial] = useState<ContactSocial | 'new' | null>(null);
-  const [tab, setTab] = useState<SettingsTab>('clinic');
+  const [tab, setTab] = useState<SettingsTab>(() =>
+    typeof window !== 'undefined' && window.location.hash === '#server' ? 'server' : 'clinic',
+  );
+  // Qo'ng'iroq eslatmasidan #server bilan kelinsa — server tabini ochamiz.
+  useEffect(() => {
+    const onHash = () => { if (window.location.hash === '#server') setTab('server'); };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
 
   return (
     <div className="admin-page">
@@ -49,9 +62,13 @@ export function AdminSettings() {
         <button className={`settings-tab ${tab === 'promo' ? 'is-active' : ''}`} onClick={() => setTab('promo')}>
           <Ticket size={14} /> Promo kod
         </button>
+        <button className={`settings-tab ${tab === 'server' ? 'is-active' : ''}`} onClick={() => setTab('server')}>
+          <Server size={14} /> Server xarajatlari
+        </button>
       </div>
 
       {tab === 'promo' && <PromoSettingsPanel />}
+      {tab === 'server' && <ServerExpensesPanel />}
 
       {tab === 'clinic' && (
       <div>
@@ -522,7 +539,7 @@ function PromoSettingsPanel() {
 
         <div style={{ marginTop: 14, padding: 12, background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0' }}>
           <strong style={{ fontSize: 12, color: '#475569', letterSpacing: '.08em' }}>NAMUNA</strong>
-          <div style={{ marginTop: 8, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, fontSize: 13 }}>
+          <div style={{ marginTop: 8, display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6, fontSize: 13 }}>
             <span>100 000 so‘m to‘lov</span>  <em style={{ color: '#64748b' }}>— {sample(100000)}</em>
             <span>250 000 so‘m to‘lov</span>  <em style={{ color: '#64748b' }}>— {sample(250000)}</em>
             <span>500 000 so‘m to‘lov</span>  <em style={{ color: '#64748b' }}>— {sample(500000)}</em>
@@ -584,6 +601,210 @@ function PromoSettingsPanel() {
   );
 }
 
+const CUR_LABEL: Record<Currency, string> = { som: "so'm", usd: 'USD', rubl: 'RUBL' };
+
+// Havolani to'g'ri tashqi URL'ga aylantiradi: protokol bo'lmasa https:// qo'shadi
+// (aks holda "hetzner.com" nisbiy yo'l bo'lib, sayt ichiga yo'naltirardi).
+function normalizeUrl(u: string): string {
+  const s = (u || '').trim();
+  if (!s) return '';
+  if (/^https?:\/\//i.test(s)) return s;
+  if (/^\/\//.test(s)) return 'https:' + s;
+  return 'https://' + s.replace(/^\/+/, '');
+}
+const CUR_OPTIONS: { value: Currency; label: string }[] = [
+  { value: 'som', label: "So'm (UZS)" },
+  { value: 'usd', label: 'Dollar (USD)' },
+  { value: 'rubl', label: 'Rubl (RUB)' },
+];
+
+const PERIOD_OPTIONS: { value: ExpensePeriod; label: string }[] = [
+  { value: 'monthly', label: 'Oylik' },
+  { value: 'yearly', label: 'Yillik' },
+  { value: 'one', label: 'Bir martalik' },
+];
+const PERIOD_LABEL: Record<ExpensePeriod, string> = { monthly: 'Oylik', yearly: 'Yillik', one: 'Bir martalik' };
+const isoDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+type ExpForm = { id?: string; name: string; amount: string; currency: Currency; period: ExpensePeriod; link: string };
+const emptyExpForm = (): ExpForm => ({ name: '', amount: '', currency: 'som', period: 'monthly', link: '' });
+
+// Real-time: har 60 soniyada qayta render (kun hisobi yangilanadi).
+function useNow(ms = 60000): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), ms); return () => clearInterval(t); }, [ms]);
+  return now;
+}
+
+function ServerExpensesPanel() {
+  const expenses = useServerExpenses();
+  const now = useNow();
+  const [form, setForm] = useState<ExpForm>(emptyExpForm);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const editing = !!form.id;
+
+  const fmt = (n: number) => Math.round(n).toLocaleString('ru-RU');
+  const valid = form.name.trim().length > 0 && form.amount !== '' && Number(form.amount) >= 0;
+
+  const totals = useMemo(() => {
+    const t: Record<Currency, number> = { som: 0, usd: 0, rubl: 0 };
+    for (const e of expenses) t[e.currency] = (t[e.currency] ?? 0) + e.amount;
+    return t;
+  }, [expenses]);
+
+  function reset() { setForm(emptyExpForm()); setError(''); }
+
+  async function save() {
+    if (!valid || saving) return;
+    setSaving(true); setError('');
+    try {
+      const payload = { name: form.name.trim(), amount: Math.max(0, Math.round(Number(form.amount) || 0)), currency: form.currency, period: form.period, link: form.link.trim() };
+      if (form.id) await updateServerExpense(form.id, payload);
+      else await addServerExpense(payload);
+      reset();
+    } catch (e) { console.error(e); setError("Saqlashda xatolik yuz berdi. Qayta urinib ko'ring."); }
+    finally { setSaving(false); }
+  }
+
+  function startEdit(x: ServerExpense) {
+    setForm({ id: x.id, name: x.name, amount: String(x.amount), currency: x.currency, period: x.period, link: x.link });
+    setError('');
+  }
+  async function del(x: ServerExpense) {
+    if (!confirm(`"${x.name}" xarajati o'chirilsinmi?`)) return;
+    try { await removeServerExpense(x.id); } catch (e) { console.error(e); }
+  }
+
+  return (
+    <>
+      <section className="admin-card">
+        <div className="admin-card-head">
+          <div><h2>{editing ? 'Xarajatni tahrirlash' : 'Yangi server xarajati'}</h2>
+            <small>Sana avtomatik. Davr tanlansa (oylik/yillik) keyingi to'lov sanasi hisoblanadi va muddat yaqinlashganda bildirishnoma keladi (oylik: 5–3 kun, yillik: 10–5–3 kun oldin).</small></div>
+        </div>
+        <div className="se-form-row">
+          <label className="admin-field" style={{ flex: '1.8 1 220px' }}>
+            <span>Server nomi</span>
+            <input type="text" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}
+              placeholder="masalan: Hetzner CX22 / Domen / SSL" />
+          </label>
+          <label className="admin-field" style={{ flex: '0.9 1 120px' }}>
+            <span>Summa</span>
+            <input type="number" min={0} value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })}
+              placeholder="0" />
+          </label>
+          <label className="admin-field" style={{ flex: '1 1 130px' }}>
+            <span>Valyuta</span>
+            <select value={form.currency} onChange={(e) => setForm({ ...form, currency: e.target.value as Currency })}>
+              {CUR_OPTIONS.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+            </select>
+          </label>
+          <label className="admin-field" style={{ flex: '1 1 140px' }}>
+            <span>To'lov davri</span>
+            <select value={form.period} onChange={(e) => setForm({ ...form, period: e.target.value as ExpensePeriod })}>
+              {PERIOD_OPTIONS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+            </select>
+          </label>
+          <label className="admin-field" style={{ flex: '1.5 1 200px' }}>
+            <span>Havola (ixtiyoriy)</span>
+            <input type="url" value={form.link} onChange={(e) => setForm({ ...form, link: e.target.value })}
+              placeholder="hetzner.com yoki https://..." />
+          </label>
+        </div>
+        {error && <div style={{ color: '#b91c1c', fontSize: 13, marginTop: 8 }}>{error}</div>}
+        <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
+          <button type="button" className="admin-btn admin-btn-primary" onClick={save} disabled={!valid || saving}>
+            <Plus size={15} /> {editing ? 'Saqlash' : "Qo'shish"}
+          </button>
+          {editing && <button type="button" className="admin-btn admin-btn-ghost" onClick={reset} disabled={saving}>Bekor qilish</button>}
+        </div>
+      </section>
+
+      <section className="admin-card">
+        <div className="admin-card-head">
+          <div><h2>Server xarajatlari</h2><small>{expenses.length} ta yozuv</small></div>
+          <div className="se-totals">
+            {CUR_OPTIONS.filter((c) => totals[c.value] > 0).map((c) => (
+              <span key={c.value} className="se-total-chip">{fmt(totals[c.value])} {CUR_LABEL[c.value]}</span>
+            ))}
+          </div>
+        </div>
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead>
+              <tr>
+                <th>Server</th><th>Sana</th><th>Davr</th><th>Summa</th><th>Keyingi to'lov</th><th>Havola</th><th style={{ width: 90 }}></th>
+              </tr>
+            </thead>
+            <tbody>
+              {expenses.length === 0 ? (
+                <tr><td colSpan={7} className="admin-cell-muted" style={{ textAlign: 'center', padding: 20 }}>
+                  Hali xarajat kiritilmagan
+                </td></tr>
+              ) : expenses.map((x) => {
+                const due = nextDueDate(x, now);
+                const daysUntil = due ? Math.round((new Date(isoDate(due) + 'T00:00:00').getTime() - new Date(isoDate(new Date(now)) + 'T00:00:00').getTime()) / 86400000) : null;
+                const soon = daysUntil != null && daysUntil <= Math.max(...(x.period === 'yearly' ? [10] : x.period === 'monthly' ? [5] : [0]));
+                return (
+                <tr key={x.id}>
+                  <td><Server size={13} className="se-row-ic" /> <strong>{x.name}</strong></td>
+                  <td className="admin-cell-muted">{x.date}</td>
+                  <td><span className="se-period-chip">{PERIOD_LABEL[x.period]}</span></td>
+                  <td><strong>{fmt(x.amount)}</strong> {CUR_LABEL[x.currency]}</td>
+                  <td>
+                    {due ? (
+                      <span className={soon ? 'se-due se-due-soon' : 'se-due'}>
+                        {isoDate(due)}<small>{daysUntilLabel(daysUntil ?? 0)}</small>
+                      </span>
+                    ) : <span className="admin-cell-muted">—</span>}
+                  </td>
+                  <td>
+                    {x.link
+                      ? <a href={normalizeUrl(x.link)} target="_blank" rel="noopener noreferrer" className="se-link"><ExternalLink size={13} /> Ochish</a>
+                      : <span className="admin-cell-muted">—</span>}
+                  </td>
+                  <td>
+                    <button className="admin-icon-btn" title="Tahrirlash" onClick={() => startEdit(x)}><Pencil size={14} /></button>
+                    <button className="admin-icon-btn danger" title="O'chirish" onClick={() => del(x)}><Trash2 size={14} /></button>
+                  </td>
+                </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <style>{serverExpCss}</style>
+    </>
+  );
+}
+
+const serverExpCss = `
+.se-form-row { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; }
+.se-form-row .admin-field { min-width: 0; margin: 0; }
+/* url input va select — matn inputlari bilan bir xil ko'rinish va balandlik */
+.se-form-row select,
+.se-form-row input[type="url"] {
+  width: 100%; padding: 11px 14px; background: #f6f7fb; border: 1px solid #e6e9f3;
+  border-radius: 10px; font-size: 13.5px; font-family: inherit; color: #0e1430;
+  outline: none; transition: border-color .18s, background .18s, box-shadow .18s;
+}
+.se-form-row select:focus,
+.se-form-row input[type="url"]:focus { background: #fff; border-color: #ff3c00; box-shadow: 0 0 0 4px rgba(255,60,0,.1); }
+.se-totals { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.se-total-chip { font-size: 12.5px; font-weight: 700; color: #b45309; background: #fffbeb; border: 1px solid #fde68a; padding: 4px 10px; border-radius: 999px; }
+.se-row-ic { display: inline-block; vertical-align: -2px; margin-right: 5px; color: #0d9488; opacity: .85; }
+.se-link { display: inline-flex; align-items: center; gap: 4px; color: #2563eb; text-decoration: none; font-weight: 600; font-size: 13px; }
+.se-link:hover { text-decoration: underline; }
+.se-period-chip { font-size: 12px; font-weight: 600; color: #3730a3; background: #eef2ff; border: 1px solid #c7d2fe; padding: 2px 9px; border-radius: 999px; }
+.se-due { display: inline-flex; flex-direction: column; line-height: 1.25; }
+.se-due small { color: #64748b; font-size: 11.5px; }
+.se-due-soon { color: #b45309; font-weight: 700; }
+.se-due-soon small { color: #c2410c; font-weight: 600; }
+`;
+
 const settingsTabsCss = `
 .settings-tabs { display: flex; gap: 6px; border-bottom: 1px solid #e2e8f0; margin: 6px 0 16px; }
 .settings-tab {
@@ -618,8 +839,14 @@ function ClinicLogoPanel() {
   async function onFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 500 * 1024) {
-      alert('Rasm hajmi 500 KB dan oshmasligi kerak');
+    const okType = /\.(png|jpe?g|svg)$/i.test(file.name) || /^image\/(png|jpeg|svg\+xml)$/.test(file.type);
+    if (!okType) {
+      alert('Faqat PNG, JPG yoki SVG fayl yuklang');
+      e.target.value = '';
+      return;
+    }
+    if (file.size > 50 * 1024 * 1024) {
+      alert('Rasm hajmi 50 MB dan oshmasligi kerak');
       e.target.value = '';
       return;
     }
@@ -657,7 +884,7 @@ function ClinicLogoPanel() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <label className="admin-btn admin-btn-primary" style={{ cursor: 'pointer' }}>
             <Plus size={14} /> Rasm yuklash
-            <input type="file" accept="image/*" onChange={onFile} style={{ display: 'none' }} />
+            <input type="file" accept=".png,.jpg,.jpeg,.svg,image/png,image/jpeg,image/svg+xml" onChange={onFile} style={{ display: 'none' }} />
           </label>
           {contact.logoDataUrl && (
             <button className="admin-btn admin-btn-ghost" style={{ color: '#dc2626', borderColor: '#fecaca' }}
@@ -666,7 +893,7 @@ function ClinicLogoPanel() {
             </button>
           )}
           <small style={{ color: '#64748b', maxWidth: 320 }}>
-            PNG/SVG/JPG (max 500 KB). Toggle bilan chekda ko‘rsatish yoqib-o‘chiriladi,
+            PNG/SVG/JPG (max 50 MB). Toggle bilan chekda ko‘rsatish yoqib-o‘chiriladi,
             butunlay o‘chirish uchun "Logoni o‘chirish".
           </small>
         </div>

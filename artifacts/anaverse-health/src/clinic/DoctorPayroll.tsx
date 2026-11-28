@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Banknote, Calculator, Wallet, TrendingUp, Calendar } from 'lucide-react';
-import { useAuth } from '../auth/AuthContext';
-import { useEmployees, useServices } from '../admin/store';
+import { useAuth, getAuthToken } from '../auth/AuthContext';
+import { useEmployees, useServices, useAppointments, useAssignments, makeShareLookup } from '../admin/store';
 import { useTreatments, useLabTests } from '../admin/clinicalData';
 import { salaryInRange, INCOME_TAX } from '../admin/attendanceStore';
+import { DoctorIncome } from './DoctorIncome';
+import { NurseIncome } from './NurseIncome';
 
 function fmtSom(n: number) {
   return new Intl.NumberFormat('ru-RU').format(Math.round(n)) + " soʻm";
@@ -20,10 +22,20 @@ function monthRange(ym: string): [string, string] {
 
 export function DoctorPayroll() {
   const { user } = useAuth();
+  // Shifokor va stomatolog — to'liq daromad sahifasi (xizmatlar + yo'naltirishlar + maosh).
+  if (user?.role === 'shifokor' || user?.role === 'stomatolog') return <DoctorIncome />;
+  if (user?.role === 'hamshira') return <NurseIncome />;
+  return <DoctorPayrollInner />;
+}
+
+function DoctorPayrollInner() {
+  const { user } = useAuth();
   const employees = useEmployees();
   const treatments = useTreatments();
   const labTests = useLabTests();
   const services = useServices();
+  const appointments = useAppointments();
+  const assignments = useAssignments();
   const isLaborant = user?.role === 'laborant';
   const [ym, setYm] = useState(toYM(new Date()));
   const [baseSalary, setBaseSalary] = useState<number>(0);
@@ -33,20 +45,20 @@ export function DoctorPayroll() {
     [employees, user],
   );
 
-  // Xizmat nomi orqali doctorShare foizini topish
-  const shareByService = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const s of services) m.set(s.name, Number(s.doctorShare ?? 0));
-    return m;
-  }, [services]);
+  // Ulush foizi — assignment → services.doctorShare fallback (makeShareLookup).
+  const shareFor = useMemo(() => makeShareLookup(employees, services, assignments), [employees, services, assignments]);
+  const serviceByName = useMemo(() => new Map(services.map((s) => [s.name, s])), [services]);
 
-  // Payroll config'ni DB'dan olib kelamiz (admin belgilagan)
+  // Payroll config'ni DB'dan olib kelamiz (admin belgilagan).
+  // Shifokor/stomatolog /payrolls ga kira olmaydi (moliya roli) — o'z-scoped /payrolls/me.
   useEffect(() => {
     if (!me) return;
-    fetch('/api/payrolls')
+    const tok = getAuthToken();
+    fetch('/api/payrolls/me', { headers: tok ? { Authorization: `Bearer ${tok}` } : {} })
       .then((r) => r.ok ? r.json() : [])
       .then((rows: any[]) => {
-        const row = rows.find((r) => r.employeeId === me.id);
+        const list = Array.isArray(rows) ? rows : [];
+        const row = list.find((r) => r.employeeId === me.id) ?? list[0];
         setBaseSalary(Number(row?.baseSalary ?? 0));
       })
       .catch(() => {});
@@ -86,11 +98,15 @@ export function DoctorPayroll() {
     [labMine, from, to],
   );
 
-  // Daromad va ulush — rolga qarab
+  // Oyning qabullari (ko'rik va b.) — shifokor uchun qo'shimcha manba (MyEarnings, StomatologIncome bilan bir xil).
+  const monthAppts = useMemo(() => {
+    if (!me || isLaborant) return [];
+    return appointments.filter((a) => a.doctor === me.fullName && a.status === 'keldi' && a.date >= from && a.date <= to);
+  }, [appointments, me, isLaborant, from, to]);
+
+  // Daromad va ulush — rolga qarab, treatments + appointments (qo'shilgan)
   const revenue = useMemo(() => {
     if (isLaborant) {
-      // Laborant uchun — bajarilgan tahlillar narxi
-      // lab_results'da narx yo'q; shifokor tomonidan yo'naltirilgan treatmentdan olinadi
       let total = 0;
       for (const l of monthLabs) {
         if (!l.treatmentId) continue;
@@ -99,11 +115,18 @@ export function DoctorPayroll() {
       }
       return total;
     }
-    return monthTreatments.reduce((s, t) => s + (Number(t.amount) || 0), 0);
-  }, [isLaborant, monthLabs, monthTreatments, treatments]);
+    const trRev = monthTreatments.reduce((s, t) => s + (Number(t.amount) || 0), 0);
+    let apptRev = 0;
+    for (const a of monthAppts) {
+      const svc = serviceByName.get(a.service);
+      if (!svc) continue;
+      apptRev += svc.currency === 'som' ? svc.price : (svc.somValue ?? svc.price);
+    }
+    return trRev + apptRev;
+  }, [isLaborant, monthLabs, monthTreatments, monthAppts, treatments, serviceByName]);
 
-  // Ulush — services.doctorShare foizi bo'yicha (laborant uchun ham xizmat shartida qo'yilgan foiz ishlatiladi)
   const share = useMemo(() => {
+    if (!me) return 0;
     let total = 0;
     if (isLaborant) {
       for (const l of monthLabs) {
@@ -111,22 +134,29 @@ export function DoctorPayroll() {
         const tr = treatments.find((t) => t.id === l.treatmentId);
         if (!tr) continue;
         const svcName = tr.service ?? tr.services?.[0] ?? '';
-        const pct = shareByService.get(svcName) ?? 0;
+        const pct = shareFor(me.fullName, svcName);
         total += Math.round(((Number(tr.amount) || 0) * pct) / 100);
       }
     } else {
       for (const t of monthTreatments) {
         const svcName = t.service ?? t.services?.[0] ?? '';
-        const pct = shareByService.get(svcName) ?? 0;
+        const pct = shareFor(me.fullName, svcName);
         total += Math.round(((Number(t.amount) || 0) * pct) / 100);
+      }
+      for (const a of monthAppts) {
+        const svc = serviceByName.get(a.service);
+        if (!svc) continue;
+        const price = svc.currency === 'som' ? svc.price : (svc.somValue ?? svc.price);
+        const pct = shareFor(me.fullName, a.service);
+        total += Math.round((price * pct) / 100);
       }
     }
     return total;
-  }, [isLaborant, monthLabs, monthTreatments, treatments, shareByService]);
+  }, [me, isLaborant, monthLabs, monthTreatments, monthAppts, treatments, shareFor, serviceByName]);
 
   const effectivePct = revenue > 0 ? ((share / revenue) * 100).toFixed(1) : '0';
   const total = (salary?.net ?? 0) + share;
-  const workCount = isLaborant ? monthLabs.length : monthTreatments.length;
+  const workCount = isLaborant ? monthLabs.length : (monthTreatments.length + monthAppts.length);
 
   return (
     <div className="admin-page">

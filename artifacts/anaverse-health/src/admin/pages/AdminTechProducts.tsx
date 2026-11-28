@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Edit, Package, Plus, Save, Trash2, X } from 'lucide-react';
 import { useTechProducts, addTechProduct, updateTechProduct, removeTechProduct, type TechProduct } from '../techStore';
 import { usePagination, TablePagination } from '../components/TablePagination';
+import { useAuth } from '../../auth/AuthContext';
 
 function formatSom(n: number): string {
   return new Intl.NumberFormat('uz-UZ').format(Math.round(n)) + " so'm";
@@ -19,6 +20,8 @@ const EMPTY: FormState = { name: '', qty: '', costPrice: '', salePrice: '' };
 
 export function AdminTechProducts() {
   const products = useTechProducts();
+  const { user } = useAuth();
+  const canWrite = user?.role === 'admin';
   const [modal, setModal] = useState<FormState | null>(null);
   const [q, setQ] = useState('');
 
@@ -71,11 +74,11 @@ export function AdminTechProducts() {
     <div className="admin-page">
       <div className="admin-page-head">
         <div>
-          <h1>Texnik buyurtma</h1>
+          <h2>Texnik mahsulotlar</h2>
           <p>Klinikaga olib kelinadigan mahsulotlar — nomi, soni, tannarxi va sotish narxi.</p>
         </div>
         <div className="admin-page-actions">
-          <button className="admin-btn admin-btn-primary" onClick={openCreate}><Plus size={15} /> Yangi mahsulot</button>
+          {canWrite && <button className="admin-btn admin-btn-primary" onClick={openCreate}><Plus size={15} /> Yangi mahsulot</button>}
         </div>
       </div>
 
@@ -136,8 +139,10 @@ export function AdminTechProducts() {
                   <td className="admin-cell-right">{formatSom(p.salePrice)}</td>
                   <td className="admin-cell-right"><strong>{formatSom(p.qty * p.salePrice)}</strong></td>
                   <td className="admin-cell-right">
-                    <button className="admin-icon-btn sm" onClick={() => openEdit(p)} aria-label="Tahrirlash"><Edit size={14} /></button>
-                    <button className="admin-icon-btn sm" onClick={() => handleDelete(p)} aria-label="O'chirish"><Trash2 size={14} /></button>
+                    {canWrite && <>
+                      <button className="admin-icon-btn sm" onClick={() => openEdit(p)} aria-label="Tahrirlash"><Edit size={14} /></button>
+                      <button className="admin-icon-btn sm" onClick={() => handleDelete(p)} aria-label="O'chirish"><Trash2 size={14} /></button>
+                    </>}
                   </td>
                 </tr>
               ))}

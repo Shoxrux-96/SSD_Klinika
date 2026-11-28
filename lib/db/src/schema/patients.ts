@@ -12,6 +12,11 @@ export const patientsTable = pgTable(
     address: text("address").notNull().default(""),
     region: text("region"),
     district: text("district"),
+    mahalla: text("mahalla"),
+    // Ma'lumotnoma (geo_*) bilan bog'lanish. Nomlar — tarixiy nusxa (hisobot va eski yozuvlar uchun).
+    regionId: text("region_id"),
+    districtId: text("district_id"),
+    mahallaId: text("mahalla_id"),
     gender: text("gender"),
     birthDate: text("birth_date"),
     // JSHSHIR (seriya+raqam birgalikda, masalan "AA1234567"). Normalizatsiya:

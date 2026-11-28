@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react';
+import { registerRefetcher } from './realtime';
 
 /* ---------- shared helpers ---------- */
 async function api<T = any>(path: string, init?: RequestInit): Promise<T> {
@@ -15,9 +16,31 @@ async function api<T = any>(path: string, init?: RequestInit): Promise<T> {
 /* ---------------- Treatments ---------------- */
 export type TreatmentStatus = 'rejalashtirildi' | 'davolanmoqda' | 'yakunlandi';
 export type TechOrderItem = { name: string; qty: number; note?: string };
+// Texnik buyurtma — texnik xodim va uning xizmati (summasi bilan)
+export type TechStaffItem = { employeeId: string; technician: string; service: string; amount: number };
 export type AdmissionTests = {
   rw?: boolean; oits?: boolean; feces?: boolean; pediculosis?: boolean; other?: string;
 };
+
+// --- Davolashning texnik qismi (bemor to'laydigan) — YAGONA manba ---
+// Texnik mahsulot: soni × sotuv narxi (salePrice).  Texnik buyurtma: hodim xizmati summasi.
+export function treatmentTechAmount(
+  t: { techOrderEnabled?: boolean; techOrderItems?: TechOrderItem[]; techStaffItems?: TechStaffItem[] } | null | undefined,
+  salePriceByName: Map<string, number>,
+): number {
+  if (!t || !t.techOrderEnabled) return 0;
+  const prod = (t.techOrderItems ?? []).reduce((s, it) => s + (Number(it.qty) || 0) * (salePriceByName.get(it.name) ?? 0), 0);
+  const staff = (t.techStaffItems ?? []).reduce((s, x) => s + (Number(x.amount) || 0), 0);
+  return prod + staff;
+}
+
+// Bemor to'laydigan jami = xizmatlar (amount) + texnik qism. Kassa, Davolash jadvali va chek shundan oladi.
+export function treatmentGrandTotal(
+  t: { amount?: number; techOrderEnabled?: boolean; techOrderItems?: TechOrderItem[]; techStaffItems?: TechStaffItem[] },
+  salePriceByName: Map<string, number>,
+): number {
+  return (Number(t.amount) || 0) + treatmentTechAmount(t, salePriceByName);
+}
 export type Treatment = {
   id: string;
   // Asosiy identifikator: patients.id (UUID). Eski yozuvlar uchun ism-familya bo'lishi mumkin.
@@ -30,6 +53,7 @@ export type Treatment = {
   service?: string;
   services?: string[];
   amount?: number;
+  teeth?: string[];        // stomatolog: tanlangan tishlar (FDI) — notes JSON ichida saqlanadi
   complaints?: string;
   methods?: string;
   advice?: string;
@@ -38,6 +62,7 @@ export type Treatment = {
   doctorNote?: string;
   techOrderEnabled?: boolean;
   techOrderItems?: TechOrderItem[];
+  techStaffItems?: TechStaffItem[];
   doctor: string;
   date: string;
   status: TreatmentStatus;
@@ -46,6 +71,7 @@ export type Treatment = {
   bloodGroup?: string; rh?: string; drugAllergy?: string;
   height?: string; weight?: string; temperature?: string;
   workplace?: string; transport?: string; timeSinceOnset?: string;
+  disabilityType?: string; warVeteran?: string;
   complication?: string; comorbidity?: string;
   admissionCount?: 'first' | 'repeat'; totalAdmissions?: string;
   anesthesia?: string; sickLeave?: string;
@@ -115,6 +141,21 @@ async function hydrateTr() {
     emitTr();
   } catch (e) { console.error('treatments hydrate failed', e); }
 }
+
+// Tashqaridan (masalan navbat oqimi) yangi davolash yozuvi qo'shilганда —
+// ro'yxatni darhol yangilash uchun.
+export async function refreshTreatments() {
+  if (typeof window === 'undefined') return;
+  try {
+    const rows = await api<any[]>('/treatments');
+    trState = rows.map(trFromApi).sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
+    trHydrated = true;
+    emitTr();
+  } catch (e) { console.error('treatments refresh failed', e); }
+}
+
+// Real-time: davolash yozuvlari va laboratoriya natijalarini qayta yuklaymiz.
+registerRefetcher(() => { refreshTreatments().catch(() => {}); hydrateLab().catch(() => {}); });
 
 export function useTreatments(): Treatment[] {
   useEffect(() => { hydrateTr(); }, []);
@@ -232,14 +273,12 @@ function emitRx() { rxListeners.forEach((l) => l()); }
 function subRx(l: () => void) { rxListeners.add(l); return () => rxListeners.delete(l); }
 
 let rxHydrated = false;
+// Retseptlar moduli va /prescriptions jadvali olib tashlandi — doim bo'sh ro'yxat.
 async function hydrateRx() {
   if (rxHydrated || typeof window === 'undefined') return;
   rxHydrated = true;
-  try {
-    const rows = await api<any[]>('/prescriptions');
-    rxState = rows.map(rxFromApi).sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
-    emitRx();
-  } catch (e) { console.error('prescriptions hydrate failed', e); }
+  rxState = [];
+  emitRx();
 }
 
 export function usePrescriptions(): Prescription[] {
@@ -326,8 +365,8 @@ export async function hydrateLab() {
   } catch (e) { console.error('lab hydrate failed', e); }
 }
 
-export function useLabTests(): LabTestRecord[] {
-  useEffect(() => { if (!labHydrated) hydrateLab(); }, []);
+export function useLabTests(enabled: boolean = true): LabTestRecord[] {
+  useEffect(() => { if (enabled && !labHydrated) hydrateLab(); }, [enabled]);
   return useSyncExternalStore(subLab, () => labState, () => labState);
 }
 

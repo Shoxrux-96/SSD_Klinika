@@ -7,6 +7,7 @@ import router from "./routes";
 import { logger } from "./lib/logger";
 import { apiKeyAuth } from "./middlewares/auth";
 import { rbac } from "./middlewares/rbac";
+import { broadcastChange } from "./lib/realtime";
 
 const app: Express = express();
 
@@ -66,7 +67,13 @@ app.use(
 );
 
 // --- Body parser (DoS'ga qarshi: kichik limit) ---
-// Oldin 10mb edi — JSON payload uchun 256kb yetarli, katta fayl upload bu API'da yo'q.
+// Klinika logosi (PNG/SVG/JPG, max 50 MB) sozlamalar ichida dataURL sifatida saqlanadi —
+// shu endpoint uchun kattaroq limit (50 MB fayl base64'da ~67 MB). Qolgan API 256kb'da.
+app.use("/api/settings", express.json({ limit: "70mb" }));
+// Rasm/foto dataURL saqlanadigan endpointlar — kattaroq limit (xodim/bemor avatar).
+app.use("/api/employees", express.json({ limit: "10mb" }));
+app.use("/api/patients", express.json({ limit: "10mb" }));
+// Oldin 10mb edi — oddiy JSON payload uchun 256kb yetarli.
 app.use(express.json({ limit: "256kb" }));
 app.use(express.urlencoded({ extended: true, limit: "256kb" }));
 
@@ -107,6 +114,21 @@ app.get("/", (_req, res) => {
     docs: "/api/docs",
     health: "/api/healthz",
   });
+});
+
+// Real-time: har bir muvaffaqiyatli mutatsiyadan (POST/PUT/PATCH/DELETE) keyin
+// barcha ulangan mijozларга "ma'lumot o'zgardi" signalini yuboramiz. Mijoz tegishli
+// ko'rsatkichларни qayta yuklaydi — barcha rollar sinxron real-time ko'radi.
+app.use("/api", (req, res, next) => {
+  const m = req.method.toUpperCase();
+  if (m === "POST" || m === "PUT" || m === "PATCH" || m === "DELETE") {
+    res.on("finish", () => {
+      if (res.statusCode < 400) {
+        try { broadcastChange({ path: req.path, method: m }); } catch { /* ignore */ }
+      }
+    });
+  }
+  next();
 });
 
 app.use("/api", apiKeyAuth, rbac, router);

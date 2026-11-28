@@ -6,3 +6,4 @@ export * from "./finance";
 export * from "./inventory";
 export * from "./system";
 export * from "./callcenter";
+export * from "./geo";

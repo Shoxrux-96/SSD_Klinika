@@ -90,14 +90,6 @@ export function AdminServices() {
   const totalActive = services.filter((s) => !s.archived).length;
   const totalArchived = services.length - totalActive;
   const totalRevenue = services.filter((s) => !s.archived).reduce((sum, s) => sum + somOf(s), 0);
-  const avgShare =
-    services.filter((s) => !s.archived).length === 0
-      ? 0
-      : Math.round(
-          services.filter((s) => !s.archived).reduce((s, x) => s + x.doctorShare, 0) /
-            services.filter((s) => !s.archived).length,
-        );
-
   const toggleCat = (id: string) => setOpenCats((p) => ({ ...p, [id]: !(p[id] ?? true) }));
 
   return (
@@ -121,7 +113,6 @@ export function AdminServices() {
         <div className="admin-stat-card"><div className="admin-stat-icon"><Wallet size={18} /></div><div className="admin-stat-copy"><small>Kategoriyalar</small><strong>{categories.length}</strong><span className="admin-stat-trend trend-flat">bo‘limlar</span></div></div>
         <div className="admin-stat-card"><div className="admin-stat-icon"><Wallet size={18} /></div><div className="admin-stat-copy"><small>Faol xizmatlar</small><strong>{totalActive}</strong><span className="admin-stat-trend trend-up">faol</span></div></div>
         <div className="admin-stat-card"><div className="admin-stat-icon"><Archive size={18} /></div><div className="admin-stat-copy"><small>Arxivda</small><strong>{totalArchived}</strong><span className="admin-stat-trend trend-flat">arxiv</span></div></div>
-        <div className="admin-stat-card"><div className="admin-stat-icon"><Percent size={18} /></div><div className="admin-stat-copy"><small>O‘rt. shifokor ulushi</small><strong>{avgShare}%</strong><span className="admin-stat-trend trend-flat">foiz</span></div></div>
       </div>
 
       <section className="admin-card patients-toolbar">
@@ -189,22 +180,17 @@ export function AdminServices() {
                           <th>Xizmat nomi</th>
                           <th>Narxi</th>
                           <th>Valyuta</th>
-                          <th>Shifokor ulushi</th>
-                          <th>Shifokorga</th>
                           <th className="admin-cell-right">Amallar</th>
                         </tr>
                       </thead>
                       <tbody>
                         {items.map((s) => {
                           const somVal = somOf(s);
-                          const doctorAmount = Math.round((somVal * s.doctorShare) / 100);
                           return (
                             <tr key={s.id} className={s.archived ? 'svc-row-archived' : ''}>
                               <td><strong>{s.name}</strong></td>
                               <td>{fmtPrice(s.price, s.currency)}</td>
                               <td><span className={`svc-currency-chip cur-${s.currency}`}>{CURRENCY_LABEL[s.currency]}</span></td>
-                              <td><span className="svc-share-chip">{s.doctorShare}%</span></td>
-                              <td className="admin-cell-muted">{fmtSom(doctorAmount)}</td>
                               <td className="admin-cell-right">
                                 <button className="admin-icon-btn sm ok" title="Tahrirlash" onClick={() => setSvcModal({ mode: 'edit', initial: s })}><Edit3 size={14} /></button>
                                 {s.archived ? (
@@ -351,13 +337,9 @@ function ServiceModal({
   const [price, setPrice] = useState<string>(initial ? String(initial.price) : '0');
   const [currency, setCurrency] = useState<Currency>(initial?.currency ?? 'som');
   const [somValue, setSomValue] = useState<string>(initial?.somValue ? String(initial.somValue) : '0');
-  const [doctorShare, setDoctorShare] = useState<string>(initial ? String(initial.doctorShare) : '30');
 
   const priceN = Number(price) || 0;
   const somValueN = Number(somValue) || 0;
-  const shareN = Math.min(100, Math.max(0, Number(doctorShare) || 0));
-  const effectiveSom = currency === 'som' ? priceN : somValueN;
-  const doctorAmount = Math.round((effectiveSom * shareN) / 100);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -368,7 +350,6 @@ function ServiceModal({
       price: priceN,
       currency,
       somValue: currency === 'som' ? undefined : somValueN,
-      doctorShare: shareN,
     });
   };
 
@@ -425,19 +406,6 @@ function ServiceModal({
             </label>
           )}
 
-          <label>
-            <span>Shifokor ulushi (foizda)</span>
-            <div className="svc-share-input">
-              <input type="number" min="0" max="100" value={doctorShare} onChange={(e) => setDoctorShare(e.target.value)} />
-              <span className="svc-share-suffix">%</span>
-            </div>
-          </label>
-
-          <div className="svc-preview">
-            <div><small>So‘mdagi narxi</small><strong>{fmtSom(effectiveSom)}</strong></div>
-            <div><small>Shifokorga</small><strong>{fmtSom(doctorAmount)}</strong></div>
-            <div><small>Klinikaga</small><strong>{fmtSom(effectiveSom - doctorAmount)}</strong></div>
-          </div>
         </div>
         <div className="appt-modal-foot">
           <button type="button" className="admin-btn admin-btn-ghost" onClick={onClose}>Bekor qilish</button>

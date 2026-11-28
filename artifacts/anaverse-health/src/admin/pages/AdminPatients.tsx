@@ -1,9 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import {
-  Activity, AlertCircle, Archive, ArchiveRestore, Calendar, CheckCircle2, ClipboardList, Edit3, Eye,
+  Activity, AlertCircle, Archive, ArchiveRestore, Calendar, CheckCircle2, ChevronDown, ClipboardList, Edit3, Eye,
   FileHeart, FileText, Fingerprint, FlaskConical, Heart, Home, IdCard, Map as MapIcon,
   Phone, Pill, Plus, Printer, Save, Search, Stethoscope, Trash2, UserCircle2, Users, X,
 } from 'lucide-react';
+import { CalendarField } from '../../components/ui/CalendarField';
 import {
   labTestDate, useLabTests, usePrescriptions, useTreatments,
   type LabTestRecord, type Prescription, type Treatment,
@@ -17,10 +19,11 @@ import {
   type Gender,
   type Patient,
 } from '../store';
-import { UZ_REGIONS } from '../regions';
+import { useGeoTree, useMahallas } from '../geo';
 import { useAuth } from '../../auth/AuthContext';
 
-const ROLES_CAN_ADD_PATIENT = new Set(['admin', 'registrator']);
+// "Yangi bemor qo'shish" — faqat admin, registrator va kassir. Boshqa rollar faqat ko'radi/tahrirlaydi.
+const ROLES_CAN_ADD_PATIENT = new Set(['admin', 'registrator', 'kassir']);
 import { usePagination, TablePagination } from '../components/TablePagination';
 
 type DateFilter = 'all' | 'today' | 'week' | 'month' | 'year';
@@ -49,7 +52,7 @@ function matchDate(ms: number, f: DateFilter) {
   return ms >= startOfYear();
 }
 
-function fmtDate(ms: number | string | null | undefined) {
+export function fmtDate(ms: number | string | null | undefined) {
   const n = typeof ms === 'string' ? Number(ms) : ms;
   if (n == null || !Number.isFinite(n)) return '—';
   const d = new Date(n);
@@ -65,6 +68,11 @@ function fmtDate(ms: number | string | null | undefined) {
 export function AdminPatients() {
   const patients = usePatients();
   const { user } = useAuth();
+  const loc = useLocation();
+  // Bemor sahifasi joriy portal ichida ochiladi (/clinic, /reception, /cashier, /admin)
+  const portalBase = loc.pathname.startsWith('/clinic') ? '/clinic'
+    : loc.pathname.startsWith('/reception') ? '/reception'
+    : loc.pathname.startsWith('/cashier') ? '/cashier' : '/admin';
   const canAddPatient = ROLES_CAN_ADD_PATIENT.has(user?.role ?? 'admin');
   const [tab, setTab] = useState<'active' | 'archived'>('active');
   const [dateFilter, setDateFilter] = useState<DateFilter>('all');
@@ -182,16 +190,6 @@ export function AdminPatients() {
           />
         </div>
 
-        {missingJshshirCount > 0 && (
-          <button
-            className={`patients-missing-jshshir${onlyMissingJshshir ? ' is-active' : ''}`}
-            onClick={() => setOnlyMissingJshshir((v) => !v)}
-            title="JSHSHIR kiritilmagan yoki noto'g'ri bemorlarni ko'rsatish"
-          >
-            <AlertCircle size={13} />
-            JSHSHIRsiz bemorlar: <strong>{missingJshshirCount}</strong>
-          </button>
-        )}
       </section>
 
       <style>{`
@@ -257,7 +255,7 @@ export function AdminPatients() {
               )}
               {pg.pageRows.map((p) => (
                 <tr key={p.id}>
-                  <td><strong>{p.fullName}</strong></td>
+                  <td><Link to={`${portalBase}/patients/${p.id}`} className="pt-name-link"><strong>{p.fullName}</strong></Link></td>
                   <td className="admin-cell-muted">
                     <Phone size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} />
                     {p.phone}
@@ -324,14 +322,14 @@ export function AdminPatients() {
           patient={viewing.patient}
           initialMode={viewing.mode}
           onClose={() => setViewing(null)}
-          onSave={(patch) => { updatePatient(viewing.patient.id, patch); setViewing(null); }}
+          onSave={async (patch) => { await updatePatient(viewing.patient.id, patch); setViewing(null); }}
         />
       )}
       {adding && (
         <PatientAddModal
-          existingJshshirs={patients.map((p) => p.jshshir ?? '').filter(Boolean)}
+          existingPatients={patients}
           onClose={() => setAdding(false)}
-          onSave={(p) => { addPatient(p); setAdding(false); }}
+          onSave={async (p) => { await addPatient(p); setAdding(false); }}
         />
       )}
       {cardFor && (
@@ -341,7 +339,99 @@ export function AdminPatients() {
   );
 }
 
-function PatientAddModal({ onClose, onSave, existingJshshirs }: { onClose: () => void; onSave: (p: { fullName: string; phone: string; address: string; region?: string; district?: string; gender?: Gender; birthDate?: string; jshshir?: string }) => void; existingJshshirs: string[] }) {
+// Bemorning o'ziga xosligi: ism-familiya + tug'ilgan sana + yashash manzili (viloyat, tuman, manzil).
+// Bir xil shu to'rt narsa bo'lsa — ikkinchi marta qo'shib bo'lmaydi.
+const normText = (s?: string | null) => (s ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+type PatientIdentity = { fullName: string; birthDate?: string | null; region?: string | null; district?: string | null; mahalla?: string | null; address?: string | null };
+export function isSamePatient(a: PatientIdentity, b: PatientIdentity): boolean {
+  return normText(a.fullName) === normText(b.fullName)
+    && (a.birthDate ?? '') === (b.birthDate ?? '')
+    && normText(a.region) === normText(b.region)
+    && normText(a.district) === normText(b.district)
+    && normText(a.mahalla) === normText(b.mahalla)
+    && normText(a.address) === normText(b.address);
+}
+
+// Qidiruvli (type-to-search) tanlov — viloyat/tuman/mahalla kabi uzun ro'yxatlar uchun.
+// Faqat ro'yxatdagi qiymatni tanlab kiritish mumkin; yozib qidiriladi, bosib tanlanadi.
+function geoNorm(s: string): string {
+  return s.toLocaleLowerCase('uz').replace(/[’'`ʻ]/g, '').replace(/\s+/g, ' ').trim();
+}
+function SearchSelect({
+  value, onChange, options, placeholder, disabled, emptyText,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  options: string[];
+  placeholder: string;
+  disabled?: boolean;
+  emptyText?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [active, setActive] = useState(0);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) { setOpen(false); setQuery(''); }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [open]);
+
+  const filtered = query.trim() ? options.filter((o) => geoNorm(o).includes(geoNorm(query))) : options;
+  const shown = filtered.slice(0, 80);
+
+  const pick = (v: string) => { onChange(v); setOpen(false); setQuery(''); setActive(0); };
+
+  return (
+    <div className={`geo-select${disabled ? ' is-disabled' : ''}`} ref={boxRef}>
+      <input
+        className="geo-select-input"
+        type="text"
+        role="combobox"
+        aria-expanded={open}
+        autoComplete="off"
+        disabled={disabled}
+        value={open ? query : value}
+        placeholder={value || placeholder}
+        onFocus={() => { if (!disabled) { setOpen(true); setActive(0); } }}
+        onChange={(e) => { setQuery(e.target.value); setOpen(true); setActive(0); }}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); setActive((a) => Math.min(a + 1, shown.length - 1)); }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)); }
+          else if (e.key === 'Enter') { if (open && shown[active]) { e.preventDefault(); pick(shown[active]); } }
+          else if (e.key === 'Escape') { setOpen(false); setQuery(''); }
+        }}
+      />
+      <ChevronDown size={15} className="geo-select-caret" aria-hidden="true" />
+      {open && !disabled && (
+        <div className="geo-select-drop" role="listbox" ref={listRef}>
+          {shown.length === 0 && <div className="geo-select-empty">{emptyText || 'Hech narsa topilmadi'}</div>}
+          {shown.map((o, i) => (
+            <button
+              type="button"
+              key={o}
+              className={`geo-select-opt${i === active ? ' is-active' : ''}${o === value ? ' is-selected' : ''}`}
+              onMouseEnter={() => setActive(i)}
+              onClick={() => pick(o)}
+            >
+              {o}
+            </button>
+          ))}
+          {filtered.length > shown.length && (
+            <div className="geo-select-more">+{filtered.length - shown.length} ta — qidirib toping…</div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PatientAddModal({ onClose, onSave, existingPatients }: { onClose: () => void; onSave: (p: { fullName: string; phone: string; address: string; region?: string; district?: string; mahalla?: string; regionId?: string; districtId?: string; mahallaId?: string; gender?: Gender; birthDate?: string }) => void | Promise<void>; existingPatients: Patient[] }) {
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('+998 ');
   const [address, setAddress] = useState('');
@@ -349,53 +439,70 @@ function PatientAddModal({ onClose, onSave, existingJshshirs }: { onClose: () =>
   const [district, setDistrict] = useState('');
   const [gender, setGender] = useState<Gender | ''>('');
   const [birthDate, setBirthDate] = useState('');
-  const [jshshir, setJshshir] = useState('');
-  const [jshshirErr, setJshshirErr] = useState('');
+  const [mahalla, setMahalla] = useState('');
 
-  const districts = UZ_REGIONS.find((r) => r.name === region)?.districts ?? [];
-
-  const normalizeJshshir = (v: string) => v.replace(/\D/g, '').slice(0, 14);
+  const geo = useGeoTree();
+  const provinces = geo.map((p) => p.name);
+  const provinceObj = geo.find((p) => p.name === region);
+  const districtObj = provinceObj?.districts.find((d) => d.name === district);
+  const districts = provinceObj?.districts.map((d) => d.name) ?? [];
+  const { list: mahallaList, loaded: mahallaLoaded } = useMahallas(districtObj?.id);
+  const mahallas = mahallaList.map((m) => m.name);
 
   const [formErr, setFormErr] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormErr('');
     if (!fullName.trim()) { setFormErr("To'liq ism majburiy."); return; }
     if (!phone.trim() || phone.trim() === '+998') { setFormErr("Telefon raqami majburiy."); return; }
+    // Telefon bo'yicha dublikat — bitta odam faqat bir marta kiritiladi (imlo har xil bo'lsa ham).
+    const digits = phone.replace(/\D/g, '');
+    const phoneDup = existingPatients.find((p) => (p.phone ?? '').replace(/\D/g, '') === digits);
+    if (phoneDup) {
+      setFormErr(`Bu telefon raqamli bemor allaqachon mavjud: ${phoneDup.fullName}. Bitta bemor faqat bir marta kiritiladi.`);
+      return;
+    }
     if (!gender) { setFormErr("Jinsini tanlang."); return; }
     if (!birthDate) { setFormErr("Tug'ilgan sana majburiy."); return; }
-    const p = normalizeJshshir(jshshir);
-    if (!p || p.length !== 14) {
-      setJshshirErr("JSHSHIR to'liq 14 raqamdan iborat bo'lishi kerak.");
+    const candidate = { fullName, birthDate, region, district, mahalla, address };
+    if (existingPatients.some((p) => isSamePatient(candidate, p))) {
+      setFormErr("Bu ism, familiya, tug'ilgan sana va manzil bilan bemor allaqachon ro'yxatdan o'tgan.");
       return;
     }
-    if (existingJshshirs.includes(p)) {
-      setJshshirErr("Bu JSHSHIR bilan bemor allaqachon roʻyxatdan oʻtgan.");
-      return;
+    setSaving(true);
+    try {
+      await onSave({
+        fullName: fullName.trim(),
+        phone: phone.trim(),
+        address: address.trim(),
+        region: region || undefined,
+        district: district || undefined,
+        mahalla: mahalla.trim() || undefined,
+        regionId: provinceObj?.id,
+        districtId: districtObj?.id,
+        mahallaId: mahallaList.find((m) => m.name === mahalla)?.id,
+        gender,
+        birthDate,
+      });
+    } catch (err) {
+      // Server dublikatni rad etsa — modal ochiq qoladi, xabar ko'rsatiladi.
+      setFormErr((err as Error)?.message || 'Saqlashda xatolik yuz berdi.');
+    } finally {
+      setSaving(false);
     }
-    onSave({
-      fullName: fullName.trim(),
-      phone: phone.trim(),
-      address: address.trim(),
-      region: region || undefined,
-      district: district || undefined,
-      gender,
-      birthDate,
-      jshshir: p,
-    });
   };
 
   const allFilled =
     !!fullName.trim() &&
     phone.trim().length > 4 &&
     !!gender &&
-    !!birthDate &&
-    normalizeJshshir(jshshir).length === 14;
+    !!birthDate;
 
   return (
     <div className="appt-modal-backdrop" onClick={onClose}>
-      <form className="appt-modal" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
+      <form className="appt-modal patient-add-modal" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
         <div className="appt-modal-head">
           <h3><Plus size={18} /> Yangi bemor qo‘shish</h3>
           <button type="button" className="admin-icon-btn sm" onClick={onClose} aria-label="Yopish">
@@ -423,49 +530,63 @@ function PatientAddModal({ onClose, onSave, existingJshshirs }: { onClose: () =>
           </div>
           <label>
             <span>Tugʻilgan sana <span style={{ color: '#dc2626' }}>*</span></span>
-            <input
-              type="date"
+            <CalendarField
               value={birthDate}
-              onChange={(e) => setBirthDate(e.target.value)}
+              onChange={setBirthDate}
               placeholder="YYYY-MM-DD"
               max={new Date().toISOString().slice(0, 10)}
-              required
             />
-          </label>
-          <label>
-            <span>JSHSHIR <span style={{ color: '#dc2626' }}>*</span></span>
-            <input
-              value={jshshir}
-              onChange={(e) => { setJshshir(normalizeJshshir(e.target.value)); setJshshirErr(''); }}
-              placeholder="12345678901234"
-              maxLength={14}
-              inputMode="numeric"
-              pattern="[0-9]{14}"
-              required
-              style={{ letterSpacing: '0.6px', fontVariantNumeric: 'tabular-nums' }}
-            />
-            {jshshirErr && <small style={{ color: '#dc2626' }}>{jshshirErr}</small>}
-            {!jshshirErr && <small className="admin-cell-muted">Jismoniy shaxsning shaxsiy identifikatsiya raqami — 14 ta raqam. Majburiy, takrorlanmasligi kerak.</small>}
           </label>
           <div className="appt-modal-row">
             <label>
               <span>Viloyat</span>
-              <select value={region} onChange={(e) => { setRegion(e.target.value); setDistrict(''); }}>
-                <option value="">Viloyatni tanlang</option>
-                {UZ_REGIONS.map((r) => <option key={r.name} value={r.name}>{r.name}</option>)}
-              </select>
+              <SearchSelect
+                value={region}
+                onChange={(v) => { setRegion(v); setDistrict(''); setMahalla(''); }}
+                options={provinces}
+                placeholder="Viloyatni tanlang"
+                emptyText="Viloyat topilmadi"
+              />
             </label>
             <label>
               <span>Tuman / Shahar</span>
-              <select value={district} onChange={(e) => setDistrict(e.target.value)} disabled={!region}>
-                <option value="">{region ? 'Tumanni tanlang' : 'Avval viloyat'}</option>
-                {districts.map((d) => <option key={d} value={d}>{d}</option>)}
-              </select>
+              <SearchSelect
+                value={district}
+                onChange={(v) => { setDistrict(v); setMahalla(''); }}
+                options={districts}
+                placeholder={region ? 'Tumanni tanlang' : 'Avval viloyat'}
+                disabled={!region}
+                emptyText="Tuman topilmadi"
+              />
             </label>
           </div>
           <label>
-            <span>Qo‘shimcha manzil (mahalla, ko‘cha, uy)</span>
-            <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Mahalla, ko‘cha, uy raqami..." />
+            <span>Mahalla</span>
+            {mahallas.length > 0 || !mahallaLoaded ? (
+              <SearchSelect
+                value={mahalla}
+                onChange={setMahalla}
+                options={mahallas}
+                placeholder={district ? (mahallaLoaded ? 'Mahallani tanlang' : 'Yuklanmoqda…') : 'Avval tuman'}
+                disabled={!district}
+                emptyText="Mahalla topilmadi"
+              />
+            ) : (
+              <input
+                value={mahalla}
+                onChange={(e) => setMahalla(e.target.value)}
+                disabled={!district}
+                placeholder={district ? 'Mahalla nomini yozing' : 'Avval tuman'}
+              />
+            )}
+            {district && mahallaLoaded && mahallas.length === 0 && (
+              <small className="admin-cell-muted">Bu tuman uchun mahallalar ro‘yxati hali yo‘q — qo‘lda yozing.</small>
+            )}
+          </label>
+          <label>
+            <span>Ko‘cha, uy raqami</span>
+            <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Ko‘cha nomi, uy raqami..." />
+            <small className="admin-cell-muted">Ism, tug‘ilgan sana va manzil bir xil bo‘lgan bemor qayta qo‘shilmaydi.</small>
           </label>
         </div>
         {formErr && (
@@ -489,13 +610,13 @@ function PatientAddModal({ onClose, onSave, existingJshshirs }: { onClose: () =>
   );
 }
 
-function PatientProfileModal({
+export function PatientProfileModal({
   patient, initialMode, onClose, onSave,
 }: {
   patient: Patient;
   initialMode: 'view' | 'edit';
   onClose: () => void;
-  onSave: (patch: Partial<Patient>) => void;
+  onSave: (patch: Partial<Patient>) => void | Promise<void>;
 }) {
   const [mode, setMode] = useState<'view' | 'edit'>(initialMode);
   const [fullName, setFullName] = useState(patient.fullName);
@@ -503,48 +624,54 @@ function PatientProfileModal({
   const [address, setAddress] = useState(patient.address);
   const [region, setRegion] = useState(patient.region ?? '');
   const [district, setDistrict] = useState(patient.district ?? '');
+  const [mahalla, setMahalla] = useState(patient.mahalla ?? '');
   const [gender, setGender] = useState<Gender | ''>(patient.gender ?? '');
   const [birthDate, setBirthDate] = useState(patient.birthDate ?? '');
-  const [jshshir, setJshshir] = useState(patient.jshshir ?? '');
 
-  const districts = UZ_REGIONS.find((r) => r.name === region)?.districts ?? [];
-  const normalizeJshshir = (v: string) => v.replace(/\D/g, '').slice(0, 14);
-  const [jshshirErr, setJshshirErr] = useState('');
+  const geo = useGeoTree();
+  const provinceObj = geo.find((r) => r.name === region);
+  const districtObj = provinceObj?.districts.find((d) => d.name === district);
+  const districts = provinceObj?.districts.map((d) => d.name) ?? [];
+  const { list: mahallaList } = useMahallas(districtObj?.id);
+  const mahallas = mahallaList.map((m) => m.name);
   const [formErr, setFormErr] = useState('');
 
   const initials = (fullName || patient.fullName).split(' ').map((n) => n[0]).slice(0, 2).join('').toUpperCase();
   const age = birthDate ? calcAge(birthDate) : null;
   const genderLabel = gender ? (gender === 'erkak' ? 'Erkak' : 'Ayol') : '—';
-  const fullAddress = [region, district, address].filter(Boolean).join(', ') || '—';
+  const fullAddress = [region, district, mahalla, address].filter(Boolean).join(', ') || '—';
   const allFilled =
     !!fullName.trim() &&
     phone.trim().length > 4 &&
     !!gender &&
-    !!birthDate &&
-    normalizeJshshir(jshshir).length === 14;
+    !!birthDate;
 
-  const submit = (e?: React.FormEvent) => {
+  const submit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setFormErr('');
     if (!fullName.trim()) { setFormErr("To'liq ism majburiy."); return; }
     if (!phone.trim() || phone.trim() === '+998') { setFormErr("Telefon raqami majburiy."); return; }
     if (!gender) { setFormErr("Jinsini tanlang."); return; }
     if (!birthDate) { setFormErr("Tug'ilgan sana majburiy."); return; }
-    const p = normalizeJshshir(jshshir);
-    if (!p || p.length !== 14) {
-      setJshshirErr("JSHSHIR to'liq 14 raqamdan iborat bo'lishi kerak.");
-      return;
+    // JSHSHIR talab qilinmaydi — bemor JSHSHIRsiz saqlanadi.
+    try {
+      await onSave({
+        fullName: fullName.trim(),
+        phone: phone.trim(),
+        address: address.trim(),
+        region: region || undefined,
+        district: district || undefined,
+        mahalla: mahalla.trim() || undefined,
+        regionId: provinceObj?.id,
+        districtId: districtObj?.id,
+        mahallaId: mahallaList.find((m) => m.name === mahalla)?.id,
+        gender,
+        birthDate,
+      });
+    } catch (err) {
+      // Server telefon dublikatini rad etsa — modal ochiq qoladi, xabar chiqadi.
+      setFormErr((err as Error)?.message || 'Saqlashda xatolik yuz berdi.');
     }
-    onSave({
-      fullName: fullName.trim(),
-      phone: phone.trim(),
-      address: address.trim(),
-      region: region || undefined,
-      district: district || undefined,
-      gender,
-      birthDate,
-      jshshir: p,
-    });
   };
 
   const isEdit = mode === 'edit';
@@ -589,34 +716,10 @@ function PatientProfileModal({
                     <Calendar size={13} /> {age} yosh
                   </span>
                 )}
-                {jshshir && jshshir.length === 14 ? (
-                  <span className="patient-view-chip neutral">
-                    <Fingerprint size={13} /> {jshshir}
-                  </span>
-                ) : (
-                  <span className="patient-view-chip is-warn">
-                    <AlertCircle size={13} /> JSHSHIR kiritilmagan
-                  </span>
-                )}
               </div>
             </div>
           </div>
         </div>
-
-        {!isEdit && (!jshshir || jshshir.length !== 14) && (
-          <div className="patient-missing-banner">
-            <div>
-              <AlertCircle size={16} />
-              <div>
-                <strong>JSHSHIR kiritilmagan</strong>
-                <small>Bu bemor uchun JSHSHIR maydoni toʻldirilishi kerak. Tahrirlash tugmasini bosib 14 raqamli JSHSHIR kiriting.</small>
-              </div>
-            </div>
-            <button type="button" className="admin-btn admin-btn-brand sm" onClick={() => setMode('edit')}>
-              <Edit3 size={13} /> JSHSHIR kiritish
-            </button>
-          </div>
-        )}
 
         <div className="patient-view-body-pro single">
           <div className="patient-view-group">
@@ -657,21 +760,6 @@ function PatientProfileModal({
                 hint={age !== null ? `${age} yosh` : undefined}
               />
               <Field
-                icon={<Fingerprint size={16} />}
-                label="JSHSHIR *"
-                editable={isEdit}
-                value={jshshir}
-                onChange={(v) => { setJshshir(normalizeJshshir(v)); setJshshirErr(''); }}
-                display={jshshir || '—'}
-                placeholder="12345678901234"
-                mono
-                maxLength={14}
-                inputMode="numeric"
-                required
-                hint={jshshirErr || undefined}
-                inputStyle={{ letterSpacing: '0.6px', fontVariantNumeric: 'tabular-nums' }}
-              />
-              <Field
                 icon={<Phone size={16} />}
                 label="Telefon raqami *"
                 editable={isEdit}
@@ -687,19 +775,35 @@ function PatientProfileModal({
                 label="Viloyat"
                 editable={isEdit}
                 value={region}
-                onChange={(v) => { setRegion(v); setDistrict(''); }}
+                onChange={(v) => { setRegion(v); setDistrict(''); setMahalla(''); }}
                 display={region || '—'}
-                select={[{ value: '', label: 'Viloyatni tanlang' }, ...UZ_REGIONS.map((r) => ({ value: r.name, label: r.name }))]}
+                searchOptions={geo.map((r) => r.name)}
+                placeholder="Viloyatni tanlang"
+                emptyText="Viloyat topilmadi"
               />
               <Field
                 icon={<MapIcon size={16} />}
                 label="Tuman / Shahar"
                 editable={isEdit}
                 value={district}
-                onChange={setDistrict}
+                onChange={(v) => { setDistrict(v); setMahalla(''); }}
                 display={district || '—'}
-                select={[{ value: '', label: region ? 'Tumanni tanlang' : 'Avval viloyat' }, ...districts.map((d) => ({ value: d, label: d }))]}
+                searchOptions={districts}
+                placeholder={region ? 'Tumanni tanlang' : 'Avval viloyat'}
+                emptyText="Tuman topilmadi"
                 disabled={!region}
+              />
+              <Field
+                icon={<MapIcon size={16} />}
+                label="Mahalla"
+                editable={isEdit}
+                value={mahalla}
+                onChange={setMahalla}
+                display={mahalla || '—'}
+                searchOptions={mahallas.length > 0 ? mahallas : undefined}
+                placeholder={district ? 'Mahallani tanlang yoki yozing' : 'Avval tuman'}
+                emptyText="Mahalla topilmadi"
+                disabled={!district}
               />
               <Field
                 icon={<Home size={16} />}
@@ -736,9 +840,9 @@ function PatientProfileModal({
                 className="admin-btn admin-btn-ghost"
                 onClick={() => {
                   setFullName(patient.fullName); setPhone(patient.phone); setAddress(patient.address);
-                  setRegion(patient.region ?? ''); setDistrict(patient.district ?? '');
+                  setRegion(patient.region ?? ''); setDistrict(patient.district ?? ''); setMahalla(patient.mahalla ?? '');
                   setGender(patient.gender ?? ''); setBirthDate(patient.birthDate ?? '');
-                  setJshshir(patient.jshshir ?? ''); setMode('view'); setFormErr('');
+                  setMode('view'); setFormErr('');
                 }}
               >Bekor qilish</button>
               <button
@@ -764,7 +868,7 @@ function PatientProfileModal({
 /* ---------- Field helper (view-or-edit) ---------- */
 function Field({
   icon, label, editable, value, onChange, display, placeholder, type, max, hint,
-  mono, wide, select, href, disabled, required, inputStyle, maxLength, inputMode,
+  mono, wide, select, searchOptions, emptyText, href, disabled, required, inputStyle, maxLength, inputMode,
 }: {
   icon: React.ReactNode;
   label: string;
@@ -779,6 +883,8 @@ function Field({
   mono?: boolean;
   wide?: boolean;
   select?: { value: string; label: string }[];
+  searchOptions?: string[];   // berilsa — qidiruvli SearchSelect (admin forma kabi)
+  emptyText?: string;
   href?: string;
   disabled?: boolean;
   required?: boolean;
@@ -805,7 +911,16 @@ function Field({
         <span className="info-card-icon">{icon}</span>
         <span className="info-card-label">{label}</span>
       </div>
-      {select ? (
+      {searchOptions ? (
+        <SearchSelect
+          value={value}
+          onChange={onChange}
+          options={searchOptions}
+          placeholder={placeholder ?? label}
+          disabled={disabled}
+          emptyText={emptyText}
+        />
+      ) : select ? (
         <select
           className="field-input"
           value={value}
@@ -814,6 +929,16 @@ function Field({
         >
           {select.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
+      ) : type === 'date' ? (
+        <CalendarField
+          className={`field-input${mono ? ' mono' : ''}`}
+          value={value}
+          onChange={onChange}
+          placeholder={placeholder}
+          max={max}
+          disabled={disabled}
+          style={inputStyle}
+        />
       ) : (
         <input
           className={`field-input${mono ? ' mono' : ''}`}
@@ -833,7 +958,7 @@ function Field({
   );
 }
 
-function calcAge(birthDate: string): number | null {
+export function calcAge(birthDate: string): number | null {
   const d = new Date(birthDate);
   if (Number.isNaN(d.getTime())) return null;
   const now = new Date();
@@ -937,7 +1062,7 @@ function formatLabResults(labs: LabTestRecord[]) {
   }).join('\n\n');
 }
 
-function MedicalCardModal({ patient, onClose }: { patient: Patient; onClose: () => void }) {
+export function MedicalCardModal({ patient, onClose }: { patient: Patient; onClose: () => void }) {
   const treatments = useTreatments();
   const prescriptions = usePrescriptions();
   const labTests = useLabTests();

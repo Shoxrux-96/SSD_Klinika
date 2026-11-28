@@ -10,11 +10,13 @@ const router: IRouter = Router();
 const VALID_ROLES = new Set([
   "admin",
   "shifokor",
+  "stomatolog",
   "laborant",
   "registrator",
   "kassir",
-  "buxgalter",
-  "oddiy",
+  "hamshira",
+  "texnik",
+  "hodim",
 ]);
 
 // Login/parol/hash maydonlarini client'ga chiqarmasdan, hasPassword bayrog'ini qaytaradi.
@@ -39,7 +41,7 @@ router.post("/employees", async (req, res) => {
   const b = req.body ?? {};
   if (!b.fullName) return res.status(400).json({ error: "fullName required" });
   try {
-    const role = typeof b.role === "string" && VALID_ROLES.has(b.role) ? b.role : "oddiy";
+    const role = typeof b.role === "string" && VALID_ROLES.has(b.role) ? b.role : "hodim";
     const row = {
       id: b.id ?? randomUUID(),
       category: b.category ?? "medical",

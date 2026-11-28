@@ -4,8 +4,9 @@ export type ClinicRole =
   | "laborant"
   | "registrator"
   | "kassir"
-  | "buxgalter"
-  | "oddiy";
+  | "hamshira"
+  | "texnik"
+  | "hodim";
 
 export type ModuleKey =
   | "patient-emr"
@@ -104,7 +105,7 @@ export const CLINIC_MODULES: ModuleDefinition[] = [
     label: "Qabul va soat jadvali",
     description: "Doktor va bemor jadvali, qabul vaqtlarini rejalashtirish.",
     category: "operations",
-    roles: ["admin", "shifokor", "registrator", "kassir", "buxgalter"],
+    roles: ["admin", "shifokor", "registrator", "kassir"],
     writeRoles: ["admin", "registrator", "shifokor"],
   },
   {
@@ -112,7 +113,7 @@ export const CLINIC_MODULES: ModuleDefinition[] = [
     label: "Navbat boshqaruvi",
     description: "Bemorlarning kutish, chaqirish va navbat holati.",
     category: "operations",
-    roles: ["admin", "shifokor", "registrator", "kassir", "buxgalter"],
+    roles: ["admin", "shifokor", "registrator", "kassir"],
     writeRoles: ["admin", "registrator", "shifokor"],
   },
   {
@@ -128,23 +129,23 @@ export const CLINIC_MODULES: ModuleDefinition[] = [
     label: "Kassa va to‘lovlar",
     description: "Invoice, receipt, payment status, to‘lov usullari va qarzlar.",
     category: "finance",
-    roles: ["admin", "kassir", "buxgalter"],
-    writeRoles: ["admin", "kassir", "buxgalter"],
+    roles: ["admin", "kassir"],
+    writeRoles: ["admin", "kassir"],
   },
   {
     key: "inventory",
     label: "Inventar va material nazorati",
     description: "Mahsulotlar qoldig‘i, buyurtma, yetkazib beruvchi va ogohlantirishlar.",
     category: "finance",
-    roles: ["admin", "buxgalter"],
-    writeRoles: ["admin", "buxgalter"],
+    roles: ["admin", "kassir", "texnik"],
+    writeRoles: ["admin", "kassir"],
   },
   {
     key: "reports",
     label: "Reporting va KPI",
     description: "Kunlik, oylik, kasal bo‘yicha, doktor bo‘yicha va tushum hisobotlari.",
     category: "reports",
-    roles: ["admin", "shifokor", "laborant", "registrator", "kassir", "buxgalter"],
+    roles: ["admin", "shifokor", "laborant", "registrator", "kassir"],
     writeRoles: ["admin"],
   },
   {
@@ -160,8 +161,8 @@ export const CLINIC_MODULES: ModuleDefinition[] = [
     label: "Dokumentlar va PDF",
     description: "Retsept, invoice, yozuvlar, PDF eksport va arxiv.",
     category: "automation",
-    roles: ["admin", "shifokor", "kassir", "buxgalter"],
-    writeRoles: ["admin", "shifokor", "kassir", "buxgalter"],
+    roles: ["admin", "shifokor", "kassir"],
+    writeRoles: ["admin", "shifokor", "kassir"],
   },
 ];
 
@@ -194,9 +195,10 @@ export const ROLE_MODULE_ACCESS: Record<ClinicRole, ModuleKey[]> = {
     "notifications",
     "reports",
   ],
-  kassir: ["appointments", "queue", "billing", "reports", "notifications"],
-  buxgalter: ["appointments", "queue", "billing", "inventory", "reports", "documents", "notifications"],
-  oddiy: [],
+  kassir: ["appointments", "queue", "billing", "inventory", "reports", "documents", "notifications"],
+  hamshira: ["patient-emr", "attachments", "reports"],
+  texnik: ["inventory"],
+  hodim: [],
 };
 
 export const ROLE_PRIORITY = [

@@ -66,6 +66,8 @@ export const serviceAssignmentsTable = pgTable(
   {
     employeeId: text("employee_id").notNull(),
     serviceId: text("service_id").notNull(),
+    // Shu shifokorga shu xizmat bo'yicha ulush (foizda). Har bir shifokor uchun alohida.
+    doctorShare: integer("doctor_share").notNull().default(0),
   },
   (t) => ({
     pk: primaryKey({ columns: [t.employeeId, t.serviceId] }),

@@ -410,7 +410,7 @@ components:
 
     PatientInput:
       type: object
-      required: [fullName, phone, gender, birthDate, jshshir]
+      required: [fullName, phone, gender, birthDate]
       properties:
         fullName: { type: string }
         phone: { type: string }
@@ -421,10 +421,11 @@ components:
           minLength: 14
           maxLength: 14
           pattern: '^[0-9]{14}$'
-          description: "Majburiy — aniq 14 raqam"
+          description: "Ixtiyoriy — kiritilsa aniq 14 raqam"
         address: { type: string }
         region: { type: string }
         district: { type: string }
+        mahalla: { type: string, description: "Tanlangan tuman mahallalaridan biri yoki erkin matn" }
 
     PromoCode:
       type: object

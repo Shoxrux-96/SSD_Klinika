@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useAuth } from '../auth/AuthContext';
+import { Navigate } from 'react-router-dom';
+import { useAuth, getAuthToken } from '../auth/AuthContext';
 import { useTreatments, useLabTests } from '../admin/clinicalData';
 import { useQueue, useServices, useEmployees } from '../admin/store';
 import {
@@ -41,10 +42,12 @@ export function ClinicOverview() {
   // Asos oylikni DB'dan olish (payrolls jadvalidan)
   useEffect(() => {
     if (!me) return;
-    fetch('/api/payrolls')
+    // Har bir xodim o'z oyligini ko'ra oladigan scoped endpoint (shifokor /payrolls'ga kira olmaydi).
+    const tok = getAuthToken();
+    fetch('/api/payrolls/me', { headers: tok ? { Authorization: `Bearer ${tok}` } : {} })
       .then((r) => r.ok ? r.json() : [])
       .then((rows: any[]) => {
-        const row = rows.find((r) => r.employeeId === me.id);
+        const row = Array.isArray(rows) ? rows.find((r) => r.employeeId === me.id) ?? rows[0] : undefined;
         setBaseSalary(Number(row?.baseSalary ?? 0));
       })
       .catch(() => {});
@@ -117,6 +120,9 @@ export function ClinicOverview() {
     () => bucketize(periodMine, (t) => t.date, (t) => t.amount ?? 0, period),
     [periodMine, period],
   );
+
+  // Hamshira — shifokor dashboardi o'rniga o'z ish sahifasiga yo'naltiriladi.
+  if (user?.role === 'hamshira') return <Navigate to="/clinic/nurse-work" replace />;
 
   return (
     <section className="admin-page">

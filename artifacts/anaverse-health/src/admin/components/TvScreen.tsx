@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Monitor, X } from 'lucide-react';
 import { useQueue } from '../store';
+import { useQueueRooms, roomLabel } from '../../clinic/queueRooms';
 
 const SkeletonFocused = lazy(() =>
   import('../../SkeletonFocused').then((m) => ({ default: m.SkeletonFocused })),
@@ -78,9 +79,14 @@ const tvOrgans: Organ[] = [
 
 export function TvScreen({ title, doctorFilter, onClose }: { title?: string; doctorFilter?: string; onClose: () => void }) {
   const all = useQueue();
+  const rooms = useQueueRooms();
+  const roomFor = (doctor: string) => roomLabel(rooms[doctor]);
   const queue = doctorFilter ? all.filter((q) => q.doctor === doctorFilter) : all;
   const inRoom = queue.filter((q) => q.status === 'kabinetda');
   const waiting = queue.filter((q) => q.status === 'navbatda');
+  // Navbatda cardi — butun klinikadagi navbatdagi bemorlar (barcha shifokorlar)
+  const clinicWaiting = all.filter((q) => q.status === 'navbatda');
+  const inRoomClinic = all.filter((q) => q.status === 'kabinetda');
 
   // Sequence: each organ photo 5s, then at the end a single 3D skeleton slot (15s — full rotation).
   const slotCount = tvOrgans.length + 1;
@@ -111,33 +117,23 @@ export function TvScreen({ title, doctorFilter, onClose }: { title?: string; doc
 
         <div className="tv-body">
           <div className="tv-main">
-            <div className="tv-section-title">Hozir kabinetda / chaqirilmoqda</div>
+            <div className="tv-section-title">Chaqirilmoqda — kabinetga kiring</div>
             <div className="tv-call-grid">
-              {inRoom.length === 0 && waiting.length === 0 ? (
-                <div className="tv-empty">Kabinetda va navbatda bemor yo‘q</div>
+              {inRoomClinic.length === 0 ? (
+                <div className="tv-empty">Hozircha chaqirilgan bemor yo‘q</div>
               ) : (
-                <>
-                  {inRoom.map((q) => (
-                    <div key={q.id} className="tv-call-card is-in-room">
-                      <div className="tv-call-num">{q.number}</div>
-                      <div className="tv-call-body">
-                        <strong>{q.patient}</strong>
-                        <span>{q.doctor}</span>
-                        <small>kabinetda</small>
-                      </div>
+                inRoomClinic.map((q) => (
+                  <div key={q.id} className="tv-call-card is-calling">
+                    <div className="tv-call-num">{q.number}</div>
+                    <div className="tv-call-body">
+                      <strong>{q.patient}</strong>
+                      <span>{q.doctor}</span>
+                      {roomFor(q.doctor)
+                        ? <small className="tv-call-room">📍 {roomFor(q.doctor)}</small>
+                        : <small>kabinetga kiring</small>}
                     </div>
-                  ))}
-                  {waiting.slice(0, 1).map((q) => (
-                    <div key={q.id} className="tv-call-card is-next">
-                      <div className="tv-call-num">{q.number}</div>
-                      <div className="tv-call-body">
-                        <strong>{q.patient}</strong>
-                        <span>{q.doctor}</span>
-                        <small>🟢 KEYINGI — kabinetga kiring</small>
-                      </div>
-                    </div>
-                  ))}
-                </>
+                  </div>
+                ))
               )}
             </div>
 
@@ -218,15 +214,15 @@ export function TvScreen({ title, doctorFilter, onClose }: { title?: string; doc
           </div>
 
           <div className="tv-side">
-            <div className="tv-section-title">Navbatda ({waiting.length})</div>
+            <div className="tv-section-title">Navbatda ({clinicWaiting.length})</div>
             <div className="tv-queue-list">
-              {waiting.length === 0 ? (
+              {clinicWaiting.length === 0 ? (
                 <div className="tv-empty">Navbatda bemor yo‘q</div>
               ) : (
-                waiting.map((q, i) => (
+                clinicWaiting.map((q, i) => (
                   <div key={q.id} className={`tv-queue-row${i === 0 ? ' is-head' : ''}`}>
                     <span className="tv-queue-num">{q.number}</span>
-                    <span className="tv-queue-patient">{q.patient}</span>
+                    <span className="tv-queue-patient">{q.patient}{roomFor(q.doctor) ? <small className="tv-queue-room"> · {roomFor(q.doctor)}</small> : null}</span>
                     <span className="tv-queue-doctor">{q.doctor}</span>
                   </div>
                 ))

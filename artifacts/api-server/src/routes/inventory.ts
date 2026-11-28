@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import { techProductsTable, techOrdersTable, attendanceTable, db } from "@workspace/db";
+import { techProductsTable, techOrdersTable, techJobsTable, attendanceTable, db } from "@workspace/db";
 import { crudRouter } from "../lib/crud";
 
 const router: IRouter = Router();
@@ -22,6 +22,15 @@ router.use(crudRouter({
   idColumn: techOrdersTable.id,
   defaults: () => ({ createdAt: Date.now() }),
   orderBy: techOrdersTable.createdAt,
+}));
+
+// --- Tech jobs — texnik xodimlar bajargan xizmatlar (har xizmat alohida qator + summa)
+router.use(crudRouter({
+  path: "/tech-jobs",
+  table: techJobsTable,
+  idColumn: techJobsTable.id,
+  defaults: () => ({ createdAt: Date.now() }),
+  orderBy: techJobsTable.createdAt,
 }));
 
 // --- Attendance — davomat (hodim × sana)

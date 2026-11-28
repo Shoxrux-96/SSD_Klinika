@@ -5,15 +5,15 @@ import {
   Briefcase, Percent, MessageSquare, Check, Calendar, Eye, Clock,
   AlertCircle, ArrowRight,
 } from 'lucide-react';
-import { usePatients, useServices, useEmployees } from '../store';
-import { useTreatments } from '../clinicalData';
+import { CalendarField } from '../../components/ui/CalendarField';
+import { usePatients, useServices, useEmployees, useAssignments, makeShareLookup } from '../store';
+import { useTreatments, treatmentTechAmount } from '../clinicalData';
+import { useTechProducts } from '../techStore';
 import {
   generatePromoForPayment, usePromoCodes, findPromoByCode, markPromoUsed,
   type PromoCode,
 } from '../../promoSettings';
 import { useContactSettings } from '../../contactSettings';
-import { useDebts, addDebt, removeDebt, getDeferredIds } from '../debtsStore';
-import { AdminDebts } from './AdminDebts';
 
 /* ---------------- Types & API glue ---------------- */
 type Method = 'naqd' | 'plastik' | 'bank';
@@ -34,6 +34,7 @@ type Payment = {
   note?: string;
   usedPromoCode?: string;
   usedPromoAmount?: number;
+  treatmentId?: string;
 };
 
 async function payApi<T = any>(path: string, init?: RequestInit): Promise<T> {
@@ -66,6 +67,7 @@ function payFromRow(row: any): Payment {
     note: extra.note,
     usedPromoCode: extra.usedPromoCode,
     usedPromoAmount: extra.usedPromoAmount,
+    treatmentId: extra.treatmentId,
   };
 }
 function payToBody(p: Omit<Payment, 'id' | 'date'>) {
@@ -102,7 +104,13 @@ async function hydratePayments() {
   } catch (e) { console.error('transactions hydrate failed', e); }
 }
 function usePayments(): Payment[] {
-  useEffect(() => { hydratePayments(); }, []);
+  useEffect(() => {
+    hydratePayments();
+    // Real-time: boshqa rol to'lov/ma'lumot o'zgartirganда — to'lovlarни qayta yuklaymiz.
+    const onChange = () => { paymentsHydrated = false; hydratePayments(); };
+    window.addEventListener('ssd:data-changed', onChange);
+    return () => window.removeEventListener('ssd:data-changed', onChange);
+  }, []);
   return useSyncExternalStore(subPayments, () => paymentsState, () => paymentsState);
 }
 async function addPayment(p: Omit<Payment, 'id' | 'date'> & { treatmentId?: string }) {
@@ -141,6 +149,8 @@ async function addPayment(p: Omit<Payment, 'id' | 'date'> & { treatmentId?: stri
       patientName: created.patientName,
     });
   } catch (e) { console.warn('promo generate failed', e); }
+
+  return created;
 }
 /* ---------------- Utils ---------------- */
 const fmtSum = (n: number) => Math.round(n).toLocaleString('ru-RU') + " soʻm";
@@ -163,7 +173,7 @@ function weekStart(now: Date): Date {
 }
 
 const methodLabel: Record<Method, string> = { naqd: 'Naqd', plastik: 'Karta', bank: 'Oʻtkazma' };
-type Tab = 'tolanmagan' | 'tarix' | 'hisoblashish' | 'qarzdaftar';
+type Tab = 'tolanmagan' | 'tarix' | 'hisoblashish';
 type Range = 'bugun' | 'hafta' | 'custom';
 
 /* ---------------- Page ---------------- */
@@ -174,22 +184,26 @@ export function AdminCashier() {
   const employees = useEmployees().filter((e) => !e.archived);
   const medicals = employees.filter((e) => e.category === 'medical');
   const treatments = useTreatments();
+  const techProducts = useTechProducts();
+  const techSaleByName = useMemo(() => new Map(techProducts.map((p) => [p.name, p.salePrice])), [techProducts]);
 
   const [range, setRange] = useState<Range>('bugun');
   const todayStr = ymd(new Date());
   const [from, setFrom] = useState<string>(todayStr);
   const [to, setTo] = useState<string>(todayStr);
-  const [tab, setTab] = useState<Tab>('hisoblashish');
+  const [tab, setTab] = useState<Tab>('tolanmagan');
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [payPrefill, setPayPrefill] = useState<null | {
     patientId?: string; serviceId?: string; doctorId?: string;
+    serviceName?: string; amount?: number; treatmentId?: string;
   }>(null);
-  const [partial, setPartial] = useState<null | {
-    treatmentId: string; patient: string; patientId?: string; doctor: string;
-    serviceName: string; serviceId?: string; doctorId?: string;
-    amount: number; paid: number; debt: number; date: string;
-  }>(null);
+  // To'lov muvaffaqiyatli bo'lgach — shu to'lov uchun chek oynasi
+  const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
+  const allPromosForReceipt = usePromoCodes();
+  const receiptPromo = receiptPayment
+    ? (allPromosForReceipt.find((c) => c.paymentId === receiptPayment.id) ?? null)
+    : null;
 
   // Range → from/to sync
   useEffect(() => {
@@ -226,6 +240,7 @@ export function AdminCashier() {
     type Row = {
       id: string;
       patient: string;
+      patientId?: string;
       doctor: string;
       date: string;
       services: string[];
@@ -235,27 +250,36 @@ export function AdminCashier() {
       overdue: boolean; // sana < bugun
     };
 
-    // Guruhlash: bemor -> davolashlar (sana bo'yicha ortish tartibida)
+    // Bemor kaliti — UUID bo'lsa UUID, bo'lmasa ism; shu bilan treatments va payments
+    // bir xil kalit bo'yicha guruhlanadi (eski yozuvlarda t.patient UUID bo'lishi mumkin).
+    const keyOf = (patientId: string | undefined | null, patientName: string | undefined | null) => {
+      const pid = (patientId ?? '').trim();
+      if (pid) return `id:${pid}`;
+      return `nm:${(patientName ?? '').trim()}`;
+    };
     const trByPatient = new Map<string, typeof treatments>();
     for (const t of treatments) {
-      if (!t.patient || (t.amount ?? 0) <= 0) continue;
-      const arr = trByPatient.get(t.patient) ?? [];
+      if (!t.patient || ((t.amount ?? 0) + treatmentTechAmount(t, techSaleByName)) <= 0) continue;
+      const k = keyOf(t.patientId, t.patient);
+      const arr = trByPatient.get(k) ?? [];
       arr.push(t);
-      trByPatient.set(t.patient, arr);
+      trByPatient.set(k, arr);
     }
-    // Bemor -> umumiy to'langan summa
+    // To'lovlarni ham UUID (yoki ism) bo'yicha guruhlab, qarz daftaridagi
+    // ochiq qarz summasini ham chiqarib tashlaymiz (qisman to'lov qarzi ikki marta
+    // ko'rinmasin — qarz daftari ham, to'lanmagan ro'yxat ham bir xil davolashga ishora qiladi).
     const paidByPatient = new Map<string, number>();
     for (const p of payments) {
-      if (!p.patientName) continue;
-      paidByPatient.set(p.patientName, (paidByPatient.get(p.patientName) ?? 0) + p.total);
+      const k = keyOf(p.patientId, p.patientName);
+      paidByPatient.set(k, (paidByPatient.get(k) ?? 0) + p.total);
     }
 
     const list: Row[] = [];
-    for (const [patient, trs] of trByPatient) {
+    for (const [key, trs] of trByPatient) {
       const sorted = [...trs].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-      let pool = paidByPatient.get(patient) ?? 0;
+      let pool = paidByPatient.get(key) ?? 0;
       for (const t of sorted) {
-        const amount = t.amount ?? 0;
+        const amount = (t.amount ?? 0) + treatmentTechAmount(t, techSaleByName);
         const applied = Math.min(pool, amount);
         pool -= applied;
         const debt = amount - applied;
@@ -263,6 +287,7 @@ export function AdminCashier() {
         list.push({
           id: t.id,
           patient: t.patient,
+          patientId: t.patientId,
           doctor: t.doctor,
           date: t.date,
           services: t.services?.length ? t.services : (t.service ? [t.service] : []),
@@ -274,8 +299,23 @@ export function AdminCashier() {
 
     list.sort((a, b) => (a.overdue === b.overdue ? b.debt - a.debt : a.overdue ? -1 : 1));
     const total = list.reduce((s, x) => s + x.debt, 0);
-    return { list, count: list.length, total };
-  }, [payments, treatments, todayStr]);
+
+    // Card uchun: har xil bemorlar soni (qarzdorlar) va bo'lib to'laganlar (qisman to'lov qilgan)
+    const byPatient = new Map<string, { debt: number; paid: number }>();
+    for (const r of list) {
+      const k = r.patientId ? `id:${r.patientId}` : `nm:${r.patient}`;
+      const agg = byPatient.get(k) ?? { debt: 0, paid: 0 };
+      agg.debt += r.debt;
+      agg.paid += r.paid;
+      byPatient.set(k, agg);
+    }
+    const debtorCount = byPatient.size;
+    // Bo'lib to'laganlar — qisman to'lov qilgan (bir oz to'lagan, ammo qarzi bor) bemorlar
+    let partialCount = 0;
+    for (const agg of byPatient.values()) if (agg.paid > 0) partialCount++;
+
+    return { list, count: list.length, total, debtorCount, partialCount };
+  }, [payments, treatments, todayStr, techSaleByName]);
 
   const [debtDoctorFilter, setDebtDoctorFilter] = useState<string>('all');
 
@@ -295,20 +335,8 @@ export function AdminCashier() {
     });
   }, [paymentsInRange, query]);
 
-  // Qarz daftariga ko'chirilgan treatment'lar to'lanmagan ro'yxatidan chiqariladi.
-  useDebts(); // reaktivlik uchun
-  const deferredIds = getDeferredIds();
-  const unpaidTab = useMemo(
-    () => debts.list.filter((r) => !deferredIds.has(r.id)),
-    [debts.list, deferredIds],
-  );
-
-  // Agar qarz to'liq to'langan bo'lsa — avtomatik qarz daftaridan chiqariladi.
-  useEffect(() => {
-    debts.list.forEach((r) => {
-      if (r.debt <= 0 && deferredIds.has(r.id)) removeDebt(r.id);
-    });
-  }, [debts.list, deferredIds]);
+  // Qisman to'langan to'lovlarning qoldig'i to'g'ridan-to'g'ri To'lanmagan ro'yxatida ko'rinadi.
+  const unpaidTab = debts.list;
 
   return (
     <div className="admin-page cash-page">
@@ -325,11 +353,11 @@ export function AdminCashier() {
             <button className={`cash-pill ${range === 'hafta' ? 'is-active' : ''}`} onClick={() => setRange('hafta')}>Bu hafta</button>
           </div>
           <div className="cash-date-group">
-            <input className="cash-date" type="date" value={from}
-              onChange={(e) => { setFrom(e.target.value); setRange('custom'); }} />
+            <CalendarField className="cash-date" value={from}
+              onChange={(v) => { setFrom(v); setRange('custom'); }} />
             <span className="cash-date-sep">—</span>
-            <input className="cash-date" type="date" value={to}
-              onChange={(e) => { setTo(e.target.value); setRange('custom'); }} />
+            <CalendarField className="cash-date" value={to}
+              onChange={(v) => { setTo(v); setRange('custom'); }} />
           </div>
           <button className="admin-btn admin-btn-primary" onClick={() => setOpen(true)}>+ Yangi to‘lov</button>
         </div>
@@ -385,8 +413,10 @@ export function AdminCashier() {
             <span className="cash-kpi-icon"><Users size={14} /></span>
             <span className="cash-kpi-label">Qarzdorlar</span>
           </div>
-          <div className="cash-kpi-value cash-kpi-value-sm">{debts.count}</div>
-          <div className="cash-kpi-sub">qarz: {fmtSum(debts.total)}</div>
+          <div className="cash-kpi-value cash-kpi-value-sm">{debts.debtorCount}</div>
+          <div className="cash-kpi-sub">
+            bo‘lib to‘laganlar: {debts.partialCount} · qarz: {fmtSum(debts.total)}
+          </div>
         </div>
       </div>
 
@@ -402,9 +432,6 @@ export function AdminCashier() {
           </button>
           <button className={`cash-tab ${tab === 'hisoblashish' ? 'is-active' : ''}`} onClick={() => setTab('hisoblashish')}>
             Hisoblashish
-          </button>
-          <button className={`cash-tab ${tab === 'qarzdaftar' ? 'is-active' : ''}`} onClick={() => setTab('qarzdaftar')}>
-            Qarz daftar
           </button>
         </div>
         {(tab === 'tarix' || tab === 'tolanmagan') && (
@@ -469,38 +496,34 @@ export function AdminCashier() {
           doctorFilter={debtDoctorFilter}
           onDoctorFilter={setDebtDoctorFilter}
           onPayPartial={(r) => {
-            const p = patients.find((x) => x.fullName === r.patient);
+            // Avval UUID bo'yicha, keyin ism bo'yicha — treatments.patient eski yozuvlarda UUID bo'lishi mumkin.
+            const p = (r.patientId && patients.find((x) => x.id === r.patientId))
+              || patients.find((x) => x.fullName === r.patient)
+              || patients.find((x) => x.id === r.patient);
             const svcName = r.services[0] ?? '';
             const svc = services.find((s) => s.name === svcName);
-            const doc = medicals.find((e) => e.fullName === r.doctor);
-            setPayPrefill({ patientId: p?.id, serviceId: svc?.id, doctorId: doc?.id });
+            const doc = medicals.find((e) => e.fullName === r.doctor) || medicals.find((e) => e.id === r.doctor);
+            // "To'lov qilish" → "Yangi to'lov" modali shu bemorning qarz ma'lumotlari bilan
+            // to'ldirilgan holda ochiladi; to'lanadigan summa — qolgan qarz (r.debt).
+            // serviceName — birinchi xizmat nomi; shu nom shifokor ulushi izlashida ishlatiladi.
+            // Qo'shimcha xizmatlar description'da (notes) saqlanadi.
+            setPayPrefill({
+              patientId: p?.id,
+              serviceId: svc?.id,
+              doctorId: doc?.id,
+              serviceName: svcName,
+              amount: r.debt,
+              treatmentId: r.id,
+            });
             setOpen(true);
           }}
-          onDefer={(r) => {
-            const p = patients.find((x) => x.fullName === r.patient);
-            addDebt({
-              treatmentId: r.id,
-              patientId: p?.id,
-              patientJshshir: p?.jshshir,
-              patient: r.patient,
-              phone: p?.phone,
-              doctor: r.doctor,
-              services: r.services,
-              amount: r.debt,
-              date: r.date,
-              note: `Qarz daftariga ko'chirildi — ${new Date().toLocaleDateString('uz-UZ')}`,
-            });
-          }}
         />
-      )}
-
-      {tab === 'qarzdaftar' && (
-        <AdminDebts embedded />
       )}
 
       {open && (
         <PaymentModal
           onClose={() => { setOpen(false); setPayPrefill(null); }}
+          onPaid={(p) => setReceiptPayment(p)}
           patients={patients}
           services={services.filter((s) => !s.archived)}
           employees={medicals}
@@ -508,27 +531,11 @@ export function AdminCashier() {
         />
       )}
 
-      {partial && (
-        <PartialPaymentModal
-          data={partial}
-          onClose={() => setPartial(null)}
-          onConfirm={async (amount, method, note) => {
-            await addPayment({
-              patientId: partial.patientId ?? '',
-              patientName: partial.patient,
-              serviceId: partial.serviceId ?? '',
-              serviceName: partial.serviceName,
-              doctorId: partial.doctorId,
-              doctorName: partial.doctor,
-              amount: partial.amount,
-              discount: 0,
-              total: amount,
-              method,
-              note: note || undefined,
-              treatmentId: partial.treatmentId,
-            });
-            setPartial(null);
-          }}
+      {receiptPayment && (
+        <ReceiptModal
+          payment={receiptPayment}
+          promo={receiptPromo}
+          onClose={() => setReceiptPayment(null)}
         />
       )}
     </div>
@@ -569,6 +576,8 @@ function HisoblashishPanel({
   const [selectedDocId, setSelectedDocId] = useState<string>('all');
 
   const serviceByName = useMemo(() => new Map(services.map((s) => [s.name, s])), [services]);
+  const assignments = useAssignments();
+  const shareFor = useMemo(() => makeShareLookup(medicals, services, assignments), [medicals, services, assignments]);
 
   // "Shifokorlar ulushi" to'lovlar tarixidan quriladi.
   // Har bir to'lov = alohida qator; ulush % xizmatdan olinadi.
@@ -588,14 +597,13 @@ function HisoblashishPanel({
         const hay = `${p.doctorName ?? ''} ${p.patientName ?? ''} ${p.serviceName ?? ''}`.toLowerCase();
         if (!hay.includes(q)) continue;
       }
-      const s = serviceByName.get(p.serviceName);
-      const sharePct = s?.doctorShare ?? 0;
+      const sharePct = shareFor(p.doctorName, p.serviceName);
       const share = p.total * (sharePct / 100);
       out.push({ key: p.id, payment: p, sharePct, share });
     }
     out.sort((a, b) => b.payment.date - a.payment.date);
     return out;
-  }, [payments, serviceByName, from, to, query, selectedDocId]);
+  }, [payments, serviceByName, shareFor, from, to, query, selectedDocId]);
 
   const totals = useMemo(() => {
     const xizmat = lines.length;
@@ -622,12 +630,12 @@ function HisoblashishPanel({
           ))}
         </div>
         {period === 'daily' && (
-          <input className="admin-input" type="date" value={dailyAnchor}
-            onChange={(e) => setDailyAnchor(e.target.value || ymd(today))} />
+          <CalendarField className="admin-input" value={dailyAnchor}
+            onChange={(v) => setDailyAnchor(v || ymd(today))} />
         )}
         {period === 'monthly' && (
-          <input className="admin-input" type="month" value={monthlyAnchor}
-            onChange={(e) => setMonthlyAnchor(e.target.value || `${today.getFullYear()}-${pad(today.getMonth()+1)}`)} />
+          <CalendarField className="admin-input" mode="month" value={monthlyAnchor}
+            onChange={(v) => setMonthlyAnchor(v || `${today.getFullYear()}-${pad(today.getMonth()+1)}`)} />
         )}
         {period === 'yearly' && (
           <input className="admin-input" type="number" min={2000} max={2100} value={yearlyAnchor}
@@ -771,7 +779,7 @@ function avatarStyle(name: string): React.CSSProperties {
 }
 
 type UnpaidRow = {
-  id: string; patient: string; doctor: string; date: string; services: string[];
+  id: string; patient: string; patientId?: string; doctor: string; date: string; services: string[];
   amount: number; paid: number; debt: number; overdue: boolean;
 };
 
@@ -815,8 +823,9 @@ function ReceiptsPanel({
               <th>Bemor</th>
               <th>Xizmat</th>
               <th>Shifokor</th>
-              <th className="cash-num">Chegirma</th>
-              <th className="cash-num">Summa</th>
+              <th className="cash-numl">Jami summa</th>
+              <th className="cash-numl">Chegirma</th>
+              <th className="cash-numl">To‘langan summa</th>
               <th>Usul</th>
               <th>Promo</th>
               <th></th>
@@ -824,18 +833,19 @@ function ReceiptsPanel({
           </thead>
           <tbody>
             {payments.length === 0 && (
-              <tr><td colSpan={9} className="cash-empty">To‘lovlar yo‘q</td></tr>
+              <tr><td colSpan={10} className="cash-empty">To‘lovlar yo‘q</td></tr>
             )}
             {pageRows.map((p) => {
               const promo = promoByPayment.get(p.id);
               return (
                 <tr key={p.id}>
                   <td className="cash-muted">{fmtDateTime(p.date)}</td>
-                  <td>{p.patientName}</td>
-                  <td>{p.serviceName}</td>
-                  <td>{p.doctorName ?? '—'}</td>
-                  <td className="cash-num">{p.discount > 0 ? fmtSum(p.discount) : '—'}</td>
-                  <td className="cash-num cash-total">{fmtSum(p.total)}</td>
+                  <td>{p.patientName || '—'}</td>
+                  <td>{p.serviceName || '—'}</td>
+                  <td>{p.doctorName || '—'}</td>
+                  <td className="cash-numl">{fmtSum(p.amount)}</td>
+                  <td className="cash-numl cash-discount">{p.discount > 0 ? `− ${fmtSum(p.discount)}` : '—'}</td>
+                  <td className="cash-numl cash-total">{fmtSum(p.total)}</td>
                   <td><span className={`cash-chip chip-${p.method}`}>{methodLabel[p.method]}</span></td>
                   <td>{promo ? <code style={{ color: '#1e40af', fontWeight: 700 }}>{promo.code}</code> : '—'}</td>
                   <td>
@@ -899,6 +909,18 @@ function ReceiptModal({
   const logo = contact.logoEnabled !== false ? contact.logoDataUrl : undefined;
   const patients = usePatients();
   const patient = patients.find((x) => x.id === payment.patientId);
+  // To'lovga bog'langan davolashning texnik qismi (chekda ko'rsatish uchun)
+  const treatments = useTreatments();
+  const techProducts = useTechProducts();
+  const techSale = useMemo(() => new Map(techProducts.map((p) => [p.name, p.salePrice])), [techProducts]);
+  const tr = payment.treatmentId ? treatments.find((t) => t.id === payment.treatmentId) : undefined;
+  const techProdLines = (tr?.techOrderEnabled ? (tr.techOrderItems ?? []) : [])
+    .map((it) => ({ name: it.name, qty: it.qty, amount: (Number(it.qty) || 0) * (techSale.get(it.name) ?? 0) }));
+  const techStaffLines = (tr?.techOrderEnabled ? (tr.techStaffItems ?? []) : []);
+  const techProdTotal = techProdLines.reduce((s, l) => s + l.amount, 0);
+  const techStaffTotal = techStaffLines.reduce((s, x) => s + (Number(x.amount) || 0), 0);
+  const hasTech = techProdTotal > 0 || techStaffTotal > 0;
+  const serviceAmount = hasTech && tr ? (tr.amount ?? payment.amount) : payment.amount;
   function print() {
     const node = document.getElementById('chek-print-area');
     if (!node) return;
@@ -922,12 +944,6 @@ function ReceiptModal({
               {logo && <img src={logo} alt="logo" className="chek-logo" />}
               <div className="chek-clinic">SSD KLINIKA</div>
               <div className="chek-clinic-sub">{CLINIC_SUB}</div>
-              {contact.address && <div className="chek-clinic-meta">{contact.address}</div>}
-              {contact.phones?.[0] && (
-                <div className="chek-clinic-meta">
-                  Tel: {contact.phones.map((p) => p.number).slice(0, 2).join(' · ')}
-                </div>
-              )}
             </div>
             <div className="chek-divider double" />
             <div className="chek-title">TO‘LOV CHEKI</div>
@@ -943,7 +959,19 @@ function ReceiptModal({
             </dl>
             <div className="chek-divider" />
             <dl className="chek-rows">
-              <div><dt>Xizmat summasi</dt><dd>{fmtSum(payment.amount)}</dd></div>
+              <div><dt>Xizmat summasi</dt><dd>{fmtSum(serviceAmount)}</dd></div>
+              {techProdLines.map((l) => (
+                <div key={`p-${l.name}`} className="chek-sub-row"><dt>• {l.name} × {l.qty}</dt><dd>{fmtSum(l.amount)}</dd></div>
+              ))}
+              {techProdTotal > 0 && (
+                <div><dt>Texnik mahsulot</dt><dd>{fmtSum(techProdTotal)}</dd></div>
+              )}
+              {techStaffLines.map((x, i) => (
+                <div key={`s-${i}`} className="chek-sub-row"><dt>• {x.service}{x.technician ? ` (${x.technician})` : ''}</dt><dd>{fmtSum(Number(x.amount) || 0)}</dd></div>
+              ))}
+              {techStaffTotal > 0 && (
+                <div><dt>Texnik buyurtma</dt><dd>{fmtSum(techStaffTotal)}</dd></div>
+              )}
               {(payment.discount - (payment.usedPromoAmount || 0)) > 0 && (
                 <div className="chek-discount">
                   <dt>Chegirma</dt><dd>− {fmtSum(payment.discount - (payment.usedPromoAmount || 0))}</dd>
@@ -963,17 +991,11 @@ function ReceiptModal({
             </div>
             {promo && (
               <>
-                <div className="chek-cut">✂ — — — — — — — — — — — — — — — —</div>
+                <div className="chek-cut">✂ — — — — — — — — — —</div>
                 <div className="chek-promo">
-                  <div className="chek-promo-gift">🎁</div>
-                  <div className="chek-promo-label">★ SIZGA SOVG‘A PROMO KOD ★</div>
+                  <div className="chek-promo-label">🎁 SOVGʻA PROMO-KOD</div>
                   <div className="chek-promo-code">{promo.code}</div>
-                  <div className="chek-promo-amount">
-                    −{fmtSum(promo.amount)} chegirma
-                  </div>
-                  <div className="chek-promo-meta">
-                    Keyingi tashrifingizda ushbu kodni kassir'ga ayting
-                  </div>
+                  <div className="chek-promo-amount">−{fmtSum(promo.amount)} chegirma</div>
                   <div className="chek-promo-meta chek-promo-expiry">
                     Amal muddati: <strong>{new Date(promo.expiresAt).toLocaleDateString('ru-RU')}</strong> gacha
                   </div>
@@ -989,15 +1011,12 @@ function ReceiptModal({
             <div className="chek-divider double" />
             <div className="chek-foot">
               <div className="chek-foot-thanks">Tashrifingiz uchun rahmat!</div>
-              <div className="chek-foot-note">Sogʻliqni asrash — bizning asosiy maqsadimiz</div>
               {contact.socials?.[0]?.url && (
                 <div className="chek-foot-meta">
                   {contact.socials.slice(0, 2).map((s) => s.handle).join(' · ')}
                 </div>
               )}
-              <div className="chek-foot-ts">
-                Chop etilgan: {new Date().toLocaleString('ru-RU')}
-              </div>
+              <div className="chek-foot-ts">Chop etilgan: {new Date().toLocaleString('ru-RU')}</div>
             </div>
           </div>
         </div>
@@ -1012,52 +1031,50 @@ function ReceiptModal({
 const receiptPrintCss = `
 @page { size: 80mm auto; margin: 0; }
 html, body { margin: 0; padding: 0; background: #fff; color: #000; }
-body { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 10pt; line-height: 1.4; }
-.chek { width: 72mm; margin: 0 auto; padding: 3mm; box-sizing: border-box; font-size: 10pt; }
-.chek * { font-size: 10pt; }
+body { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 9pt; line-height: 1.28; }
+.chek { width: 72mm; margin: 0 auto; padding: 2.5mm; box-sizing: border-box; font-size: 9pt; }
+.chek * { font-size: 9pt; }
 .chek-head { text-align: center; }
-.chek-logo { display: block; margin: 0 auto 3px; max-width: 48mm; max-height: 18mm; object-fit: contain; }
-.chek-clinic { font-weight: 900; letter-spacing: .12em; font-size: 14pt; }
-.chek-clinic-sub { font-weight: 600; margin-top: 2px; }
+.chek-logo { display: block; margin: 0 auto 2px; max-width: 42mm; max-height: 14mm; object-fit: contain; }
+.chek-clinic { font-weight: 900; letter-spacing: .1em; font-size: 12pt; }
+.chek-clinic-sub { font-weight: 600; margin-top: 1px; }
 .chek-clinic-meta { margin-top: 1px; }
-.chek-divider { border-top: 1px dashed #000; margin: 5px 0; }
-.chek-divider.double { border-top: 2px solid #000; border-bottom: 1px dashed #000; height: 2px; margin: 6px 0; padding-top: 2px; }
-.chek-title { text-align: center; font-weight: 900; letter-spacing: .25em; margin: 2px 0; font-size: 11pt; }
-.chek-title * { font-size: 11pt; }
-.chek-receipt-no { text-align: center; margin-bottom: 2px; }
-.chek-rows { margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.chek-divider { border-top: 1px dashed #000; margin: 3px 0; }
+.chek-divider.double { border-top: 2px solid #000; border-bottom: 1px dashed #000; height: 2px; margin: 4px 0; padding-top: 2px; }
+.chek-title { text-align: center; font-weight: 900; letter-spacing: .22em; margin: 1px 0; font-size: 10pt; }
+.chek-title * { font-size: 10pt; }
+.chek-receipt-no { text-align: center; margin-bottom: 1px; }
+.chek-rows { margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
 .chek-rows > div { display: flex; justify-content: space-between; gap: 6px; align-items: baseline; }
 .chek-rows dt { margin: 0; }
 .chek-rows dd { margin: 0; text-align: right; font-weight: 700; max-width: 55%; word-break: break-word; }
 .chek-discount dd { color: #000; }
-.chek-total { display: flex; justify-content: space-between; align-items: baseline; font-weight: 900; margin: 3px 0; font-size: 12pt; letter-spacing: .02em; }
-.chek-total * { font-size: 12pt; }
+.chek-sub-row dt, .chek-sub-row dd { font-size: 8pt; font-weight: 400; color: #333; padding-left: 4px; }
+.chek-total { display: flex; justify-content: space-between; align-items: baseline; font-weight: 900; margin: 2px 0; font-size: 11pt; letter-spacing: .02em; }
+.chek-total * { font-size: 11pt; }
 .chek-total strong { text-decoration: underline; text-decoration-style: double; }
-.chek-cut { text-align: center; margin: 6px 0 4px; letter-spacing: .08em; }
-.chek-promo { margin-top: 2px; border: 2px dashed #000; padding: 8px 4px; text-align: center; }
-.chek-promo-gift { font-size: 16pt; line-height: 1; margin-bottom: 2px; }
-.chek-promo-gift * { font-size: 16pt; }
-.chek-promo-label { font-weight: 800; letter-spacing: .15em; font-size: 9pt; }
+.chek-cut { text-align: center; margin: 4px 0 3px; letter-spacing: .08em; }
+.chek-promo { margin-top: 2px; border: 2px dashed #000; padding: 5px 4px; text-align: center; }
+.chek-promo-label { font-weight: 800; letter-spacing: .12em; font-size: 9pt; }
 .chek-promo-label * { font-size: 9pt; }
-.chek-promo-code { font-weight: 900; font-size: 15pt; letter-spacing: .18em; margin: 4px 0; padding: 4px 0; border-top: 1px dashed #000; border-bottom: 1px dashed #000; }
-.chek-promo-code * { font-size: 15pt; }
-.chek-promo-amount { font-weight: 900; font-size: 12pt; margin-top: 2px; letter-spacing: .04em; }
-.chek-promo-amount * { font-size: 12pt; }
-.chek-promo-meta { margin-top: 2px; font-size: 9pt; }
-.chek-promo-meta * { font-size: 9pt; }
-.chek-promo-expiry { font-size: 9pt; margin-top: 3px; }
-.chek-note { margin-top: 4px; font-style: italic; }
-.chek-foot { text-align: center; margin-top: 4px; }
-.chek-foot-thanks { font-weight: 800; letter-spacing: .08em; font-size: 11pt; }
-.chek-foot-thanks * { font-size: 11pt; }
-.chek-foot-note { margin-top: 2px; }
-.chek-foot-meta { margin-top: 3px; font-weight: 600; letter-spacing: .04em; }
-.chek-foot-ts { margin-top: 4px; font-size: 8pt; }
+.chek-promo-code { font-weight: 900; font-size: 12pt; letter-spacing: .16em; margin: 3px 0; padding: 3px 0; border-top: 1px dashed #000; border-bottom: 1px dashed #000; }
+.chek-promo-code * { font-size: 12pt; }
+.chek-promo-amount { font-weight: 900; font-size: 11pt; margin-top: 2px; letter-spacing: .04em; }
+.chek-promo-amount * { font-size: 11pt; }
+.chek-promo-meta { margin-top: 2px; font-size: 8pt; }
+.chek-promo-meta * { font-size: 8pt; }
+.chek-promo-expiry { font-size: 8pt; margin-top: 2px; }
+.chek-note { margin-top: 3px; font-style: italic; }
+.chek-foot { text-align: center; margin-top: 3px; }
+.chek-foot-thanks { font-weight: 800; letter-spacing: .08em; font-size: 10pt; }
+.chek-foot-thanks * { font-size: 10pt; }
+.chek-foot-meta { margin-top: 2px; font-weight: 600; letter-spacing: .04em; }
+.chek-foot-ts { margin-top: 3px; font-size: 8pt; }
 .chek-foot-ts * { font-size: 8pt; }
 `;
 
 function UnpaidPanel({
-  rows, query, medicals, patients, doctorFilter, onDoctorFilter, onPayPartial, onDefer,
+  rows, query, medicals, patients, doctorFilter, onDoctorFilter, onPayPartial,
 }: {
   rows: UnpaidRow[];
   query: string;
@@ -1066,13 +1083,32 @@ function UnpaidPanel({
   doctorFilter: string;
   onDoctorFilter: (v: string) => void;
   onPayPartial: (r: UnpaidRow) => void;
-  onDefer: (r: UnpaidRow) => void;
 }) {
+  // UUID va fullName orqali bemorni topish — eski davolashlarda `r.patient` UUID bo'lishi mumkin.
+  const resolvePatient = useMemo(() => {
+    const byId = new Map(patients.map((p) => [p.id, p]));
+    const byName = new Map(patients.map((p) => [p.fullName, p]));
+    return (r: UnpaidRow) =>
+      (r.patientId && byId.get(r.patientId))
+      || byName.get(r.patient)
+      || byId.get(r.patient);
+  }, [patients]);
   const phoneByName = useMemo(() => {
     const m = new Map<string, string>();
-    patients.forEach((p) => { if (p.phone) m.set(p.fullName, p.phone); });
+    for (const r of rows) {
+      const p = resolvePatient(r);
+      if (p?.phone) m.set(r.patient, p.phone);
+    }
     return m;
-  }, [patients]);
+  }, [rows, resolvePatient]);
+  const nameByRow = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const r of rows) {
+      const p = resolvePatient(r);
+      m.set(r.id, p?.fullName ?? r.patient);
+    }
+    return m;
+  }, [rows, resolvePatient]);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return rows.filter((r) => {
@@ -1091,7 +1127,7 @@ function UnpaidPanel({
     <section className="cash-panel unpaid-panel">
       <div className="cash-panel-head unpaid-head">
         <div>
-          <h3>Qarzdorlar roʻyxati</h3>
+          <h3>Toʻlovlar roʻyxati</h3>
           <small>{filtered.length} ta davolash yozuvi</small>
         </div>
         <div className="unpaid-head-chips">
@@ -1117,9 +1153,9 @@ function UnpaidPanel({
         <div>Shifokor</div>
         <div>Sana</div>
         <div>Xizmatlar</div>
-        <div className="u-right">Jami summa</div>
-        <div className="u-right">To'langan</div>
-        <div className="u-right">Qolgan summa</div>
+        <div>Jami summa</div>
+        <div>To'langan</div>
+        <div>Qolgan summa</div>
         <div className="u-right">Amallar</div>
       </div>
 
@@ -1129,12 +1165,13 @@ function UnpaidPanel({
         )}
         {filtered.map((r) => {
           const pct = r.amount > 0 ? Math.round((r.paid / r.amount) * 100) : 0;
+          const name = nameByRow.get(r.id) ?? r.patient;
           return (
             <div key={r.id} className={`unpaid-row ${r.overdue ? 'is-overdue' : ''}`}>
               <div className="unpaid-cell unpaid-cell-patient">
-                <div className="unpaid-avatar" style={avatarStyle(r.patient)}>{r.patient.charAt(0).toUpperCase()}</div>
+                <div className="unpaid-avatar" style={avatarStyle(name)}>{name.charAt(0).toUpperCase()}</div>
                 <div className="unpaid-patient-text">
-                  <strong>{r.patient}</strong>
+                  <strong>{name}</strong>
                   {r.paid > 0 && (
                     <div className="unpaid-progress" title={`${pct}% to'langan`}>
                       <span style={{ width: `${pct}%` }} />
@@ -1160,13 +1197,22 @@ function UnpaidPanel({
 
               <div className="unpaid-cell unpaid-cell-services">
                 <small>Xizmatlar</small>
-                <div className="unpaid-svc">
+                <div className="unpaid-svc" title={r.services.join(', ')}>
                   <Briefcase size={12} />
-                  <span title={r.services.join(', ')}>
+                  <span>
                     {r.services[0] ?? '—'}
                     {r.services.length > 1 && <em> (+{r.services.length - 1})</em>}
                   </span>
-                  <button className="unpaid-eye" title="Batafsil"><Eye size={13} /></button>
+                  {r.services.length > 1 && (
+                    <button
+                      className="unpaid-eye"
+                      type="button"
+                      title={r.services.join('\n')}
+                      onClick={() => alert('Xizmatlar:\n• ' + r.services.join('\n• '))}
+                    >
+                      <Eye size={13} />
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -1193,13 +1239,6 @@ function UnpaidPanel({
               </div>
 
               <div className="unpaid-cell unpaid-cell-actions">
-                <button
-                  className="unpaid-btn-later"
-                  title="Qarz daftariga ko'chirish — bo'lib-bo'lib to'lash"
-                  onClick={() => onDefer(r)}
-                >
-                  <Clock size={12} /> Keyinroq to'lash
-                </button>
                 <button
                   className="unpaid-btn-pay"
                   onClick={() => onPayPartial(r)}
@@ -1230,6 +1269,7 @@ function PartialPaymentModal({
   const [sum, setSum] = useState<number>(data.debt);
   const [method, setMethod] = useState<Method>('naqd');
   const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
 
   const clean = Math.max(0, Math.min(data.debt, Math.round(sum || 0)));
   const after = data.debt - clean;
@@ -1364,9 +1404,14 @@ function PartialPaymentModal({
 
         <div className="dpm-foot">
           <button className="dpm-btn dpm-btn-ghost" onClick={onClose}>Bekor qilish</button>
-          <button className="dpm-btn dpm-btn-primary" disabled={clean <= 0}
-            onClick={() => clean > 0 && onConfirm(clean, method, note.trim() || undefined)}>
-            <Wallet size={14} /> Toʻlov qilish — {fmtSum(clean)} soʻm
+          <button className="dpm-btn dpm-btn-primary" disabled={clean <= 0 || busy}
+            onClick={async () => {
+              if (clean <= 0 || busy) return;
+              setBusy(true);
+              try { await onConfirm(clean, method, note.trim() || undefined); }
+              catch (e) { console.error('partial payment failed', e); alert('Toʻlovni saqlashda xatolik yuz berdi. Qaytadan urining.'); setBusy(false); }
+            }}>
+            <Wallet size={14} /> {busy ? 'Saqlanmoqda…' : `Toʻlov qilish — ${fmtSum(clean)}`}
           </button>
         </div>
       </div>
@@ -1376,17 +1421,26 @@ function PartialPaymentModal({
 
 /* ---------------- Payment Modal ---------------- */
 function PaymentModal({
-  onClose, patients, services, employees, prefill,
+  onClose, onPaid, patients, services, employees, prefill,
 }: {
   onClose: () => void;
+  onPaid?: (p: Payment) => void;
   patients: ReturnType<typeof usePatients>;
   services: ReturnType<typeof useServices>;
   employees: ReturnType<typeof useEmployees>;
-  prefill?: { patientId?: string; serviceId?: string; doctorId?: string };
+  prefill?: {
+    patientId?: string; serviceId?: string; doctorId?: string;
+    serviceName?: string; amount?: number; treatmentId?: string;
+  };
 }) {
+  // Qarzdorlik to'lovi rejimi — "To'lovlar ro'yxati"dan ochilganda qarz summasi (prefill.amount)
+  // bo'yicha to'lov qabul qilinadi; bemor/xizmat qulflangan, treatmentId bog'lanadi.
+  const debtMode = (prefill?.amount ?? 0) > 0;
   const [patientId, setPatientId] = useState(prefill?.patientId ?? '');
   const [serviceId, setServiceId] = useState(prefill?.serviceId ?? '');
   const [doctorId, setDoctorId] = useState(prefill?.doctorId ?? '');
+  // Bemor to'liq to'lamasa shu yerda kam summa kiritiladi; qolgani qarz daftariga yoziladi.
+  const [paidAmount, setPaidAmount] = useState<number>(prefill?.amount ?? 0);
   const [discount, setDiscount] = useState<number>(0);
   const [discountPct, setDiscountPct] = useState<number>(0);
   const [method, setMethod] = useState<Method>('naqd');
@@ -1398,14 +1452,23 @@ function PaymentModal({
   const [promoInput, setPromoInput] = useState('');
   const [appliedPromo, setAppliedPromo] = useState<PromoCode | null>(null);
   const [promoMsg, setPromoMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const allPromos = usePromoCodes();
 
   const patient = patients.find((p) => p.id === patientId);
   const service = services.find((s) => s.id === serviceId);
-  const price = service?.price ?? 0;
-  const promoDiscount = appliedPromo ? Math.min(appliedPromo.amount, Math.max(0, price - discount)) : 0;
+  const serviceLabel = service?.name ?? prefill?.serviceName ?? '';
+  const fullAmount = debtMode ? (prefill?.amount ?? 0) : (service?.price ?? 0);
+  // debt mode: bemor kiritgan summa (kam ham, to'liq ham); oddiy rejimda — to'liq narx.
+  const price = debtMode ? Math.max(0, Math.min(fullAmount, Math.round(paidAmount))) : fullAmount;
+  // Promo chegirmasi to'liq narxga (fullAmount) nisbatan belgilanadi — qisman to'lov qiymati
+  // o'zgargani uchun promo summasi o'zgarmasin; lekin bu to'lov miqdoridan oshmasin.
+  const promoDiscount = appliedPromo
+    ? Math.min(appliedPromo.amount, Math.max(0, fullAmount - discount), price)
+    : 0;
   const total = Math.max(0, price - discount - promoDiscount);
-  const canSubmit = !!patientId && !!serviceId && total > 0;
+  const remainingDebt = debtMode ? Math.max(0, fullAmount - price) : 0;
+  const canSubmit = !!patientId && total > 0 && (debtMode || !!serviceId);
 
   const filteredPatients = useMemo(() => {
     const q = patientQuery.trim().toLowerCase();
@@ -1447,23 +1510,37 @@ function PaymentModal({
     setPromoInput('');
   }
 
-  const submit = () => {
+  const submit = async () => {
+    if (submitting) return;
     const p = patients.find((x) => x.id === patientId);
     const svc = services.find((s) => s.id === serviceId);
     const doc = employees.find((e) => e.id === doctorId);
-    if (!p || !svc) return;
+    if (!p) return;
+    if (!debtMode && !svc) return; // oddiy to'lovda xizmat majburiy; qarz to'lovida — davolash jami
     const totalDiscount = discount + promoDiscount;
-    addPayment({
-      patientId: p.id, patientName: p.fullName,
-      serviceId: svc.id, serviceName: svc.name,
-      doctorId: doc?.id, doctorName: doc?.fullName,
-      amount: svc.price, discount: totalDiscount, total, method,
-      note: note.trim() || undefined,
-      usedPromoCode: appliedPromo?.code,
-      usedPromoAmount: appliedPromo ? promoDiscount : undefined,
-    });
-    if (appliedPromo) markPromoUsed(appliedPromo.id);
-    onClose();
+    setSubmitting(true);
+    try {
+      const created = await addPayment({
+        patientId: p.id, patientName: p.fullName,
+        serviceId: svc?.id ?? prefill?.serviceId ?? '',
+        serviceName: svc?.name ?? prefill?.serviceName ?? '',
+        doctorId: doc?.id, doctorName: doc?.fullName,
+        amount: price, discount: totalDiscount, total, method,
+        note: note.trim() || undefined,
+        usedPromoCode: appliedPromo?.code,
+        usedPromoAmount: appliedPromo ? promoDiscount : undefined,
+        treatmentId: prefill?.treatmentId, // chek itemizatsiyasi + qarzni yopish uchun
+      });
+      if (appliedPromo) markPromoUsed(appliedPromo.id);
+      // Qisman to'lovda qolgan summa alohida yozilmaydi — davolash jami bilan
+      // to'lovlar farqi To'lanmagan ro'yxatida avtomatik qoldiq sifatida ko'rinadi.
+      onClose();
+      onPaid?.(created); // to'langach — chek oynasi
+    } catch (e) {
+      console.error('payment failed', e);
+      alert('Toʻlovni saqlashda xatolik yuz berdi. Internet/serverni tekshirib, qaytadan urining.');
+      setSubmitting(false);
+    }
   };
 
   const methodMeta: { k: Method; label: string; icon: any; color: string; soft: string }[] = [
@@ -1479,8 +1556,8 @@ function PaymentModal({
         <div className="pay-head">
           <div className="pay-head-ico"><Receipt size={18} /></div>
           <div>
-            <h2>Yangi to‘lov</h2>
-            <p>Bemordan to‘lov qabul qilish</p>
+            <h2>{debtMode ? 'Qarzdorlik to‘lovi' : 'Yangi to‘lov'}</h2>
+            <p>{debtMode ? 'Bemor qarzdorligi bo‘yicha to‘lov qabul qilish' : 'Bemordan to‘lov qabul qilish'}</p>
           </div>
           <button className="pay-close" onClick={onClose} aria-label="Yopish"><X size={16} /></button>
         </div>
@@ -1491,6 +1568,12 @@ function PaymentModal({
             {/* Patient */}
             <div className="pay-field">
               <label className="pay-label"><UserRound size={13} /> Bemor</label>
+              {debtMode && patient ? (
+                <div className="pay-locked">
+                  <strong>{patient.fullName}</strong>
+                  {patient.phone && <small>{patient.phone}</small>}
+                </div>
+              ) : (
               <div className="pay-combo">
                 <div className="pay-combo-input">
                   <Search size={14} className="pay-combo-ico" />
@@ -1527,11 +1610,18 @@ function PaymentModal({
                   </>
                 )}
               </div>
+              )}
             </div>
 
             {/* Service */}
             <div className="pay-field">
               <label className="pay-label"><Briefcase size={13} /> Xizmat</label>
+              {debtMode ? (
+                <div className="pay-locked">
+                  <strong>{serviceLabel || '—'}</strong>
+                  <small>Davolash bo‘yicha qarz summasi</small>
+                </div>
+              ) : (
               <div className="pay-combo">
                 <div className="pay-combo-input">
                   <Search size={14} className="pay-combo-ico" />
@@ -1559,7 +1649,6 @@ function PaymentModal({
                           <div className="pay-svc-ico"><Briefcase size={14} /></div>
                           <div className="pay-item-main">
                             <strong>{s.name}</strong>
-                            <small>Ulush: {s.doctorShare}%</small>
                           </div>
                           <div className="pay-item-price">{fmtSum(s.price)}</div>
                         </button>
@@ -1569,6 +1658,7 @@ function PaymentModal({
                   </>
                 )}
               </div>
+              )}
             </div>
 
             {/* Doctor */}
@@ -1582,6 +1672,31 @@ function PaymentModal({
                 <ChevronDown size={14} className="pay-select-chev" />
               </div>
             </div>
+
+            {/* Qisman to'lov summasi — faqat qarz to'lov rejimida */}
+            {debtMode && (
+              <div className="pay-field">
+                <label className="pay-label"><Banknote size={13} /> To'lov summasi
+                  <span className="pay-opt">(to'liq qarz: {fmtSum(fullAmount)})</span>
+                </label>
+                <div className="pay-money-input">
+                  <input
+                    type="number"
+                    min={0}
+                    max={fullAmount}
+                    value={paidAmount}
+                    onChange={(e) => setPaidAmount(Number(e.target.value))}
+                    placeholder="0"
+                  />
+                  <span>soʻm</span>
+                </div>
+                {remainingDebt > 0 && (
+                  <small style={{ color: '#b45309', marginTop: 6, display: 'block' }}>
+                    Qolgan {fmtSum(remainingDebt)} — to‘lanmagan qoldiq sifatida ko‘rinadi
+                  </small>
+                )}
+              </div>
+            )}
 
             {/* Discount */}
             <div className="pay-field">
@@ -1716,7 +1831,7 @@ function PaymentModal({
             </div>
             <div className="pay-summary-rows">
               <div className="pay-sum-row">
-                <span>Xizmat narxi</span>
+                <span>{debtMode ? 'Qarz summasi' : 'Xizmat narxi'}</span>
                 <strong>{fmtSum(price)}</strong>
               </div>
               <div className="pay-sum-row">
@@ -1746,8 +1861,8 @@ function PaymentModal({
               </div>
             )}
 
-            <button className="pay-submit-btn" disabled={!canSubmit} onClick={submit}>
-              <CheckCircle2 size={16} /> To‘lovni qabul qilish
+            <button className="pay-submit-btn" disabled={!canSubmit || submitting} onClick={submit}>
+              <CheckCircle2 size={16} /> {submitting ? 'Saqlanmoqda…' : 'To‘lovni qabul qilish'}
             </button>
             <button className="pay-cancel" type="button" onClick={onClose}>Bekor qilish</button>
           </aside>
@@ -1791,7 +1906,7 @@ const cashStyles = `
 /* KPI row */
 .cash-kpis {
   display: grid; gap: 12px; margin-bottom: 14px;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
 }
 @media (max-width: 1100px) { .cash-kpis { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 640px)  { .cash-kpis { grid-template-columns: 1fr; } }
@@ -1840,7 +1955,11 @@ const cashStyles = `
 .cash-tabs {
   display: inline-flex; gap: 4px;
   border-bottom: 1px solid #e2e8f0; padding-bottom: 0;
+  /* tor ekranda tablar sahifani cho'zmasin — o'z ichida gorizontal scroll */
+  max-width: 100%; min-width: 0; overflow-x: auto;
+  scrollbar-width: thin; -webkit-overflow-scrolling: touch;
 }
+.cash-tab { flex: none; }
 .cash-tab {
   background: transparent; border: none; padding: 10px 14px; cursor: pointer;
   font-size: 13.5px; font-weight: 600; color: #64748b;
@@ -1872,7 +1991,7 @@ const cashStyles = `
 
 /* Mini KPI row (Hisoblashish) */
 .cash-mini-kpis {
-  display: grid; gap: 12px; grid-template-columns: repeat(4, 1fr);
+  display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
   margin-bottom: 12px;
 }
 @media (max-width: 1000px) { .cash-mini-kpis { grid-template-columns: repeat(2, 1fr); } }
@@ -1929,8 +2048,10 @@ const cashStyles = `
   padding: 12px 14px; background: #f8fafc; font-weight: 700; color: #0f172a;
   border-top: 1px solid #e2e8f0;
 }
-.cash-num { text-align: right; font-variant-numeric: tabular-nums; }
+.cash-num { text-align: left; font-variant-numeric: tabular-nums; }
+.cash-numl { text-align: left; font-variant-numeric: tabular-nums; }
 .cash-total { font-weight: 700; color: #0f172a; }
+.cash-discount { color: #c2410c; font-weight: 600; }
 .cash-commission { font-weight: 700; color: var(--green); }
 .cash-muted { color: #64748b; font-size: 12.5px; }
 .cash-sub { color: #94a3b8; font-size: 11.5px; margin-top: 2px; }
@@ -2074,7 +2195,7 @@ const cashStyles = `
 
 .unpaid-cell-total,
 .unpaid-cell-paid,
-.unpaid-cell-remaining { align-items: flex-end; text-align: right; }
+.unpaid-cell-remaining { align-items: flex-start; text-align: left; }
 @media (max-width: 1100px) {
   .unpaid-cell-total, .unpaid-cell-paid, .unpaid-cell-remaining {
     align-items: flex-start; text-align: left;
@@ -2198,77 +2319,76 @@ const cashStyles = `
 
 .chek {
   background: #fff; color: #0f172a;
-  border-radius: 8px; padding: 14px 16px; box-sizing: border-box;
-  width: 80mm; font-size: 10pt; line-height: 1.45;
+  border-radius: 8px; padding: 11px 13px; box-sizing: border-box;
+  width: 78mm; font-size: 9.5pt; line-height: 1.32;
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   box-shadow: 0 20px 50px rgba(0,0,0,.3);
   max-height: 92vh; overflow: auto;
 }
 .chek-head { text-align: center; }
-.chek-logo { display: block; margin: 0 auto 6px; max-width: 60%; max-height: 70px; object-fit: contain; }
-.chek-clinic { font-weight: 900; letter-spacing: .14em; font-size: 15pt; color: #0f172a; }
-.chek-clinic-sub { font-weight: 600; color: #334155; margin-top: 3px; }
-.chek-clinic-meta { color: #64748b; margin-top: 2px; font-size: 9pt; }
-.chek-divider { border-top: 1px dashed #94a3b8; margin: 7px 0; }
+.chek-logo { display: block; margin: 0 auto 4px; max-width: 54%; max-height: 54px; object-fit: contain; }
+.chek-clinic { font-weight: 900; letter-spacing: .1em; font-size: 13pt; color: #0f172a; }
+.chek-clinic-sub { font-weight: 600; color: #334155; margin-top: 2px; }
+.chek-clinic-meta { color: #64748b; margin-top: 1px; font-size: 8.5pt; }
+.chek-divider { border-top: 1px dashed #94a3b8; margin: 5px 0; }
 .chek-divider.double {
   border-top: 2px solid #0f172a; border-bottom: 1px dashed #94a3b8;
-  height: 2px; margin: 8px 0; padding-top: 3px;
+  height: 2px; margin: 6px 0; padding-top: 2px;
 }
 .chek-title {
-  text-align: center; font-weight: 900; letter-spacing: .28em;
-  color: #1e293b; margin: 3px 0; font-size: 11pt;
+  text-align: center; font-weight: 900; letter-spacing: .22em;
+  color: #1e293b; margin: 2px 0; font-size: 10.5pt;
 }
-.chek-receipt-no { text-align: center; color: #64748b; font-size: 9pt; margin-bottom: 2px; }
-.chek-rows { margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.chek-receipt-no { text-align: center; color: #64748b; font-size: 8.5pt; margin-bottom: 1px; }
+.chek-rows { margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .chek-rows > div { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
 .chek-rows dt { color: #64748b; margin: 0; }
 .chek-rows dd { margin: 0; text-align: right; font-weight: 700; color: #0f172a; max-width: 58%; word-break: break-word; }
+.chek-sub-row dt, .chek-sub-row dd { font-size: 10.5px !important; font-weight: 500 !important; color: #94a3b8 !important; padding-left: 6px; }
 .chek-discount dd { color: #047857; }
 .chek-total {
   display: flex; justify-content: space-between; align-items: center;
-  font-weight: 900; margin: 6px 0;
-  padding: 6px 2px; border-top: 2px solid #0f172a; border-bottom: 2px solid #0f172a;
-  font-size: 12pt;
+  font-weight: 900; margin: 4px 0;
+  padding: 4px 2px; border-top: 2px solid #0f172a; border-bottom: 2px solid #0f172a;
+  font-size: 11pt;
 }
 .chek-total span { color: #1e293b; letter-spacing: .04em; }
-.chek-total strong { color: #1e40af; font-size: 13pt; letter-spacing: .02em; }
+.chek-total strong { color: #1e40af; font-size: 12pt; letter-spacing: .02em; }
 .chek-cut {
-  text-align: center; margin: 10px 0 6px;
-  color: #94a3b8; letter-spacing: .12em; font-size: 10pt;
+  text-align: center; margin: 6px 0 4px;
+  color: #94a3b8; letter-spacing: .12em; font-size: 9.5pt;
   position: relative;
 }
 .chek-promo {
-  margin-top: 4px; border: 2px dashed #7c3aed; border-radius: 10px;
-  padding: 12px 10px; text-align: center;
+  margin-top: 3px; border: 2px dashed #7c3aed; border-radius: 10px;
+  padding: 7px 8px; text-align: center;
   background: linear-gradient(135deg, #faf5ff 0%, #ede9fe 50%, #e0e7ff 100%);
   position: relative;
   box-shadow: 0 4px 12px rgba(124, 58, 237, 0.12), inset 0 0 0 1px rgba(255,255,255,0.5);
 }
-.chek-promo-gift { font-size: 20pt; line-height: 1; margin-bottom: 4px; }
 .chek-promo-label {
-  color: #7c3aed; letter-spacing: .18em; font-weight: 800; font-size: 9pt;
+  color: #7c3aed; letter-spacing: .14em; font-weight: 800; font-size: 9pt;
   text-transform: uppercase;
 }
 .chek-promo-code {
-  font-weight: 900; font-size: 15pt; letter-spacing: .2em;
-  color: #5b21b6; margin: 6px 0; padding: 6px 0;
+  font-weight: 900; font-size: 13pt; letter-spacing: .18em;
+  color: #5b21b6; margin: 4px 0; padding: 4px 0;
   border-top: 1px dashed #7c3aed; border-bottom: 1px dashed #7c3aed;
   background: rgba(255,255,255,0.6);
   border-radius: 4px;
 }
 .chek-promo-amount {
-  font-weight: 900; font-size: 13pt; color: #059669;
-  margin-top: 3px; letter-spacing: .04em;
+  font-weight: 900; font-size: 12pt; color: #059669;
+  margin-top: 2px; letter-spacing: .04em;
 }
-.chek-promo-meta { color: #475569; margin-top: 3px; font-size: 9pt; font-style: italic; }
+.chek-promo-meta { color: #475569; margin-top: 2px; font-size: 8.5pt; font-style: italic; }
 .chek-promo-expiry { font-style: normal; color: #64748b; }
 .chek-promo-expiry strong { color: #b91c1c; font-weight: 700; }
-.chek-note { color: #475569; margin-top: 4px; font-style: italic; }
-.chek-foot { text-align: center; margin-top: 4px; color: #475569; }
-.chek-foot-thanks { font-weight: 800; color: #0f172a; letter-spacing: .1em; font-size: 11pt; }
-.chek-foot-note { margin-top: 3px; color: #64748b; font-size: 9pt; }
-.chek-foot-meta { margin-top: 4px; font-weight: 600; color: #475569; font-size: 9pt; letter-spacing: .04em; }
-.chek-foot-ts { margin-top: 6px; font-size: 8pt; color: #94a3b8; }
+.chek-note { color: #475569; margin-top: 3px; font-style: italic; }
+.chek-foot { text-align: center; margin-top: 3px; color: #475569; }
+.chek-foot-thanks { font-weight: 800; color: #0f172a; letter-spacing: .08em; font-size: 10pt; }
+.chek-foot-meta { margin-top: 2px; font-weight: 600; color: #475569; font-size: 8.5pt; letter-spacing: .04em; }
+.chek-foot-ts { margin-top: 3px; font-size: 8pt; color: #94a3b8; }
 `;
 
 /* ---------------- Payment modal styles ---------------- */
@@ -2333,6 +2453,13 @@ const paymentStyles = `
   background: #fff; border: 1.5px solid #e2e8f0; border-radius: 10px;
   padding: 8px 10px; transition: all .12s;
 }
+.pay-locked {
+  display: flex; flex-direction: column; gap: 2px;
+  background: #f8fafc; border: 1.5px solid #e2e8f0; border-radius: 10px;
+  padding: 9px 12px;
+}
+.pay-locked strong { font-size: 14px; color: #0f172a; font-weight: 700; }
+.pay-locked small { font-size: 12px; color: #64748b; }
 .pay-combo-input:focus-within { border-color: #4f46e5; box-shadow: 0 0 0 4px rgba(79,70,229,.1); }
 .pay-combo-ico { color: #94a3b8; }
 .pay-combo-input input {

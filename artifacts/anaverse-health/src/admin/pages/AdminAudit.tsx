@@ -333,7 +333,7 @@ const css = `
 @keyframes live-pulse { 0%,100% { opacity: 1 } 50% { opacity: .3 } }
 
 .audit-stats {
-  display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 18px;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px; margin-bottom: 18px;
 }
 .audit-stat {
   display: flex; gap: 12px; align-items: center;

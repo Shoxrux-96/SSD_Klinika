@@ -6,7 +6,7 @@ import {
 import {
   BarChart, LineChart, PeriodTabs, StatTile, usePeriod, bucketize, dashboardCss, fmtSom,
 } from '../admin/components/DashboardCharts';
-import { useDebts } from '../admin/debtsStore';
+import { usePatientDebts } from '../admin/patientDebts';
 
 type Txn = { id: string; type: 'income' | 'expense' | string; amount: number; createdAt: number };
 
@@ -21,7 +21,7 @@ function periodWindow(period: 'day' | 'month' | 'year'): { from: number; label: 
 
 export function CashierOverview() {
   const { user } = useAuth();
-  const debts = useDebts();
+  const debtSummary = usePatientDebts();
   const [txns, setTxns] = useState<Txn[]>([]);
   const [lastUpdated, setLastUpdated] = useState<number>(Date.now());
   const { period, setPeriod } = usePeriod('month');
@@ -72,19 +72,14 @@ export function CashierOverview() {
     .filter((t) => t.type === 'income' && sameMonth(t.createdAt))
     .reduce((s, t) => s + t.amount, 0);
 
-  // Qarzdorlar — avtomatik oqimdan
-  const openDebts = useMemo(() => debts.filter((d) => d.status === 'ochiq'), [debts]);
-  const openDebtTotal = openDebts.reduce((s, d) => s + (d.amount ?? 0), 0);
-  // Muddati o'tgan qarzlar — dueDate bugundan oldin
-  const overdueDebts = useMemo(() => {
-    return openDebts.filter((d) => d.dueDate && d.dueDate < todayKey);
-  }, [openDebts, todayKey]);
-  const overdueTotal = overdueDebts.reduce((s, d) => s + (d.amount ?? 0), 0);
-  // Top 5 — summasi bo'yicha
-  const topDebts = useMemo(
-    () => [...openDebts].sort((a, b) => b.amount - a.amount).slice(0, 5),
-    [openDebts],
-  );
+  // Qarzdorlar — davolash jami vs to'lovlar (FIFO) asosida real hisoblanadi.
+  const openDebts = debtSummary.list;
+  const openDebtTotal = debtSummary.total;
+  // Muddati o'tgan qarzlar — davolash sanasi bugundan oldin, qoldiq saqlanib qolgan
+  const overdueDebts = useMemo(() => openDebts.filter((d) => d.overdue), [openDebts]);
+  const overdueTotal = overdueDebts.reduce((s, d) => s + d.debt, 0);
+  // Top 5 — qoldiq summasi bo'yicha (list allaqachon saralangan)
+  const topDebts = useMemo(() => openDebts.slice(0, 5), [openDebts]);
 
   const incomeSeries = useMemo(
     () => bucketize(incomes, (t) => t.createdAt, (t) => t.amount || 0, period),
@@ -105,7 +100,7 @@ export function CashierOverview() {
       <div className="admin-page-head">
         <div>
           <h1>Salom, {user?.fullName}</h1>
-          <p>{user?.role === 'buxgalter' ? 'Kassa va moliya operatsiyalari — real-time kuzatuv' : 'Moliya faoliyati va davriy ko‘rsatkichlar'}</p>
+          <p>Kassa va moliya operatsiyalari — real-time kuzatuv</p>
         </div>
         <div className="admin-page-actions">
           <span className="admin-chip chip-ok">Live • {new Date(lastUpdated).toLocaleTimeString('uz-UZ', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>
@@ -193,7 +188,7 @@ export function CashierOverview() {
                     <td className="admin-cell-muted">{d.services.join(', ') || '—'}</td>
                     <td className="admin-cell-muted">{d.doctor}</td>
                     <td className="admin-cell-muted">{d.date}</td>
-                    <td className="admin-cell-right"><strong>{fmtSom(d.amount)}</strong></td>
+                    <td className="admin-cell-right"><strong>{fmtSom(d.debt)}</strong></td>
                   </tr>
                 ))}
               </tbody>

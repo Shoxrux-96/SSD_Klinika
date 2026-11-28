@@ -12,7 +12,7 @@ import {
   useAppointments, usePatients, useQueue, useEmployees, useServices,
 } from '../store';
 import { useTreatments } from '../clinicalData';
-import { useDebts } from '../debtsStore';
+import { usePatientDebts } from '../patientDebts';
 
 type Txn = { id: string; type: 'income' | 'expense' | string; amount: number; createdAt: number };
 
@@ -37,7 +37,7 @@ export function AdminOverview() {
   const employees = useEmployees();
   const services = useServices();
   const treatments = useTreatments();
-  const debts = useDebts();
+  const debtSummary = usePatientDebts();
   const [txns, setTxns] = useState<Txn[]>([]);
   const { period, setPeriod } = usePeriod('month');
 
@@ -74,8 +74,8 @@ export function AdminOverview() {
   const doneTreatments = periodTreatments.filter((t) => t.status === 'yakunlandi').length;
 
   // Qarzdorlar paneli — ochiq qarzlar, umumiy summa
-  const openDebts = useMemo(() => debts.filter((d) => d.status === 'ochiq'), [debts]);
-  const debtTotal = openDebts.reduce((s, d) => s + (d.amount ?? 0), 0);
+  const openDebts = debtSummary.list;
+  const debtTotal = debtSummary.total;
 
   const apptSeries = useMemo(() => bucketize(appts, (a) => a.date, () => 1, period), [appts, period]);
   const patientSeries = useMemo(() => bucketize(patients, (p) => p.addedAt, () => 1, period), [patients, period]);

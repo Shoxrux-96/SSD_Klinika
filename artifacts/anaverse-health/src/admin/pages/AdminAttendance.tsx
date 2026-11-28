@@ -7,6 +7,8 @@ import {
   INCOME_TAX, type AttendanceStatus,
 } from '../attendanceStore';
 import { usePagination, TablePagination } from '../components/TablePagination';
+import { TYPE_OPTIONS, typeKeyFor } from './EmployeeList';
+import { CalendarField } from '../../components/ui/CalendarField';
 
 function fmtSom(n: number) {
   return new Intl.NumberFormat('ru-RU').format(Math.round(n)) + " soʻm";
@@ -17,6 +19,12 @@ function toYM(d: Date) {
   const m = String(d.getMonth() + 1).padStart(2, '0');
   return `${y}-${m}`;
 }
+
+const UZ_MONTHS = ['Yanvar', 'Fevral', 'Mart', 'Aprel', 'May', 'Iyun', 'Iyul', 'Avgust', 'Sentabr', 'Oktabr', 'Noyabr', 'Dekabr'];
+const DOW_MON_FIRST = ['Du', 'Se', 'Ch', 'Pa', 'Ju', 'Sh', 'Ya'];
+function monthLabel(ym: string) { const [y, m] = ym.split('-').map(Number); return `${UZ_MONTHS[m - 1]} ${y}`; }
+function shiftMonth(ym: string, delta: number) { const [y, m] = ym.split('-').map(Number); return toYM(new Date(y, m - 1 + delta, 1)); }
+function shiftYear(ym: string, delta: number) { const [y, m] = ym.split('-').map(Number); return `${y + delta}-${String(m).padStart(2, '0')}`; }
 
 function daysInMonth(ym: string): string[] {
   const [y, m] = ym.split('-').map(Number);
@@ -79,12 +87,28 @@ let payrollState: Record<string, PayrollEntry> = {};
 const pListeners = new Set<() => void>();
 function pEmit() { pListeners.forEach((l) => l()); }
 function pSub(l: () => void) { pListeners.add(l); return () => pListeners.delete(l); }
+function pRoleFromToken(): string | null {
+  try {
+    const t = typeof window !== 'undefined' ? window.localStorage?.getItem('ssd:auth:token') : null;
+    if (!t) return null;
+    let p = t.split('.')[1]?.replace(/-/g, '+').replace(/_/g, '/');
+    if (!p) return null;
+    while (p.length % 4) p += '=';
+    return JSON.parse(atob(p))?.role ?? null;
+  } catch { return null; }
+}
 let hydrated = false;
 async function hydrate() {
   if (hydrated || typeof window === 'undefined') return;
   hydrated = true;
   try {
-    const rows = await payrollApi<any[]>('/payrolls');
+    // Moliya/admin — barcha payroll'lar; boshqa rollar to'g'ridan-to'g'ri o'zinikini (/payrolls/me).
+    const role = pRoleFromToken();
+    // /payrolls (barcha) — admin, kassir, registrator (RBAC FINANCE_PLUS_REG); boshqalar o'zinikini.
+    const canAll = role === 'admin' || role === 'kassir' || role === 'registrator';
+    const rows = canAll
+      ? await payrollApi<any[]>('/payrolls').catch(() => payrollApi<any[]>('/payrolls/me'))
+      : await payrollApi<any[]>('/payrolls/me').catch(() => []);
     const next: Record<string, PayrollEntry> = {};
     for (const r of rows) {
       const n = parseNote(r.notes);
@@ -126,16 +150,31 @@ async function upsertBase(employeeId: string, baseSalary: number) {
   pEmit();
 }
 
-export function AdminAttendance() {
+// Oylik maosh ko'rinishi — HAMMA sahifada bir xil bo'lishi uchun yagona qoida:
+//  • shifokor/tibbiy xodim: admin belgilagan FIKS oylik (brutto), netto = brutto × (1−soliq), davomatga bog'liq emas.
+//  • boshqa xodimlar: davomatga qarab (kunlik stavka × kelgan kun).
+function salaryView(emp: { id: string; category?: string }, gross: number, from: string, to: string) {
+  const s = salaryInRange(emp.id, gross, from, to);
+  if (emp.category === 'medical' && gross > 0) {
+    return { ...s, gross, tax: gross * INCOME_TAX, net: gross * (1 - INCOME_TAX) };
+  }
+  return s;
+}
+
+export function AdminAttendance({ title = 'Davomat' }: { title?: string } = {}) {
   const { user } = useAuth();
-  const canEdit = user?.role === 'admin' || user?.role === 'registrator';
+  // Davomatni admin, registrator va kassir belgilaydi.
+  const canEdit = user?.role === 'admin' || user?.role === 'registrator' || user?.role === 'kassir';
+  const canEditSalary = user?.role === 'admin'; // oylik maoshni faqat admin tahrirlaydi (RBAC: /payrolls yozish — FINANCE)
+  const canViewAll = canEdit;
   const employees = useEmployees().filter((e) => !e.archived);
   const records = useAttendance();
   const payroll = usePayroll();
 
   const [month, setMonth] = useState(toYM(new Date()));
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<'all' | 'medical' | 'service'>('service');
+  // Rol bo'yicha filtr: 'all' yoki TYPE_OPTIONS kaliti (shifokor, laborant, hamshira, kassir, ...)
+  const [filter, setFilter] = useState<string>('all');
   const [localBase, setLocalBase] = useState<Record<string, string>>({});
   const [picker, setPicker] = useState<{ employeeId: string; date: string; x: number; y: number } | null>(null);
   const [now, setNow] = useState(() => new Date());
@@ -165,30 +204,35 @@ export function AdminAttendance() {
     return m;
   }, [records, from, to]);
 
+  // Admin/registrator barcha hodimlarni ko'radi; boshqa rol (shifokor, laborant...) — faqat o'zini
+  const onlyMine = !canViewAll;
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return employees
-      .filter((e) => filter === 'all' ? true : e.category === filter)
+      .filter((e) => (onlyMine ? (e.id === user?.id || e.fullName === user?.fullName) : true))
+      .filter((e) => (onlyMine || filter === 'all') ? true : typeKeyFor(e.category, e.role) === filter)
       .filter((e) => !q || e.fullName.toLowerCase().includes(q) || e.position.toLowerCase().includes(q));
-  }, [employees, filter, query]);
+  }, [employees, filter, query, onlyMine, user]);
 
   const pg = usePagination(filtered, [filter, query, filtered.length]);
 
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   const nowLabel = `${today} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 
-  // Bugungi kun statistikasi
-  const todayStats = useMemo(() => {
+  const filteredIds = useMemo(() => new Set(filtered.map((e) => e.id)), [filtered]);
+
+  // Barcha vaqt bo'yicha (tepadagi katta raqam)
+  const allTimeStats = useMemo(() => {
     let keldi = 0, kech = 0, kelmagan = 0;
-    for (const e of filtered) {
-      const s = recMap.get(`${e.id}|${today}`);
-      if (s === 'keldi') keldi++;
-      else if (s === 'kech') kech++;
-      else if (s === 'kelmagan') kelmagan++;
+    for (const r of records) {
+      if (!filteredIds.has(r.employeeId)) continue;
+      if (r.status === 'keldi') keldi++;
+      else if (r.status === 'kech') kech++;
+      else if (r.status === 'kelmagan') kelmagan++;
     }
-    const belgilanmagan = filtered.length - (keldi + kech + kelmagan);
-    return { keldi, kech, kelmagan, belgilanmagan };
-  }, [filtered, recMap, today]);
+    return { keldi, kech, kelmagan };
+  }, [records, filteredIds]);
+
 
   // Oylik umumiy netto
   const monthTotal = useMemo(() => {
@@ -196,7 +240,7 @@ export function AdminAttendance() {
     for (const e of filtered) {
       const gross = payroll[e.id]?.baseSalary ?? 0;
       if (!gross) continue;
-      total += salaryInRange(e.id, gross, from, to).net;
+      total += salaryView(e, gross, from, to).net;
     }
     return total;
   }, [filtered, payroll, from, to, records]);
@@ -221,7 +265,7 @@ export function AdminAttendance() {
 
       <div className="admin-page-head">
         <div>
-          <h1>Davomat {!canEdit && <small style={{ fontSize: 12, fontWeight: 500, color: '#64748b', background: '#f1f5f9', padding: '3px 10px', borderRadius: 999, marginLeft: 8, verticalAlign: 'middle' }}>Faqat koʻrish</small>}</h1>
+          <h1>{title} {!canEdit && <small style={{ fontSize: 12, fontWeight: 500, color: '#64748b', background: '#f1f5f9', padding: '3px 10px', borderRadius: 999, marginLeft: 8, verticalAlign: 'middle' }}>Faqat koʻrish</small>}</h1>
           <p className="att-sub">
             {canEdit ? (
               <>Faqat <strong>bugungi kun</strong> uchun belgilash mumkin · <Clock size={12} style={{ verticalAlign: '-2px' }} /> {nowLabel}</>
@@ -230,9 +274,14 @@ export function AdminAttendance() {
             )}
           </p>
         </div>
-        <div className="admin-page-actions">
-          <input className="admin-input" type="month" value={month}
-            onChange={(e) => setMonth(e.target.value || toYM(new Date()))} />
+        <div className="admin-page-actions att-nav">
+          <button type="button" className="att-nav-btn" title="Oldingi yil" onClick={() => setMonth(shiftYear(month, -1))}>«</button>
+          <button type="button" className="att-nav-btn" title="Oldingi oy" onClick={() => setMonth(shiftMonth(month, -1))}>‹</button>
+          <CalendarField className="admin-input" mode="month" value={month}
+            onChange={(v) => setMonth(v || toYM(new Date()))} />
+          <button type="button" className="att-nav-btn" title="Keyingi oy" onClick={() => setMonth(shiftMonth(month, 1))}>›</button>
+          <button type="button" className="att-nav-btn" title="Keyingi yil" onClick={() => setMonth(shiftYear(month, 1))}>»</button>
+          <button type="button" className="att-nav-today" onClick={() => setMonth(toYM(new Date()))}>Bugun</button>
         </div>
       </div>
 
@@ -248,22 +297,22 @@ export function AdminAttendance() {
         <div className="att-kpi att-kpi-green">
           <div className="att-kpi-ico" style={{ background: SOFT.keldi, color: COLOR.keldi }}><span style={{ fontSize: 14, fontWeight: 800 }}>✓</span></div>
           <div>
-            <small>Bugun keldi</small>
-            <strong>{todayStats.keldi}</strong>
+            <small>Keldi (jami)</small>
+            <strong>{allTimeStats.keldi}</strong>
           </div>
         </div>
         <div className="att-kpi att-kpi-amber">
           <div className="att-kpi-ico" style={{ background: SOFT.kech, color: COLOR.kech }}><span style={{ fontSize: 14, fontWeight: 800 }}>K</span></div>
           <div>
-            <small>Kech kelgan</small>
-            <strong>{todayStats.kech}</strong>
+            <small>Kech kelgan (jami)</small>
+            <strong>{allTimeStats.kech}</strong>
           </div>
         </div>
         <div className="att-kpi att-kpi-red">
           <div className="att-kpi-ico" style={{ background: SOFT.kelmagan, color: COLOR.kelmagan }}><XCircle size={14} /></div>
           <div>
-            <small>Kelmagan</small>
-            <strong>{todayStats.kelmagan}</strong>
+            <small>Kelmagan (jami)</small>
+            <strong>{allTimeStats.kelmagan}</strong>
           </div>
         </div>
         <div className="att-kpi">
@@ -275,23 +324,95 @@ export function AdminAttendance() {
         </div>
       </div>
 
-      {/* Toolbar */}
+      {/* Kalendar ko'rinishi — faqat o'zini ko'radigan rollar uchun (shifokor, kassir...) */}
+      {onlyMine && (() => {
+        const emp = filtered[0];
+        if (!emp) {
+          return (
+            <section className="admin-card att-cal-card">
+              <div className="att-empty">Sizning xodim profilingiz topilmadi — administrator bilan bogʻlaning.</div>
+            </section>
+          );
+        }
+        const gross = payroll[emp.id]?.baseSalary ?? 0;
+        const s = salaryView(emp, gross, from, to);
+        let keldi = 0, kech = 0, kelmagan = 0;
+        for (const dd of days) {
+          const st = recMap.get(`${emp.id}|${dd}`);
+          if (st === 'keldi') keldi++;
+          else if (st === 'kech') kech++;
+          else if (st === 'kelmagan') kelmagan++;
+        }
+        const [yy, mm] = month.split('-').map(Number);
+        const lead = (new Date(yy, mm - 1, 1).getDay() + 6) % 7; // Dushanbadan boshlab bo'sh kataklar
+        return (
+          <section className="admin-card att-cal-card">
+            <div className="att-cal-head">
+              <div className="att-cal-emp">
+                <div className="att-ava">{emp.fullName.trim().charAt(0).toUpperCase()}</div>
+                <div><strong className="att-emp-name">{emp.fullName}</strong><div className="att-emp-pos">{emp.position}</div></div>
+              </div>
+              <div className="att-cal-title">{monthLabel(month)}</div>
+            </div>
+            <div className="att-cal-body">
+              <div className="att-cal-grid">
+                {DOW_MON_FIRST.map((w) => <div key={w} className="att-cal-dow">{w}</div>)}
+                {Array.from({ length: lead }).map((_, i) => <div key={`b${i}`} className="att-cal-cell is-blank" />)}
+                {days.map((dd) => {
+                  const st = recMap.get(`${emp.id}|${dd}`);
+                  const isToday = dd === today;
+                  return (
+                    <div key={dd} className={`att-cal-cell ${st ? `is-${st}` : ''} ${isToday ? 'is-today' : ''}`} title={st ? `${dd} — ${TITLE[st]}` : dd}>
+                      <span className="att-cal-dnum">{Number(dd.slice(8))}</span>
+                      {st && <span className="att-cal-badge">{TITLE[st]}</span>}
+                    </div>
+                  );
+                })}
+              </div>
+              <aside className="att-cal-side">
+                <div className="att-cal-side-title">Shu oy koʻrsatkichlari</div>
+                <div className="att-cal-side-stat" style={{ background: SOFT.keldi }}>
+                  <span className="att-cal-side-dot" style={{ background: COLOR.keldi }} />
+                  <small>Keldi</small><strong style={{ color: COLOR.keldi }}>{keldi}</strong>
+                </div>
+                <div className="att-cal-side-stat" style={{ background: SOFT.kech }}>
+                  <span className="att-cal-side-dot" style={{ background: COLOR.kech }} />
+                  <small>Kech kelgan</small><strong style={{ color: COLOR.kech }}>{kech}</strong>
+                </div>
+                <div className="att-cal-side-stat" style={{ background: SOFT.kelmagan }}>
+                  <span className="att-cal-side-dot" style={{ background: COLOR.kelmagan }} />
+                  <small>Kelmagan</small><strong style={{ color: COLOR.kelmagan }}>{kelmagan}</strong>
+                </div>
+                <div className="att-cal-side-div" />
+                <div className="att-cal-side-row"><small>Ishlagan kunlar</small><strong>{s.worked}{s.late > 0 ? ` (kech: ${s.late})` : ''}</strong></div>
+                <div className="att-cal-side-row"><small>Oylik (brutto)</small><strong>{gross > 0 ? fmtSom(gross) : '—'}</strong></div>
+                <div className="att-cal-side-row"><small>Oylik (netto)</small><strong className="att-netto">{fmtSom(s.net)}</strong></div>
+              </aside>
+            </div>
+          </section>
+        );
+      })()}
+
+      {/* Toolbar + to'liq jadval — admin/registrator (ko'p xodim, belgilash) uchun */}
+      {!onlyMine && (
       <section className="admin-card att-card">
         <div className="att-toolbar">
+          {!onlyMine && (
           <div className="admin-search att-search">
             <Search size={14} />
             <input placeholder="Ism yoki lavozim..." value={query}
               onChange={(e) => setQuery(e.target.value)} />
           </div>
-          <div className="att-tabs">
-            {(['service','medical','all'] as const).map((k) => (
-              <button key={k}
-                className={`att-tab ${filter === k ? 'is-active' : ''}`}
-                onClick={() => setFilter(k)}>
-                {k === 'service' ? 'Hodimlar' : k === 'medical' ? 'Shifokorlar' : 'Barchasi'}
-              </button>
+          )}
+          {!onlyMine && (
+          <select className="admin-input att-role-select" value={filter}
+            onChange={(e) => setFilter(e.target.value)} style={{ minWidth: 170 }}>
+            <option value="all">Barcha rollar</option>
+            {TYPE_OPTIONS.map((o) => (
+              <option key={o.key} value={o.key}>{o.label}</option>
             ))}
-          </div>
+          </select>
+          )}
           <div className="att-legend">
             <span className="att-legend-item"><i style={{ background: COLOR.keldi }} /> Keldi</span>
             <span className="att-legend-item"><i style={{ background: COLOR.kech }} /> Kech</span>
@@ -326,7 +447,7 @@ export function AdminAttendance() {
                 const entry = payroll[e.id];
                 const gross = entry?.baseSalary ?? 0;
                 const rate = dailyRateFor(gross, month);
-                const s = salaryInRange(e.id, gross, from, to);
+                const s = salaryView(e, gross, from, to);
                 const baseStr = localBase[e.id] ?? String(gross || '');
                 const initial = e.fullName.trim().charAt(0).toUpperCase();
                 return (
@@ -341,18 +462,22 @@ export function AdminAttendance() {
                       </div>
                     </td>
                     <td className="att-td-num">
-                      <div className="att-money-input">
-                        <input
-                          type="number" min={0} value={baseStr}
-                          onChange={(ev) => setLocalBase((prev) => ({ ...prev, [e.id]: ev.target.value }))}
-                          onBlur={() => {
-                            const v = Number(baseStr) || 0;
-                            if (v !== gross) upsertBase(e.id, v);
-                          }}
-                          placeholder="0"
-                        />
-                        <span>soʻm</span>
-                      </div>
+                      {canEditSalary ? (
+                        <div className="att-money-input">
+                          <input
+                            type="number" min={0} value={baseStr}
+                            onChange={(ev) => setLocalBase((prev) => ({ ...prev, [e.id]: ev.target.value }))}
+                            onBlur={() => {
+                              const v = Number(baseStr) || 0;
+                              if (v !== gross) upsertBase(e.id, v);
+                            }}
+                            placeholder="0"
+                          />
+                          <span>soʻm</span>
+                        </div>
+                      ) : (
+                        <span className="att-brutto-ro">{gross > 0 ? fmtSom(gross) : <span className="att-dim">—</span>}</span>
+                      )}
                     </td>
                     <td className="att-td-num att-tax">
                       {gross > 0 ? fmtSom(gross * INCOME_TAX) : <span className="att-dim">—</span>}
@@ -401,6 +526,7 @@ export function AdminAttendance() {
           <span>Formula: <code>netto = brutto × (1 − {Math.round(INCOME_TAX * 100)}%)</code> · <code>kunlik stavka = netto ÷ ish kunlari</code> · <code>oylik = stavka × (keldi + kech)</code></span>
         </div>
       </section>
+      )}
 
       {/* Status picker popover */}
       {picker && (
@@ -431,7 +557,7 @@ const attStyles = `
 
 /* KPI row */
 .att-kpis {
-  display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
   margin: 12px 0 14px;
 }
 .att-kpi {
@@ -441,6 +567,7 @@ const attStyles = `
 }
 .att-kpi small { display: block; color: #64748b; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; }
 .att-kpi strong { font-size: 18px; color: #0f172a; }
+.att-kpi-sub { display: block; font-size: 11.5px; font-weight: 600; color: #64748b; margin-top: 1px; }
 .att-kpi-ico {
   width: 34px; height: 34px; border-radius: 10px;
   display: flex; align-items: center; justify-content: center;
@@ -476,9 +603,9 @@ const attStyles = `
 }
 .att-table tbody td { padding: 10px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; }
 .att-table tbody tr:hover td { background: #fafbff; }
-.att-th-num { text-align: right; }
+.att-th-num { text-align: left; }
 .att-th-muted { color: #94a3b8; }
-.att-td-num { text-align: right; font-variant-numeric: tabular-nums; }
+.att-td-num { text-align: left; font-variant-numeric: tabular-nums; }
 
 /* Sticky left column */
 .att-sticky-left { position: sticky; left: 0; background: #fff; z-index: 2; min-width: 220px; }
@@ -536,6 +663,66 @@ const attStyles = `
   background: transparent;
 }
 .att-money-input span { font-size: 11px; color: #94a3b8; font-weight: 600; }
+
+.att-brutto-ro { color: #0f172a; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* Oy/yil navigatsiyasi */
+.att-nav { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.att-nav-btn {
+  width: 32px; height: 32px; border: 1px solid #e2e8f0; background: #fff;
+  border-radius: 8px; cursor: pointer; font-size: 16px; line-height: 1; color: #334155; font-weight: 700;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.att-nav-btn:hover { background: #f8fafc; border-color: #cbd5e1; }
+.att-nav-today {
+  height: 32px; padding: 0 12px; border: 1px solid #e2e8f0; background: #fff;
+  border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 600; color: var(--brand);
+}
+.att-nav-today:hover { background: #eef2ff; border-color: #c7d2fe; }
+
+/* Kalendar ko'rinishi */
+.att-cal-card { padding: 16px 18px; }
+.att-cal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.att-cal-emp { display: flex; align-items: center; gap: 10px; }
+.att-cal-title { font-size: 19px; font-weight: 800; color: #0f172a; }
+.att-cal-body { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
+.att-cal-grid { flex: 1 1 420px; display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; max-width: 700px; }
+
+/* Kalendar yonidagi bo'sh joydagi panel */
+.att-cal-side { flex: 1 1 210px; min-width: 200px; max-width: 300px; display: flex; flex-direction: column; gap: 8px; }
+.att-cal-side-title { font-size: 11px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: .4px; margin-bottom: 2px; }
+.att-cal-side-stat { display: flex; align-items: center; gap: 9px; padding: 11px 13px; border-radius: 11px; }
+.att-cal-side-stat small { flex: 1; font-size: 13px; font-weight: 600; color: #334155; }
+.att-cal-side-stat strong { font-size: 20px; font-variant-numeric: tabular-nums; }
+.att-cal-side-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.att-cal-side-div { height: 1px; background: #eef2f7; margin: 4px 0; }
+.att-cal-side-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; color: #64748b; }
+.att-cal-side-row small { font-size: 13px; }
+.att-cal-side-row strong { color: #0f172a; font-variant-numeric: tabular-nums; }
+.att-cal-dow { text-align: center; font-size: 11px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: .4px; padding-bottom: 2px; }
+.att-cal-cell {
+  min-height: 52px; border: 1px solid #eef2f7; border-radius: 10px; padding: 5px 6px;
+  background: #fff; display: flex; flex-direction: column; gap: 3px;
+}
+.att-cal-cell.is-blank { border: none; background: transparent; }
+.att-cal-dnum { font-size: 13px; font-weight: 700; color: #334155; line-height: 1; }
+.att-cal-badge { font-size: 10.5px; font-weight: 700; align-self: flex-start; padding: 1px 7px; border-radius: 999px; white-space: nowrap; line-height: 1.5; }
+.att-cal-cell.is-keldi    { background: ${SOFT.keldi};    border-color: #bbf7d0; }
+.att-cal-cell.is-keldi    .att-cal-badge { background: ${COLOR.keldi};    color: #fff; }
+.att-cal-cell.is-kech     { background: ${SOFT.kech};     border-color: #fde68a; }
+.att-cal-cell.is-kech     .att-cal-badge { background: ${COLOR.kech};     color: #fff; }
+.att-cal-cell.is-kelmagan { background: ${SOFT.kelmagan}; border-color: #fecaca; }
+.att-cal-cell.is-kelmagan .att-cal-badge { background: ${COLOR.kelmagan}; color: #fff; }
+.att-cal-cell.is-today { outline: 2px solid var(--brand); outline-offset: -2px; }
+.att-cal-cell.is-today .att-cal-dnum { color: var(--brand); }
+.att-cal-foot { display: flex; gap: 20px; flex-wrap: wrap; margin-top: 16px; padding-top: 13px; border-top: 1px solid #eef2f7; font-size: 13px; color: #475569; }
+.att-cal-foot strong { color: #0f172a; }
+@media (max-width: 640px) {
+  .att-cal-grid { gap: 4px; max-width: 100%; }
+  .att-cal-cell { min-height: 46px; padding: 4px; gap: 2px; }
+  .att-cal-badge { font-size: 9px; padding: 1px 5px; }
+  .att-cal-dnum { font-size: 12px; }
+}
 
 .att-tax { color: #dc2626; }
 .att-rate { color: #334155; font-weight: 600; }

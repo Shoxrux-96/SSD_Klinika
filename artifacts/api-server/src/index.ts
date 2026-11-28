@@ -1,5 +1,6 @@
 import app from "./app";
 import { logger } from "./lib/logger";
+import { initRealtime } from "./lib/realtime";
 
 if (
   process.env.NODE_ENV === "production" &&
@@ -31,7 +32,7 @@ if (Number.isNaN(port) || port <= 0) {
   throw new Error(`Invalid PORT value: "${rawPort}"`);
 }
 
-app.listen(port, (err) => {
+const server = app.listen(port, (err) => {
   if (err) {
     logger.error({ err }, "Error listening on port");
     process.exit(1);
@@ -39,3 +40,6 @@ app.listen(port, (err) => {
 
   logger.info({ port }, "Server listening");
 });
+
+// Real-time WebSocket (/api/ws) — bir xil HTTP serverга ulanadi.
+initRealtime(server);

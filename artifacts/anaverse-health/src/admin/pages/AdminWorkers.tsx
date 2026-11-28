@@ -23,7 +23,8 @@ export function AdminWorkers() {
       category="service"
       title="Hodimlar"
       subtitle="Klinikaning yordamchi hodimlari — hamshiralar, laborantlar, registratorlar va boshqa xodimlar."
-      positions={STAFF_POSITIONS}
+      positionsMedical={[]}
+      positionsService={STAFF_POSITIONS}
     />
   );
 }

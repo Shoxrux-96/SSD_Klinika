@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react';
+import { registerRefetcher } from './realtime';
 
 export type AttendanceStatus = 'keldi' | 'kech' | 'kelmagan';
 export type AttendanceRecord = {
@@ -40,10 +41,13 @@ async function hydrate() {
   } catch (e) { console.error('attendance hydrate failed', e); }
 }
 
-export function useAttendance() {
-  useEffect(() => { hydrate(); }, []);
+export function useAttendance(enabled: boolean = true) {
+  useEffect(() => { if (enabled) hydrate(); }, [enabled]);
   return useSyncExternalStore(subscribe, () => records, () => records);
 }
+
+// Real-time: davomat yozuvlarini majburiy qayta yuklaymiz.
+registerRefetcher(() => { hydrated = false; hydrate().catch(() => {}); });
 
 // Yangi yozuvni serverga yuboradi. Status o'zgartirilmaydi — bir marta kiritiladi.
 export async function setAttendance(employeeId: string, date: string, status: AttendanceStatus) {

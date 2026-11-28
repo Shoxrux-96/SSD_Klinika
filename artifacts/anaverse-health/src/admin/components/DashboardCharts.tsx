@@ -292,7 +292,7 @@ export const dashboardCss = `
 .dc-tab:hover { color: #0f172a; }
 .dc-tab.is-active { background: #fff; color: #0f172a; box-shadow: 0 1px 2px rgba(15,23,42,.08); }
 
-.dc-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin-bottom: 18px; }
+.dc-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 14px; margin-bottom: 18px; }
 .dc-tile { position: relative; padding: 16px 18px; background: #fff; border: 1px solid #eef2f7; border-radius: 14px; overflow: hidden; }
 .dc-tile::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: currentColor; opacity: .85; }
 .dc-tile-ico { width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; background: currentColor; color: #fff; margin-bottom: 8px; opacity: 1; }
@@ -307,7 +307,7 @@ export const dashboardCss = `
 .dc-tile-cyan    { color: #0891b2; }
 .dc-tile-rose    { color: #db2777; }
 
-.dc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
+.dc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px; }
 .dc-panel { background: #fff; border: 1px solid #eef2f7; border-radius: 14px; padding: 16px 18px; }
 .dc-panel-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; }
 .dc-panel-head h4 { margin: 0; font-size: 14px; color: #0f172a; font-weight: 700; }

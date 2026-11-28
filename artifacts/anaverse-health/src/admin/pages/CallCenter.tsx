@@ -3,6 +3,7 @@ import {
   Phone, PhoneCall, Clock, AlertCircle, Plus, SlidersHorizontal, Check, ChevronRight,
   X, Search, BarChart3, Save, User, FileText, Stethoscope, Flag, Calendar, Zap, Star,
 } from 'lucide-react';
+import { CalendarField } from '../../components/ui/CalendarField';
 import { usePatients, useEmployees } from '../store';
 import { useTreatments } from '../clinicalData';
 
@@ -771,7 +772,7 @@ function NewTaskModal({
             </div>
             <div className="nt-field">
               <label><Calendar size={13} /> Muddat</label>
-              <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+              <CalendarField value={dueDate} onChange={setDueDate} />
             </div>
           </div>
 

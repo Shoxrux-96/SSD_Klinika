@@ -14,6 +14,9 @@ import reportsRouter from "./reports";
 import callCenterRouter from "./callcenter";
 import authRouter from "./auth";
 import publicRouter from './public';
+import geoRouter from "./geo";
+import dentalRouter from "./dental";
+import nurseRouter from "./nurse";
 
 const router: IRouter = Router();
 
@@ -21,6 +24,7 @@ router.use(authRouter);
 router.use(publicRouter);
 router.use(healthRouter);
 router.use(docsRouter);
+router.use(geoRouter);
 router.use(patientsRouter);
 router.use(employeesRouter);
 router.use(appointmentsRouter);
@@ -29,8 +33,10 @@ router.use(servicesRouter);
 router.use(clinicalRouter);
 router.use(financeRouter);
 router.use(inventoryRouter);
+router.use(nurseRouter);
 router.use(systemRouter);
 router.use(reportsRouter);
 router.use(callCenterRouter);
+router.use(dentalRouter);
 
 export default router;

@@ -3,8 +3,10 @@ import {
   ArrowDownRight, ArrowUpRight, Calculator,
   Printer, Save, Stethoscope, TrendingDown, TrendingUp, Wallet, X,
 } from 'lucide-react';
-import { useAppointments, useEmployees, useServices } from '../store';
-import { useTreatments } from '../clinicalData';
+import { CalendarField } from '../../components/ui/CalendarField';
+import { useAppointments, useAssignments, useEmployees, useServices, makeShareLookup } from '../store';
+import { useTreatments, useLabTests, labTestDate } from '../clinicalData';
+import { useStationary, computeStationary, statEffectiveDate, stationaryTotals } from '../stationaryStore';
 import { useTechProducts } from '../techStore';
 import { usePayroll } from './AdminPayroll';
 import { salaryInRange } from '../attendanceStore';
@@ -96,6 +98,8 @@ export function AdminFinance() {
   const appointments = useAppointments();
   const treatments = useTreatments();
   const techProducts = useTechProducts();
+  const stationary = useStationary();
+  const labTests = useLabTests();
   const payroll = usePayroll();
 
   async function reload() {
@@ -105,11 +109,19 @@ export function AdminFinance() {
       setTxns(Array.isArray(list) ? list : []);
     } catch { setTxns([]); }
   }
-  useEffect(() => { reload(); }, []);
+  useEffect(() => {
+    reload();
+    // Real-time: boshqa rol tranzaksiya/ma'lumot o'zgartirganда — qayta yuklaymiz.
+    const onChange = () => { reload(); };
+    window.addEventListener('ssd:data-changed', onChange);
+    return () => window.removeEventListener('ssd:data-changed', onChange);
+  }, []);
 
   const range = useMemo(() => periodRange(period, anchor), [period, anchor]);
 
   const serviceByName = useMemo(() => new Map(services.map((s) => [s.name, s])), [services]);
+  const assignments = useAssignments();
+  const shareFor = useMemo(() => makeShareLookup(employees, services, assignments), [employees, services, assignments]);
   const techByName = useMemo(() => new Map(techProducts.map((p) => [p.name, p])), [techProducts]);
 
   // --- Operatsion hisob (hisoblanadi, boshqa sahifalardagi ma'lumotlardan)
@@ -117,24 +129,26 @@ export function AdminFinance() {
   const ops = useMemo(() => {
     const inDateRange = (dateStr: string) => dateStr >= range.fromDate && dateStr <= range.toDate;
 
-    // 1) Xizmatlar daromadi (bajarilgan qabullardan)
+    // 1) Xizmatlar daromadi — YAKUNLANGAN DAVOLASHLARDAN (billable birlik = davolash).
+    // Qabul ("ko'rik") alohida daromad/ulush bermaydi: bemorга faqat davolash hisoblanadi
+    // (kassa/qarz) — korxona daromadi va shifokor ulushi ham shundan (barcha sahifa izchil).
     let servicesRevenue = 0;
     let servicesCount = 0;
     let doctorShareExpense = 0;
     const perService: Record<string, { count: number; revenue: number; share: number }> = {};
-    for (const a of appointments) {
-      if (a.status !== 'keldi') continue;
-      if (!inDateRange(a.date)) continue;
-      const svc = serviceByName.get(a.service);
-      if (!svc) continue;
-      const price = svc.currency === 'som' ? svc.price : (svc.somValue ?? svc.price);
+    for (const t of treatments) {
+      if (t.status !== 'yakunlandi') continue;
+      if (!inDateRange(t.date)) continue;
+      const svcName = t.service ?? t.services?.[0] ?? '';
+      const price = Number(t.amount) || 0;
+      if (price <= 0) continue;
       servicesRevenue += price;
       servicesCount += 1;
-      const sh = price * (svc.doctorShare / 100);
+      const sh = price * (shareFor(t.doctor, svcName) / 100);
       doctorShareExpense += sh;
-      const row = perService[a.service] ?? { count: 0, revenue: 0, share: 0 };
+      const row = perService[svcName] ?? { count: 0, revenue: 0, share: 0 };
       row.count += 1; row.revenue += price; row.share += sh;
-      perService[a.service] = row;
+      perService[svcName] = row;
     }
 
     // 2) Texnik buyurtmalar — davolashdan tavsiya etilgan mahsulotlar
@@ -190,18 +204,36 @@ export function AdminFinance() {
       }
     }
 
-    const totalIncome = servicesRevenue + techSales;
-    const totalOpExpense = doctorShareExpense + techCogs + medBase + svcNet; // chiqim: shifokor ulushi + tannarx + tibbiy baza + xizmat netto
+    // 4) Statsionar (yotib davolanish)
+    const statAgg = stationaryTotals(stationary, range.fromDate, range.toDate);
+    const statRevenue = statAgg.revenue;        // korxona daromadi
+    const statDoctorExpense = statAgg.doctorPayout; // shifokorlarga to'lov (ulush, to'liq)
+
+    // 5) Laboratoriyaga yo'naltirish bonusi — har shifokorning o'z stavkasi bo'yicha
+    let labBonusExpense = 0;
+    for (const l of labTests) {
+      const ref = l.labDoctor;
+      if (!ref) continue;
+      const d = labTestDate(l);
+      if (!d || !inDateRange(d)) continue;
+      const emp = employees.find((e) => e.id === ref || e.fullName === ref);
+      const per = emp ? (payroll[emp.id]?.labBonus ?? 0) : 0;
+      labBonusExpense += per;
+    }
+
+    const totalIncome = servicesRevenue + techSales + statRevenue;
+    const totalOpExpense = doctorShareExpense + techCogs + medBase + svcNet + statDoctorExpense + labBonusExpense;
     return {
       servicesRevenue, servicesCount,
       doctorShareExpense,
       techSales, techCogs, techQty,
+      statRevenue, statDoctorExpense, labBonusExpense,
       medBase, svcGross, svcTax, svcNet,
       totalIncome, totalOpExpense,
       opNet: totalIncome - totalOpExpense,
       perService, perProduct, perEmployee,
     };
-  }, [appointments, serviceByName, treatments, techByName, employees, payroll, range]);
+  }, [appointments, serviceByName, shareFor, treatments, techByName, employees, payroll, range, stationary, labTests]);
 
   // --- Qo'lda yozilgan tranzaksiyalar (modal + kassa)
 
@@ -209,11 +241,11 @@ export function AdminFinance() {
     () => txns.filter((t) => t.createdAt >= range.from && t.createdAt < range.to),
     [txns, range]
   );
-  // Kassa patient income → appointmentsdan qayta hisoblanadi, DBdagi income
-  // satrini hisobga olmaymiz (ikki marta sanamaslik uchun). Faqat qo'lda
-  // kiritilgan income rows (kind: 'manual_income') qo'shiladi.
-  // Chiqim tomonda esa barcha DB rowslar hisoblanadi (eski `doctor_share`
-  // avtomatik yozuvlardan tashqari — chunki ulush appointmentsdan hisoblanadi).
+  // Korxona daromadi yakunlangan DAVOLASHLARdan hisoblanadi (accrual), shuning uchun
+  // kassa to'lovlarining avtomatik income DB satrini qo'shmaymiz (ikki marta sanamaslik uchun).
+  // Faqat qo'lda kiritilgan income rows (kind: 'manual_income') qo'shiladi.
+  // Chiqim tomonda esa barcha DB rowslar hisoblanadi (avtomatik `doctor_share`'dan tashqari —
+  // ulush davolashdan hisoblanadi).
   const manualTxns = useMemo(
     () => inRangeTxns.filter((t) => {
       const d = parseDesc(t.description);
@@ -247,24 +279,24 @@ export function AdminFinance() {
     const rows: Row[] = [];
     const inDate = (s: string) => s >= range.fromDate && s <= range.toDate;
 
-    // 1) Har bir qabul — xizmat daromadi + shifokor ulushi (alohida qatorlar)
-    for (const a of appointments) {
-      if (a.status !== 'keldi' || !inDate(a.date)) continue;
-      const svc = serviceByName.get(a.service);
-      if (!svc) continue;
-      const price = svc.currency === 'som' ? svc.price : (svc.somValue ?? svc.price);
+    // 1) Har bir yakunlangan davolash — xizmat daromadi + shifokor ulushi (alohida qatorlar)
+    for (const t of treatments) {
+      if (t.status !== 'yakunlandi' || !inDate(t.date)) continue;
+      const svcName = t.service ?? t.services?.[0] ?? '';
+      const price = Number(t.amount) || 0;
+      if (price <= 0) continue;
       rows.push({
-        date: a.date, kind: 'income', source: 'Qabul',
-        label: a.service,
-        sub: `${a.patient}${a.doctor ? ' • ' + a.doctor : ''}`,
+        date: t.date, kind: 'income', source: 'Davolash',
+        label: svcName || 'Davolash',
+        sub: `${t.patient || '—'}${t.doctor ? ' • ' + t.doctor : ''}`,
         amount: price,
       });
-      const sh = price * (svc.doctorShare / 100);
+      const sh = price * (shareFor(t.doctor, svcName) / 100);
       if (sh > 0) {
         rows.push({
-          date: a.date, kind: 'expense', source: 'Ulush',
-          label: `Shifokor ulushi — ${a.doctor || '—'}`,
-          sub: `${a.service} • ${svc.doctorShare}% × ${fmt(price)}`,
+          date: t.date, kind: 'expense', source: 'Ulush',
+          label: `Shifokor ulushi — ${t.doctor || '—'}`,
+          sub: `${svcName} • ${shareFor(t.doctor, svcName)}% × ${fmt(price)}`,
           amount: sh,
         });
       }
@@ -291,6 +323,47 @@ export function AdminFinance() {
           amount: cost,
         });
       }
+    }
+
+    // 2b) Statsionar — daromad + shifokorlar ulushi
+    for (const st of stationary) {
+      const d = statEffectiveDate(st);
+      if (!inDate(d)) continue;
+      const c = computeStationary(st);
+      if (c.total > 0) rows.push({
+        date: d, kind: 'income', source: 'Statsionar',
+        label: `Statsionar — ${st.patientName}`,
+        sub: `${st.days} kun × ${fmt(st.dailyPrice)}${st.doctorName ? ' • ' + st.doctorName : ''}`,
+        amount: c.total,
+      });
+      if (c.doctorNet > 0) rows.push({
+        date: d, kind: 'expense', source: 'Statsionar',
+        label: `Shifokor ulushi — ${st.doctorName || '—'}`,
+        sub: `${st.doctorSharePercent}% ulush${c.referrerPay > 0 ? ' (yo\'naltirganga ayirilgan)' : ''}`,
+        amount: c.doctorNet,
+      });
+      if (c.referrerPay > 0) rows.push({
+        date: d, kind: 'expense', source: 'Statsionar',
+        label: `Yo'naltirgan shifokor — ${st.referrerName || '—'}`,
+        sub: `${st.patientName}`,
+        amount: c.referrerPay,
+      });
+    }
+
+    // 2c) Laboratoriyaga yo'naltirish bonuslari
+    for (const l of labTests) {
+      const ref = l.labDoctor;
+      if (!ref) continue;
+      const d = labTestDate(l);
+      if (!d || !inDate(d)) continue;
+      const emp = employees.find((e) => e.id === ref || e.fullName === ref);
+      const per = emp ? (payroll[emp.id]?.labBonus ?? 0) : 0;
+      if (per > 0) rows.push({
+        date: d, kind: 'expense', source: 'Lab bonus',
+        label: `Lab yo'naltirish — ${emp?.fullName || ref}`,
+        sub: `${l.patientName} • ${l.testType}`,
+        amount: per,
+      });
     }
 
     // 3) Har bir xodim maoshi — alohida qator
@@ -335,7 +408,7 @@ export function AdminFinance() {
       if (a.date === b.date) return a.kind === b.kind ? 0 : a.kind === 'income' ? -1 : 1;
       return a.date < b.date ? 1 : -1;
     });
-  }, [appointments, serviceByName, treatments, techByName, employees, payroll, manualTxns, range]);
+  }, [appointments, serviceByName, shareFor, treatments, techByName, employees, payroll, manualTxns, range, stationary, labTests]);
 
   const ledgerFiltered = useMemo(() => {
     if (filter === 'all') return ledger;
@@ -349,13 +422,13 @@ export function AdminFinance() {
     const r = periodRange(p, anc);
     const inDate = (s: string) => s >= r.fromDate && s <= r.toDate;
     let inc = 0, exp = 0;
-    for (const a of appointments) {
-      if (a.status !== 'keldi' || !inDate(a.date)) continue;
-      const svc = serviceByName.get(a.service);
-      if (!svc) continue;
-      const price = svc.currency === 'som' ? svc.price : (svc.somValue ?? svc.price);
+    for (const t of treatments) {
+      if (t.status !== 'yakunlandi' || !inDate(t.date)) continue;
+      const svcName = t.service ?? t.services?.[0] ?? '';
+      const price = Number(t.amount) || 0;
+      if (price <= 0) continue;
       inc += price;
-      exp += price * (svc.doctorShare / 100);
+      exp += price * (shareFor(t.doctor, svcName) / 100);
     }
     for (const t of treatments) {
       if (!inDate(t.date)) continue;
@@ -380,9 +453,9 @@ export function AdminFinance() {
     return { income: inc + mi, expense: exp + me, net: inc + mi - exp - me };
   };
   const now = new Date();
-  const todaySnap = useMemo(() => periodSnapshot('daily', now), [appointments, serviceByName, treatments, techByName, employees, payroll, txns]); // eslint-disable-line
-  const monthSnap = useMemo(() => periodSnapshot('monthly', now), [appointments, serviceByName, treatments, techByName, employees, payroll, txns]); // eslint-disable-line
-  const yearSnap = useMemo(() => periodSnapshot('yearly', now), [appointments, serviceByName, treatments, techByName, employees, payroll, txns]); // eslint-disable-line
+  const todaySnap = useMemo(() => periodSnapshot('daily', now), [appointments, serviceByName, shareFor, treatments, techByName, employees, payroll, txns]); // eslint-disable-line
+  const monthSnap = useMemo(() => periodSnapshot('monthly', now), [appointments, serviceByName, shareFor, treatments, techByName, employees, payroll, txns]); // eslint-disable-line
+  const yearSnap = useMemo(() => periodSnapshot('yearly', now), [appointments, serviceByName, shareFor, treatments, techByName, employees, payroll, txns]); // eslint-disable-line
 
   function openExpenseModal() {
     setModal({
@@ -659,13 +732,13 @@ export function AdminFinance() {
             ))}
           </div>
           {period === 'daily' && (
-            <input className="admin-input" type="date" value={ymd(anchor)}
-              onChange={(e) => setAnchor(e.target.value ? new Date(e.target.value) : new Date())} />
+            <CalendarField className="admin-input" value={ymd(anchor)}
+              onChange={(v) => setAnchor(v ? new Date(v) : new Date())} />
           )}
           {period === 'monthly' && (
-            <input className="admin-input" type="month" value={`${anchor.getFullYear()}-${pad(anchor.getMonth() + 1)}`}
-              onChange={(e) => {
-                const [y, m] = e.target.value.split('-').map(Number);
+            <CalendarField className="admin-input" mode="month" value={`${anchor.getFullYear()}-${pad(anchor.getMonth() + 1)}`}
+              onChange={(v) => {
+                const [y, m] = v.split('-').map(Number);
                 if (y && m) setAnchor(new Date(y, m - 1, 1));
               }} />
           )}
@@ -746,7 +819,7 @@ export function AdminFinance() {
         </div>
       </section>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginTop: 12 }}>
+      <div className="admin-grid-2" style={{ marginTop: 12 }}>
         <section className="admin-card">
           <div className="admin-card-head">
             <div><h2><Stethoscope size={16} /> Top xizmatlar</h2><small>{range.label}</small></div>
@@ -980,8 +1053,8 @@ export function AdminFinance() {
 
               <label className="tw-label">
                 <span>Sana</span>
-                <input type="date" value={modal.date}
-                  onChange={(e) => setModal({ ...modal, date: e.target.value })} />
+                <CalendarField value={modal.date}
+                  onChange={(v) => setModal({ ...modal, date: v })} />
               </label>
 
               <label className="tw-label">

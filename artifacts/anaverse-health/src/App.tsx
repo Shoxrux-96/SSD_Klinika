@@ -3,10 +3,13 @@ import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
+  Award,
+  BadgeCheck,
   Check,
   ChevronLeft,
   ChevronRight,
   Clock3,
+  GraduationCap,
   Eye,
   EyeOff,
   HeartPulse,
@@ -37,7 +40,7 @@ function SkeletonLazy() {
     </Suspense>
   );
 }
-import { useAssignments, useEmployees, useServices } from './admin/store';
+import { useEmployees } from './admin/store';
 
 const PUBLIC_HOURS: string[] = (() => {
   const list: string[] = [];
@@ -96,20 +99,11 @@ const navLinks = [
 
 function DoctorCarousel() {
   const employees = useEmployees();
-  const assignments = useAssignments();
-  const services = useServices();
-  const doctors = useMemo(() => {
-    const assignedIds = new Set(assignments.map((a) => a.employeeId));
-    return employees.filter(
-      (e) => !e.archived && e.category === 'medical' && assignedIds.has(e.id),
-    );
-  }, [employees, assignments]);
-  const servicesFor = (empId: string) => {
-    const ids = new Set(
-      assignments.filter((a) => a.employeeId === empId).map((a) => a.serviceId),
-    );
-    return services.filter((s) => !s.archived && ids.has(s.id));
-  };
+  // Barcha tibbiy shifokorlar (shifokor + stomatolog) — diplom/mutaxassislik/tajriba bilan.
+  const doctors = useMemo(
+    () => employees.filter((e) => !e.archived && e.category === 'medical'),
+    [employees],
+  );
 
   const scrollerRef = useRef<HTMLDivElement>(null);
   const hasCarousel = doctors.length > 3;
@@ -118,65 +112,65 @@ function DoctorCarousel() {
     const el = scrollerRef.current;
     if (!el) return;
     const card = el.querySelector<HTMLElement>('.doctor-card');
-    const step = card ? card.offsetWidth + 14 : el.clientWidth * 0.8;
+    const step = card ? card.offsetWidth + 18 : el.clientWidth * 0.8;
     el.scrollBy({ left: dir * step, behavior: 'smooth' });
   };
 
   if (doctors.length === 0) {
-    return <div className="doctor-grid-empty">Xizmat biriktirilgan shifokor mavjud emas.</div>;
+    return <div className="doctor-grid-empty">Hozircha shifokorlar qo‘shilmagan.</div>;
   }
 
   return (
     <div className={`doctor-carousel${hasCarousel ? ' has-nav is-scroll' : ''}`}>
       {hasCarousel && (
-        <button
-          type="button"
-          className="doctor-nav prev"
-          aria-label="Oldingi"
-          onClick={() => scrollBy(-1)}
-        >
+        <button type="button" className="doctor-nav prev" aria-label="Oldingi" onClick={() => scrollBy(-1)}>
           <ChevronLeft size={20} />
         </button>
       )}
-      <div
-        ref={scrollerRef}
-        className={hasCarousel ? 'doctor-scroller' : 'doctor-grid'}
-      >
-        {doctors.map((d) => (
-          <article className="doctor-card" key={d.id}>
-            <img
-              src={d.photo || '/assets/doctor-default.jpg'}
-              alt={`${d.fullName}, shifokor`}
-              loading="lazy" decoding="async" />
-            <div className="doctor-card-copy">
-              <strong>{d.fullName}</strong>
-              <span>{d.position}{d.specialty ? `, ${d.specialty}` : ''}</span>
-              {(() => {
-                const svcs = servicesFor(d.id);
-                if (svcs.length === 0) return null;
-                return (
-                  <div className="doctor-services-wrap">
-                    <button type="button" className="doctor-services-btn">Xizmatlar ({svcs.length})</button>
-                    <div className="doctor-services-pop">
-                      <strong>Biriktirilgan xizmatlar</strong>
-                      <ul>
-                        {svcs.map((s) => <li key={s.id}>{s.name}</li>)}
-                      </ul>
+      <div ref={scrollerRef} className={hasCarousel ? 'doctor-scroller' : 'doctor-grid'}>
+        {doctors.map((d) => {
+          const role = d.position || d.specialty || 'Shifokor';
+          return (
+            <article className="doctor-card" key={d.id}>
+              <div className="doctor-card-photo">
+                <img
+                  src={d.photo || '/assets/doctor-default.jpg'}
+                  alt={d.fullName}
+                  loading="lazy" decoding="async" />
+                {d.experience && (
+                  <span className="doctor-exp-badge"><Award size={13} strokeWidth={2.4} /> {d.experience}</span>
+                )}
+              </div>
+              <div className="doctor-card-copy">
+                <strong>{d.fullName}</strong>
+                <span className="doctor-role-tag"><Stethoscope size={12} /> {role}</span>
+                <div className="doctor-meta">
+                  {d.specialty && (
+                    <div className="doctor-meta-row">
+                      <span className="dm-ico" style={{ background: '#eef2ff', color: '#4f46e5' }}><BadgeCheck size={14} /></span>
+                      <div><small>Mutaxassislik</small><b>{d.specialty}</b></div>
                     </div>
-                  </div>
-                );
-              })()}
-            </div>
-          </article>
-        ))}
+                  )}
+                  {d.diploma && (
+                    <div className="doctor-meta-row">
+                      <span className="dm-ico" style={{ background: '#ecfdf5', color: '#059669' }}><GraduationCap size={14} /></span>
+                      <div><small>Diplom</small><b>{d.diploma}</b></div>
+                    </div>
+                  )}
+                  {d.experience && (
+                    <div className="doctor-meta-row">
+                      <span className="dm-ico" style={{ background: '#fff7ed', color: '#ea580c' }}><Award size={14} /></span>
+                      <div><small>Tajriba</small><b>{d.experience}</b></div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </article>
+          );
+        })}
       </div>
       {hasCarousel && (
-        <button
-          type="button"
-          className="doctor-nav next"
-          aria-label="Keyingi"
-          onClick={() => scrollBy(1)}
-        >
+        <button type="button" className="doctor-nav next" aria-label="Keyingi" onClick={() => scrollBy(1)}>
           <ChevronRight size={20} />
         </button>
       )}
@@ -272,18 +266,15 @@ function App() {
   const navigate = useNavigate();
 
   const employees = useEmployees();
-  const servicesAll = useServices();
-  const assignmentsAll = useAssignments();
 
   const publicDoctors = useMemo(() => {
-    const assigned = new Set(assignmentsAll.map((a) => a.employeeId));
-    return employees.filter((e) => !e.archived && e.category === 'medical' && assigned.has(e.id));
-  }, [employees, assignmentsAll]);
+    const allowed = new Set(['shifokor', 'stomatolog', 'laborant']);
+    return employees.filter((e) => !e.archived && (allowed.has(e.role ?? '') || (e.category === 'medical' && !e.role)));
+  }, [employees]);
 
   const [apptName, setApptName] = useState('');
   const [apptPhone, setApptPhone] = useState('');
   const [apptDoctor, setApptDoctor] = useState('');
-  const [apptService, setApptService] = useState('');
   const [apptDate, setApptDate] = useState(todayISO());
   const [apptTime, setApptTime] = useState('');
 
@@ -320,23 +311,6 @@ function App() {
     setApptTime(first ?? '');
   }, [apptDoctor, apptDate, effectiveBusy, apptTime]);
 
-  const apptAvailableServices = useMemo(() => {
-    const emp = publicDoctors.find((e) => e.id === apptDoctor);
-    if (!emp) return [];
-    const ids = new Set(
-      assignmentsAll.filter((a) => a.employeeId === emp.id).map((a) => a.serviceId),
-    );
-    return servicesAll.filter((s) => !s.archived && ids.has(s.id));
-  }, [apptDoctor, publicDoctors, assignmentsAll, servicesAll]);
-
-  useEffect(() => {
-    if (apptAvailableServices.length === 0) {
-      setApptService('');
-    } else if (!apptAvailableServices.some((s) => s.id === apptService)) {
-      setApptService(apptAvailableServices[0].id);
-    }
-  }, [apptAvailableServices, apptService]);
-
   const [apptError, setApptError] = useState<string | null>(null);
   const [apptBusy, setApptBusy] = useState(false);
   const turnstileSiteKey = (import.meta as any).env?.VITE_TURNSTILE_SITE_KEY as string | undefined;
@@ -356,8 +330,7 @@ function App() {
     setApptError(null);
     const form = event.currentTarget;
     const doctor = publicDoctors.find((e) => e.id === apptDoctor);
-    const service = apptAvailableServices.find((s) => s.id === apptService);
-    if (!doctor || !service || !apptName.trim() || !apptPhone.trim()) return;
+    if (!doctor || !apptName.trim() || !apptPhone.trim()) return;
     if (!apptDate || !apptTime) { setApptError('Sana va vaqtni tanlang'); return; }
     if (effectiveBusy.has(apptTime)) { setApptError('Bu vaqt band — boshqa vaqtni tanlang'); return; }
     setApptBusy(true);
@@ -372,8 +345,6 @@ function App() {
           time: apptTime,
           doctor: doctor.fullName,
           doctorId: doctor.id,
-          service: service.name,
-          serviceId: service.id,
           turnstileToken: turnstileToken || undefined,
         }),
       });
@@ -632,23 +603,6 @@ function App() {
                   ))}
                 </select>
               </div>
-              <div className="field full">
-                <label htmlFor="appointment-service">Xizmat</label>
-                <select
-                  id="appointment-service"
-                  name="service"
-                  value={apptService}
-                  onChange={(e) => setApptService(e.target.value)}
-                  disabled={!apptDoctor || apptAvailableServices.length === 0}
-                  required
-                >
-                  {!apptDoctor && <option value="">Avval shifokorni tanlang</option>}
-                  {apptDoctor && apptAvailableServices.length === 0 && <option value="">Ushbu shifokorga xizmat biriktirilmagan</option>}
-                  {apptAvailableServices.map((s) => (
-                    <option key={s.id} value={s.id}>{s.name}</option>
-                  ))}
-                </select>
-              </div>
               <div className="field">
                 <label htmlFor="appointment-date">Sana</label>
                 <input
@@ -693,7 +647,7 @@ function App() {
                 style={{ marginTop: 8 }}
               />
             )}
-            <button className="button button-primary form-submit" type="submit" disabled={apptBusy || !apptDoctor || !apptService || !apptDate || !apptTime || effectiveBusy.has(apptTime) || (!!turnstileSiteKey && !turnstileToken)}>{apptBusy ? 'Yuborilyapti…' : 'Qabul so‘rovini yuborish'} <ArrowRight size={17} /></button>
+            <button className="button button-primary form-submit" type="submit" disabled={apptBusy || !apptDoctor || !apptDate || !apptTime || effectiveBusy.has(apptTime) || (!!turnstileSiteKey && !turnstileToken)}>{apptBusy ? 'Yuborilyapti…' : 'Qabul so‘rovini yuborish'} <ArrowRight size={17} /></button>
             {apptError && <div className="form-message" role="alert" style={{color:'#ff8a7a'}}>{apptError}</div>}
             {submitted && !apptError && <div className="form-message" role="status"><Check size={18} /> So‘rovingiz qabul qilindi. Klinika jamoasi tez orada siz bilan bog‘lanadi.</div>}
           </form>

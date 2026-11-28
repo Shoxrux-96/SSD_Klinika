@@ -4,8 +4,9 @@ import {
   CheckCircle2, Clock, Droplet, Eye, FileText, FlaskConical, Microscope,
   Printer, Save, Scan, Search, Trash2, X, XCircle, Zap, FileImage,
 } from 'lucide-react';
-import { usePatients, useEmployees } from '../store';
+import { usePatients, useEmployees, useQueue } from '../store';
 import { usePagination, TablePagination } from '../components/TablePagination';
+import { registerRefetcher } from '../realtime';
 import { useAuth } from '../../auth/AuthContext';
 
 function ModalPortal({ children }: { children: ReactNode }) {
@@ -18,7 +19,7 @@ function ModalPortal({ children }: { children: ReactNode }) {
   return createPortal(children, document.body);
 }
 
-type LabStatus = 'kutilmoqda' | 'jarayonda' | 'tayyor' | 'bekor';
+type LabStatus = 'boshlash' | 'kutilmoqda' | 'jarayonda' | 'tayyor' | 'bekor';
 
 type LabTest = {
   id: string;
@@ -26,6 +27,7 @@ type LabTest = {
   patientId: string;        // UUID — asosiy identifikator
   patientJshshir?: string; // qo'shimcha identifikator
   patientName: string;      // ko'rsatish uchun
+  queueId?: string;         // navbat yozuvi (kabinetga chaqirilgan bemor) bilan bog'lanish
   doctorId?: string;
   doctorName?: string;
   templateId: string;
@@ -330,6 +332,7 @@ function labFromRow(row: any): LabTest {
     patientId: row.patientId ?? '',
     patientJshshir: row.patientJshshir ?? extra.patientJshshir,
     patientName: extra.patientName ?? row.patientId ?? '',
+    queueId: extra.queueId,
     doctorId: extra.doctorId,
     doctorName: extra.doctorName,
     templateId: extra.templateId ?? '',
@@ -351,7 +354,7 @@ function labFromRow(row: any): LabTest {
 function labToRowBody(t: Partial<LabTest> & { id?: string }) {
   const {
     id, patientName, testType, status, docDate, labDoctor,
-    patientId, patientJshshir, doctorId, doctorName, templateId, priority, docNumber,
+    patientId, patientJshshir, queueId, doctorId, doctorName, templateId, priority, docNumber,
     patientBirth, patientAddress, sampleDate, laborant, results, resultNote, readyAt,
   } = t;
   // UUID bo'lsa UUID, aks holda ism — eski yozuvlar uchun fallback
@@ -365,7 +368,7 @@ function labToRowBody(t: Partial<LabTest> & { id?: string }) {
     ...(docDate !== undefined ? { date: docDate } : {}),
     ...(labDoctor !== undefined ? { doctorId: labDoctor } : {}),
     result: JSON.stringify({
-      patientName, patientJshshir,
+      patientName, patientJshshir, queueId,
       doctorId, doctorName, templateId, priority, docNumber,
       patientBirth, patientAddress, sampleDate, laborant, results, resultNote, readyAt,
     }),
@@ -392,6 +395,9 @@ function useTests() {
   useEffect(() => { hydrateTests(); }, []);
   return useSyncExternalStore(subTests, () => testsState, () => testsState);
 }
+
+// Real-time: boshqa rol/sessiya lab yozuvini o'zgartirsa yoki yangi auto-yozuv qo'shilsa — qayta yuklaymiz.
+registerRefetcher(() => { labHydrated = false; hydrateTests().catch(() => {}); });
 
 async function addTest(t: Omit<LabTest, 'id' | 'createdAt' | 'status'>) {
   const body = labToRowBody({ ...t, status: 'kutilmoqda', docDate: t.docDate ?? new Date().toISOString().slice(0, 10) } as any);
@@ -457,18 +463,22 @@ function todayStr() {
 }
 
 const statusLabel: Record<LabStatus, string> = {
-  kutilmoqda: 'Kutilmoqda', jarayonda: 'Jarayonda', tayyor: 'Tayyor', bekor: 'Bekor',
+  boshlash: 'Boshlash', kutilmoqda: 'Kutilmoqda', jarayonda: 'Jarayonda', tayyor: 'Tayyor', bekor: 'Bekor',
 };
 const statusChip: Record<LabStatus, string> = {
-  kutilmoqda: 'chip-wait', jarayonda: 'chip-wait', tayyor: 'chip-ok', bekor: 'chip-danger',
+  boshlash: 'chip-wait', kutilmoqda: 'chip-wait', jarayonda: 'chip-wait', tayyor: 'chip-ok', bekor: 'chip-danger',
 };
 
 export function AdminLaboratory() {
-  // Shifokor faqat KO'RISH imkoniyatiga ega — yozish laborant va admin uchun
+  // Boshqarish (natija kiritish, tahrir, o'chirish) — faqat admin va laborant.
+  // Shifokor/stomatolog va boshqalar — faqat ko'rish (statuslarni ko'ra oladi).
   const auth = useAuth();
-  const readOnly = auth.user?.role === 'shifokor';
+  const role = auth.user?.role;
+  const canManage = role === 'admin' || role === 'laborant';
+  const readOnly = !canManage;
 
   const tests = useTests();
+  const queue = useQueue();
   const patients = usePatients().filter((p) => !p.archived);
   const allEmployees = useEmployees().filter((e) => !e.archived);
   const employees = allEmployees.filter((e) => e.category === 'medical');
@@ -479,9 +489,26 @@ export function AdminLaboratory() {
     (e) => /laborant/i.test(e.position ?? '') || /laborant/i.test(e.specialty ?? '')
   );
 
+  // Laborant qabuliga yozilgan va KABINETGA chaqirilgan bemorlar — Lab sahifasida
+  // avtomatik "Boshlash" holatida paydo bo'ladi (navbatdan derive qilinadi).
+  // Natija kiritilgach, tayyor yozuv yaratiladi va bu qator yo'qoladi (queueId bo'yicha).
+  const laborantNames = useMemo(
+    () => new Set(allEmployees.filter((e) => e.role === 'laborant').map((e) => e.fullName)),
+    [allEmployees],
+  );
+  const pendingFromQueue = useMemo(() => {
+    const doneQueueIds = new Set(tests.map((t) => t.queueId).filter(Boolean));
+    return queue.filter((q) =>
+      q.status === 'kabinetda' &&
+      laborantNames.has(q.doctor ?? '') &&
+      !doneQueueIds.has(q.id) &&
+      (role === 'admin' || q.doctor === auth.user?.fullName),
+    );
+  }, [queue, tests, laborantNames, role, auth.user]);
+
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<LabStatus | 'all'>('all');
-  const [picker, setPicker] = useState(false);
+  const [picker, setPicker] = useState<null | { patientId?: string; patientName?: string; queueId?: string }>(null);
   const [previewTpl, setPreviewTpl] = useState<LabTemplate | null>(null);
   const [editing, setEditing] = useState<LabTest | null>(null);
   const [viewing, setViewing] = useState<LabTest | null>(null);
@@ -502,11 +529,11 @@ export function AdminLaboratory() {
   const pg = usePagination(filtered, [query, filter, filtered.length]);
 
   const stats = useMemo(() => ({
-    pending: tests.filter((t) => t.status === 'kutilmoqda').length,
+    pending: tests.filter((t) => t.status === 'kutilmoqda').length + pendingFromQueue.length,
     progress: tests.filter((t) => t.status === 'jarayonda').length,
     ready: tests.filter((t) => t.status === 'tayyor').length,
-    total: tests.length,
-  }), [tests]);
+    total: tests.length + pendingFromQueue.length,
+  }), [tests, pendingFromQueue]);
 
   return (
     <div className="admin-page">
@@ -521,7 +548,7 @@ export function AdminLaboratory() {
         </div>
         {!readOnly && (
           <div className="admin-page-actions">
-            <button className="admin-btn admin-btn-primary" onClick={() => setPicker(true)}>
+            <button className="admin-btn admin-btn-primary" onClick={() => setPicker({})}>
               + Yangi tahlil
             </button>
           </div>
@@ -532,8 +559,8 @@ export function AdminLaboratory() {
         <div className="admin-stat-card">
           <div className="admin-stat-icon"><Clock size={18} /></div>
           <div className="admin-stat-copy">
-            <small>Kutilmoqda</small><strong>{stats.pending} ta</strong>
-            <span className="admin-stat-trend trend-up">yangi</span>
+            <small>Boshlash</small><strong>{stats.pending} ta</strong>
+            <span className="admin-stat-trend trend-up">navbatda</span>
           </div>
         </div>
         <div className="admin-stat-card">
@@ -581,6 +608,7 @@ export function AdminLaboratory() {
               style={{ width: 'auto' }}
             >
               <option value="all">Barcha statuslar</option>
+              <option value="boshlash">Boshlash</option>
               <option value="kutilmoqda">Kutilmoqda</option>
               <option value="jarayonda">Jarayonda</option>
               <option value="tayyor">Tayyor</option>
@@ -599,7 +627,27 @@ export function AdminLaboratory() {
               </tr>
             </thead>
             <tbody>
-              {filtered.length === 0 && (
+              {/* Navbatdan avtomatik — kabinetga chaqirilgan laborant bemorlari (Boshlash) */}
+              {(filter === 'all' || filter === 'boshlash') && pendingFromQueue.map((q) => (
+                <tr key={'pq-' + q.id} style={{ background: '#fffbeb' }}>
+                  <td className="admin-cell-muted">{fmtDate(q.addedAt)}</td>
+                  <td><strong>{q.patient}</strong></td>
+                  <td className="admin-cell-muted">Tahlil tanlanmagan</td>
+                  <td className="admin-cell-muted">—</td>
+                  <td>{q.doctor}</td>
+                  <td><span className="admin-cell-muted">Oddiy</span></td>
+                  <td><span className="admin-chip chip-wait">Boshlash</span></td>
+                  <td>
+                    {canManage ? (
+                      <button className="admin-btn admin-btn-primary" style={{ padding: '4px 8px', fontSize: 12 }}
+                        onClick={() => setPicker({ patientId: q.patientId, patientName: q.patient, queueId: q.id })}>
+                        <FileText size={12} style={{ marginRight: 4 }} />Natija kiritish
+                      </button>
+                    ) : <span className="admin-cell-muted">kutilmoqda</span>}
+                  </td>
+                </tr>
+              ))}
+              {filtered.length === 0 && pendingFromQueue.length === 0 && (
                 <tr><td colSpan={8} className="admin-cell-muted" style={{ textAlign: 'center', padding: 24 }}>
                   Tahlillar yoʻq — "Yangi tahlil" tugmasini bosing.
                 </td></tr>
@@ -675,7 +723,10 @@ export function AdminLaboratory() {
 
       {picker && (
         <DocPickerModal
-          onClose={() => setPicker(false)}
+          initialPatientId={picker.patientId}
+          initialPatientName={picker.patientName}
+          queueId={picker.queueId}
+          onClose={() => setPicker(null)}
           onPreview={(tpl) => setPreviewTpl(tpl)}
           patients={patients}
           employees={employees}
@@ -683,11 +734,11 @@ export function AdminLaboratory() {
           laborants={laborants}
           onCreate={(payload) => {
             createReadyTest(payload);
-            setPicker(false);
+            setPicker(null);
           }}
           onDraft={(payload) => {
             addTest(payload);
-            setPicker(false);
+            setPicker(null);
           }}
         />
       )}
@@ -722,6 +773,7 @@ type NewTestPayload = Omit<LabTest, 'id' | 'createdAt' | 'status' | 'readyAt'>;
 
 function DocPickerModal({
   onClose, onPreview, onCreate, onDraft, patients, employees, labDoctors, laborants,
+  initialPatientId, initialPatientName, queueId,
 }: {
   onClose: () => void;
   onPreview: (tpl: LabTemplate) => void;
@@ -731,6 +783,9 @@ function DocPickerModal({
   employees: ReturnType<typeof useEmployees>;
   labDoctors: ReturnType<typeof useEmployees>;
   laborants: ReturnType<typeof useEmployees>;
+  initialPatientId?: string;
+  initialPatientName?: string;
+  queueId?: string;
 }) {
   const [tpl, setTpl] = useState<LabTemplate | null>(null);
 
@@ -744,6 +799,9 @@ function DocPickerModal({
         employees={employees}
         labDoctors={labDoctors}
         laborants={laborants}
+        initialPatientId={initialPatientId}
+        initialPatientName={initialPatientName}
+        queueId={queueId}
         onBack={back}
         onClose={onClose}
         onCreate={onCreate}
@@ -834,6 +892,7 @@ function DocPickerModal({
 /* ---------- Inline editor shown in the same modal after picking ---------- */
 function DocInlineEditor({
   tpl, patients, employees, labDoctors, laborants, onBack, onClose, onCreate, onDraft,
+  initialPatientId, initialPatientName, queueId,
 }: {
   tpl: LabTemplate;
   patients: ReturnType<typeof usePatients>;
@@ -844,15 +903,18 @@ function DocInlineEditor({
   onClose: () => void;
   onCreate: (payload: NewTestPayload) => void;
   onDraft: (payload: NewTestPayload) => void;
+  initialPatientId?: string;
+  initialPatientName?: string;
+  queueId?: string;
 }) {
-  const [patientId, setPatientId] = useState('');
+  const [patientId, setPatientId] = useState(initialPatientId ?? '');
   const [patientQuery, setPatientQuery] = useState('');
   const [doctorId, setDoctorId] = useState('');
   const [priority, setPriority] = useState<'oddiy' | 'shoshilinch'>('oddiy');
 
   const [docNumber, setDocNumber] = useState('');
   const [docDate, setDocDate] = useState(todayStr());
-  const [patientName, setPatientName] = useState('');
+  const [patientName, setPatientName] = useState(initialPatientName ?? '');
   const [patientBirth, setPatientBirth] = useState('');
   const [patientAddress, setPatientAddress] = useState('');
   const [sampleDate, setSampleDate] = useState(todayStr());
@@ -888,6 +950,7 @@ function DocInlineEditor({
       patientId: patientId || `walkin_${Date.now()}`,
       patientJshshir: jshshir,
       patientName: chosenName,
+      queueId,
       doctorId: doc?.id,
       doctorName: doc?.fullName,
       templateId: tpl.id,

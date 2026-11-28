@@ -7,11 +7,22 @@ import {
   settingsTable,
   auditLogsTable,
   apiKeysTable,
+  serverExpensesTable,
   db,
 } from "@workspace/db";
 import { crudRouter } from "../lib/crud";
 
 const router: IRouter = Router();
+
+// --- Server xarajatlari (admin sozlamalar) ---
+router.use(crudRouter({
+  path: "/server-expenses",
+  table: serverExpensesTable,
+  // date — avtomatik (kiritilgan kun), agar body bermasa.
+  defaults: () => ({ createdAt: Date.now(), date: new Date().toISOString().slice(0, 10) }),
+  idColumn: serverExpensesTable.id,
+  orderBy: serverExpensesTable.createdAt,
+}));
 
 function hashPassword(password: string): string {
   const salt = randomBytes(16).toString("hex");

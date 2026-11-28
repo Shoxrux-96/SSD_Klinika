@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Edit, Eye, Plus, Search } from 'lucide-react';
-import { useTreatments, type Treatment } from '../clinicalData';
-import { TreatmentWizard } from './TreatmentWizard';
+import { useTreatments, treatmentGrandTotal, type Treatment } from '../clinicalData';
+import { useTechProducts } from '../techStore';
 import { Form003View } from './Form003View';
+import { StationaryTreatments } from './StationaryTreatments';
+import { useAuth } from '../../auth/AuthContext';
 
 const PAGE_SIZES = [15, 30, 50];
 
@@ -13,14 +16,21 @@ function formatSom(n?: number): string {
 
 export function AdminTreatments() {
   const treatments = useTreatments();
+  const techProducts = useTechProducts();
+  const techSaleByName = useMemo(() => new Map(techProducts.map((p) => [p.name, p.salePrice])), [techProducts]);
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  // Admin barcha davolashlarni ko'radi; boshqa rol (shifokor) — faqat o'ziniki
+  const onlyMine = user?.role !== 'admin';
+  const myName = user?.fullName ?? '';
   const [q, setQ] = useState('');
   const [serviceFilter, setServiceFilter] = useState('all');
   const [doctorFilter, setDoctorFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
   const [pageSize, setPageSize] = useState<number>(15);
   const [page, setPage] = useState(1);
-  const [wizardOpen, setWizardOpen] = useState(false);
-  const [editing, setEditing] = useState<Treatment | null>(null);
   const [viewing, setViewing] = useState<Treatment | null>(null);
+  const [tab, setTab] = useState<'ambulator' | 'statsionar'>('ambulator');
 
   const services = useMemo(() => {
     const set = new Set<string>();
@@ -37,15 +47,17 @@ export function AdminTreatments() {
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return treatments.filter((t) => {
+      if (onlyMine && t.doctor !== myName) return false;
       if (needle && !t.patient.toLowerCase().includes(needle)) return false;
       if (serviceFilter !== 'all' && t.service !== serviceFilter) return false;
       if (doctorFilter !== 'all' && t.doctor !== doctorFilter) return false;
+      if (statusFilter !== 'all' && t.status !== statusFilter) return false;
       return true;
     });
-  }, [treatments, q, serviceFilter, doctorFilter]);
+  }, [treatments, q, serviceFilter, doctorFilter, statusFilter, onlyMine, myName]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
-  useEffect(() => { setPage(1); }, [q, serviceFilter, doctorFilter, pageSize]);
+  useEffect(() => { setPage(1); }, [q, serviceFilter, doctorFilter, statusFilter, pageSize]);
   useEffect(() => { if (page > totalPages) setPage(totalPages); }, [page, totalPages]);
   const start = (page - 1) * pageSize;
   const pageRows = filtered.slice(start, start + pageSize);
@@ -59,11 +71,21 @@ export function AdminTreatments() {
           <h1>Davolash tarixi</h1>
           <p>Barcha davolash kartalari, tashxislar va kuzatuvdagi bemorlar.</p>
         </div>
-        <div className="admin-page-actions">
-          <button className="admin-btn admin-btn-primary" onClick={() => setWizardOpen(true)}><Plus size={15} /> Yangi davolash</button>
-        </div>
+        {tab === 'ambulator' && (
+          <div className="admin-page-actions">
+            <button className="admin-btn admin-btn-primary" onClick={() => navigate('/admin/treatments/new')}><Plus size={15} /> Yangi davolash</button>
+          </div>
+        )}
       </div>
 
+      <div className="patients-tabs" style={{ marginBottom: 14 }}>
+        <button className={tab === 'ambulator' ? 'active' : ''} onClick={() => setTab('ambulator')}>Ambulator</button>
+        <button className={tab === 'statsionar' ? 'active' : ''} onClick={() => setTab('statsionar')}>Statsionar (yotib davolanish)</button>
+      </div>
+
+      {tab === 'statsionar' ? (
+        <section className="admin-card"><StationaryTreatments onlyDoctor={onlyMine ? myName : undefined} /></section>
+      ) : (
       <section className="admin-card">
         <div className="tr-toolbar">
           <div className="tr-search">
@@ -82,11 +104,22 @@ export function AdminTreatments() {
               {services.map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
           </div>
+          {!onlyMine && (
+            <div className="tr-filter">
+              <label>Shifokor:</label>
+              <select value={doctorFilter} onChange={(e) => setDoctorFilter(e.target.value)}>
+                <option value="all">Barchasi</option>
+                {doctors.map((d) => <option key={d} value={d}>{d}</option>)}
+              </select>
+            </div>
+          )}
           <div className="tr-filter">
-            <label>Shifokor:</label>
-            <select value={doctorFilter} onChange={(e) => setDoctorFilter(e.target.value)}>
+            <label>Holat:</label>
+            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
               <option value="all">Barchasi</option>
-              {doctors.map((d) => <option key={d} value={d}>{d}</option>)}
+              <option value="rejalashtirildi">Rejalashtirildi</option>
+              <option value="davolanmoqda">Davolanmoqda</option>
+              <option value="yakunlandi">Yakunlandi</option>
             </select>
           </div>
           <div className="tr-count">
@@ -120,10 +153,10 @@ export function AdminTreatments() {
                   <td>{t.service ?? t.diagnosis}</td>
                   <td className="admin-cell-muted">{t.doctor}</td>
                   <td>{t.date}</td>
-                  <td className="admin-cell-right"><strong>{formatSom(t.amount)}</strong></td>
+                  <td className="admin-cell-right"><strong>{formatSom(treatmentGrandTotal(t, techSaleByName))}</strong></td>
                   <td><span className={`admin-chip chip-${t.status === 'yakunlandi' ? 'ok' : t.status === 'davolanmoqda' ? 'wait' : 'muted'}`}>{t.status}</span></td>
                   <td className="admin-cell-right">
-                    <button className="admin-icon-btn sm" aria-label="Ko'rish" title="003 forma ko'rinishida" onClick={() => setViewing(t)}><Eye size={14} /></button>
+                    <button className="admin-icon-btn sm" aria-label="Ko'rish" title="Tibbiy karta" onClick={() => setViewing(t)}><Eye size={14} /></button>
                     {(() => {
                       // 1 kunlik grace: yakunlangan bo'lsa ham, davolash sanasi bugun yoki
                       // kecha bo'lsa — tahrir imkoni saqlanadi. Keyin bloklanadi.
@@ -138,7 +171,7 @@ export function AdminTreatments() {
                           aria-label="Tahrirlash"
                           title={locked ? "Yakunlanganidan 1 kundan ko'p o'tgan — tahrir yopiq" : "Tahrirlash"}
                           disabled={locked}
-                          onClick={() => setEditing(t)}
+                          onClick={() => navigate(`/admin/treatments/new?id=${t.id}`)}
                         ><Edit size={14} /></button>
                       );
                     })()}
@@ -189,8 +222,7 @@ export function AdminTreatments() {
           </div>
         </div>
       </section>
-      {wizardOpen && <TreatmentWizard onClose={() => setWizardOpen(false)} />}
-      {editing && <TreatmentWizard existing={editing} onClose={() => setEditing(null)} />}
+      )}
       {viewing && <Form003View treatment={viewing} onClose={() => setViewing(null)} />}
     </div>
   );

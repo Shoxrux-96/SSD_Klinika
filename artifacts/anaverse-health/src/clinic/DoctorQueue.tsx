@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
-import { Clock3, Monitor, UserCheck, X, SkipForward, Bell } from 'lucide-react';
+import { Clock3, DoorOpen, LogIn, MapPin, Monitor, UserCheck, X, Bell } from 'lucide-react';
 import { removeFromQueue, setQueueStatus, useQueue } from '../admin/store';
 import { usePagination, TablePagination } from '../admin/components/TablePagination';
 import { TvScreen } from '../admin/components/TvScreen';
 import { useAuth } from '../auth/AuthContext';
+import { useQueueRooms, setQueueRoom, roomLabel } from './queueRooms';
 
 function waitLabel(ms: number) {
   const min = Math.max(0, Math.round((Date.now() - ms) / 60000));
@@ -23,9 +24,14 @@ export function DoctorQueue() {
     [all, user],
   );
   const [tvOpen, setTvOpen] = useState(false);
+  const docKey = user?.fullName ?? '';
+  const rooms = useQueueRooms();
+  const myRoom = rooms[docKey];
+  const myRoomLabel = roomLabel(myRoom);
   const pg = usePagination(mine, [mine.length]);
 
   const inRoomList = mine.filter((q) => q.status === 'kabinetda');
+  const inRoomFirst = inRoomList[0];
   const waitList = mine.filter((q) => q.status === 'navbatda');
   const inRoom = inRoomList.length;
   const waiting = waitList.length;
@@ -46,15 +52,26 @@ export function DoctorQueue() {
           <p>Faqat sizga yozilgan bemorlar. Qabul qilish → TV ekranda ko‘rinadi.</p>
         </div>
         <div className="admin-page-actions">
-          <button
-            className="admin-btn admin-btn-primary dq-call-btn"
-            disabled={!nextWaiting || inRoom > 0}
-            title={inRoom > 0 ? 'Avval kabinetdagi bemor ishini yakunlang' : nextWaiting ? `Chaqirish: ${nextWaiting.patient}` : 'Navbatda bemor yo‘q'}
-            onClick={callNext}
-          >
-            <Bell size={15} /> Keyingini chaqirish
-            {nextWaiting && <span className="dq-call-sub">· {nextWaiting.patient}</span>}
-          </button>
+          {inRoom > 0 ? (
+            <button
+              className="admin-btn admin-btn-primary dq-call-btn dq-entered-btn"
+              title={`Kirildi: ${inRoomFirst?.patient ?? ''} — navbatdan o'chadi`}
+              onClick={() => removeFromQueue(inRoomFirst.id)}
+            >
+              <LogIn size={15} /> Kirildi
+              {inRoomFirst && <span className="dq-call-sub">· {inRoomFirst.patient}</span>}
+            </button>
+          ) : (
+            <button
+              className="admin-btn admin-btn-primary dq-call-btn"
+              disabled={!nextWaiting}
+              title={nextWaiting ? `Chaqirish: ${nextWaiting.patient}` : 'Navbatda bemor yo‘q'}
+              onClick={callNext}
+            >
+              <Bell size={15} /> Keyingini chaqirish
+              {nextWaiting && <span className="dq-call-sub">· {nextWaiting.patient}</span>}
+            </button>
+          )}
           <button className="admin-btn admin-btn-ghost" onClick={() => setTvOpen(true)}>
             <Monitor size={15} /> TV ekran
           </button>
@@ -70,44 +87,47 @@ export function DoctorQueue() {
       </div>
 
       <section className="admin-card">
-        <div className="admin-card-head">
+        <div className="admin-card-head dq-card-head">
           <div><h2>Navbat</h2><small>Qabulga «Keldi» bosilgach bu yerga keladi</small></div>
+          <div className="dq-room-config" title="Bemorlar sizning xonangizni topishi uchun">
+            <MapPin size={14} />
+            <span>Mening xonam:</span>
+            <input className="admin-input" style={{ width: 70 }} placeholder="Qavat" value={myRoom?.floor ?? ''}
+              onChange={(e) => setQueueRoom(docKey, { floor: e.target.value, room: myRoom?.room ?? '' })} />
+            <input className="admin-input" style={{ width: 70 }} placeholder="Xona" value={myRoom?.room ?? ''}
+              onChange={(e) => setQueueRoom(docKey, { floor: myRoom?.floor ?? '', room: e.target.value })} />
+          </div>
         </div>
         <div className="admin-table-wrap">
           <table className="admin-table">
             <thead>
-              <tr><th>№</th><th>Bemor</th><th>Xizmat</th><th>Kutish</th><th>Holat</th><th className="admin-cell-right">Amallar</th></tr>
+              <tr><th>№</th><th>Bemor</th><th>Xizmat</th><th>Xona</th><th>Kutish</th><th>Holat</th><th className="admin-cell-right">Amallar</th></tr>
             </thead>
             <tbody>
               {mine.length === 0 && (
-                <tr><td colSpan={6} className="admin-cell-muted" style={{ textAlign: 'center', padding: 24 }}>Sizning navbatingizda bemor yo‘q</td></tr>
+                <tr><td colSpan={7} className="admin-cell-muted" style={{ textAlign: 'center', padding: 24 }}>Sizning navbatingizda bemor yo‘q</td></tr>
               )}
               {pg.pageRows.map((q) => (
                 <tr key={q.id}>
                   <td className="admin-cell-time">{q.number}</td>
                   <td><strong>{q.patient}</strong></td>
                   <td>{q.service}</td>
+                  <td>{myRoomLabel ? <span className="dq-room-badge">{myRoomLabel}</span> : <span className="admin-cell-muted">—</span>}</td>
                   <td className="admin-cell-muted">{waitLabel(q.addedAt)}</td>
                   <td>{statusChip(q.status)}</td>
                   <td className="admin-cell-right">
                     <div className="queue-actions">
-                      <button className="admin-icon-btn sm ok" title="Chaqirish — kabinetga qabul qilish"
-                        onClick={() => setQueueStatus(q.id, 'kabinetda')}
-                        disabled={q.status === 'kabinetda'}>
-                        <UserCheck size={14} />
-                      </button>
-                      <button
-                        className="admin-icon-btn sm warn"
-                        title="Bemor kelmadi — navbatini o'tkazib yuborish"
-                        onClick={() => {
-                          if (confirm(`"${q.patient}" bemori navbati o'tkazilsinmi?`)) {
-                            setQueueStatus(q.id, 'tugatildi');
-                          }
-                        }}
-                        disabled={q.status === 'tugatildi'}
-                      >
-                        <SkipForward size={14} />
-                      </button>
+                      {q.status === 'navbatda' ? (
+                        <button className="admin-icon-btn sm ok" title="Chaqirish — kabinetga qabul qilish"
+                          onClick={() => setQueueStatus(q.id, 'kabinetda')}>
+                          <UserCheck size={14} />
+                        </button>
+                      ) : (
+                        <button className="admin-icon-btn sm dq-entered" title="Kirildi — navbatdan o'chadi"
+                          onClick={() => removeFromQueue(q.id)}>
+                          <DoorOpen size={14} />
+                        </button>
+                      )}
                       <button className="admin-icon-btn sm danger" title="O‘chirish" onClick={() => removeFromQueue(q.id)}><X size={14} /></button>
                     </div>
                   </td>

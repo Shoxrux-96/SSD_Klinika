@@ -8,7 +8,7 @@ import { db, auditLogsTable } from "@workspace/db";
 // Ruxsat berilmagan kombinatsiya → 403 Forbidden.
 // `admin` rolli hamma narsani qila oladi (asosiy super-user).
 
-export type Role = "admin" | "shifokor" | "laborant" | "registrator" | "kassir" | "buxgalter" | "oddiy";
+export type Role = "admin" | "shifokor" | "laborant" | "registrator" | "kassir" | "hamshira" | "texnik" | "hodim" | "stomatolog";
 
 type Methods = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -24,14 +24,16 @@ type Rule = {
 // --- Rol guruhlari (nomlangan) ---
 // Har bir guruh ma'noga ega — RBAC qoidalari oson o'qiladi va mos ravishda tozalanadi.
 const ADMIN_ONLY: Role[] = ["admin"];
-const ALL_STAFF: Role[] = ["admin", "shifokor", "laborant", "registrator", "kassir", "buxgalter"];
-const CLINIC_STAFF: Role[] = ["admin", "shifokor", "laborant"];            // tibbiy jamoa
+const ALL_STAFF: Role[] = ["admin", "shifokor", "laborant", "registrator", "kassir", "hamshira"];
+const CLINIC_STAFF: Role[] = ["admin", "shifokor", "laborant", "hamshira"]; // tibbiy jamoa
 const FRONT_DESK: Role[] = ["admin", "registrator"];                       // qabulxona
-const FINANCE: Role[] = ["admin", "kassir", "buxgalter"];                  // moliya
-const FINANCE_PLUS_REG: Role[] = ["admin", "kassir", "buxgalter", "registrator"]; // kassa + qabulxona
+const FINANCE: Role[] = ["admin", "kassir"];                               // moliya (kassir — yagona to'liq moliya roli)
+const FINANCE_PLUS_REG: Role[] = ["admin", "kassir", "registrator"];       // kassa + qabulxona
 const DOCTOR_WRITE: Role[] = ["admin", "shifokor"];                        // davolash yozish
 const LAB_WRITE: Role[] = ["admin", "laborant"];                           // lab natija yozish
 const REGISTRAR_PLUS_DOCTOR: Role[] = ["admin", "registrator", "shifokor"]; // qabul boshqarish
+// Hamshira ishlari nazorati: hamshira o'zi kiritadi, admin va registrator nazorat qiladi.
+const NURSE_OVERSIGHT: Role[] = ["admin", "registrator", "hamshira"];
 
 const RULES: Rule[] = [
   // --- Tizim boshqaruvi (faqat admin) ---
@@ -39,23 +41,34 @@ const RULES: Rule[] = [
   { path: "/api-keys",    roles: ADMIN_ONLY },
   { path: "/roles",       roles: ADMIN_ONLY },
   { path: "/audit-logs",  roles: ADMIN_ONLY },
+  { path: "/server-expenses", roles: ADMIN_ONLY },
   { path: "/settings", methods: ["GET"], roles: ALL_STAFF },
-  { path: "/settings", methods: ["PUT", "PATCH", "DELETE", "POST"], roles: ADMIN_ONLY },
+  // Navbat xona sozlamasi — barcha tibbiy/xizmat xodimlari yozadi (o'z xonasi)
+  { path: "/settings/queue-rooms", methods: ["GET"], roles: [...ALL_STAFF, "texnik"] },
+  { path: "/settings/queue-rooms", methods: ["PUT", "PATCH"], roles: ALL_STAFF },
+  // Tizim sozlamalarini o'zgartirish — admin va registrator (admin qo'shimcha ruxsat bergan).
+  { path: "/settings", methods: ["PUT", "PATCH", "DELETE", "POST"], roles: ["admin", "registrator"] },
 
   // --- Hodimlar ---
-  { path: "/employees", methods: ["GET"], roles: ALL_STAFF },
-  { path: "/employees", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ADMIN_ONLY },
+  { path: "/employees", methods: ["GET"], roles: [...ALL_STAFF, "texnik"] },
+  // Hodim qo'shish/tahrirlash — admin va registrator (admin qo'shimcha ruxsat bergan).
+  { path: "/employees", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ["admin", "registrator"] },
 
   // --- Bemorlar (hamma o'qiydi; registrator/shifokor yozadi; faqat admin o'chiradi) ---
   { path: "/patients", methods: ["GET"], roles: ALL_STAFF },
-  { path: "/patients", methods: ["POST", "PUT", "PATCH"], roles: REGISTRAR_PLUS_DOCTOR },
+  // Yaratish — faqat admin, registrator, kassir.
+  { path: "/patients", methods: ["POST"], roles: FINANCE_PLUS_REG },
+  // Tahrirlash — barcha xodimlar (ko'rish va tahrirlash hamma uchun ochiq).
+  { path: "/patients", methods: ["PUT", "PATCH"], roles: ALL_STAFF },
   { path: "/patients", methods: ["DELETE"], roles: ADMIN_ONLY },
 
   // --- Qabul va navbat ---
   { path: "/appointments", methods: ["GET"], roles: ALL_STAFF },
   { path: "/appointments", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: REGISTRAR_PLUS_DOCTOR },
   { path: "/queue",        methods: ["GET"], roles: ALL_STAFF },
-  { path: "/queue",        methods: ["POST", "PUT", "PATCH", "DELETE"], roles: REGISTRAR_PLUS_DOCTOR },
+  // Navbatni admin, registrator, shifokor(+stomatolog) VA laborant boshqaradi —
+  // laborantga ham qabul yoziladi (lab bemorlari), u o'z navbatini chaqiradi.
+  { path: "/queue",        methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ["admin", "registrator", "shifokor", "laborant"] },
 
   // --- Xizmatlar katalogi (hamma o'qiydi; faqat admin yozadi) ---
   { path: "/services",          methods: ["GET"], roles: ALL_STAFF },
@@ -69,6 +82,9 @@ const RULES: Rule[] = [
   { path: "/treatments", methods: ["GET"], roles: ALL_STAFF },
   { path: "/treatments", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: DOCTOR_WRITE },
 
+  { path: "/stationary", methods: ["GET"], roles: ALL_STAFF },
+  { path: "/stationary", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: DOCTOR_WRITE },
+
   { path: "/prescriptions", methods: ["GET"], roles: ALL_STAFF },
   { path: "/prescriptions", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: DOCTOR_WRITE },
 
@@ -78,12 +94,19 @@ const RULES: Rule[] = [
 
   // Tish xaritasi — ko'rish hamma, yozish shifokor
 
-  // --- Moliya (kassir va buxgalter — bir xil to'liq huquqlar; registrator kassada ishlaydi) ---
-  { path: "/transactions", roles: FINANCE_PLUS_REG },
+  // --- Moliya (kassir — yagona to'liq moliya roli; registrator kassada ishlaydi) ---
+  // To'lov tarixini shifokor ham o'qiydi (bemor sahifasidagi "To'lovlar" tabi uchun) — faqat GET.
+  { path: "/transactions", methods: ["GET"], roles: FINANCE_PLUS_REG },
+  { path: "/transactions", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: FINANCE_PLUS_REG },
+  // Har bir xodim o'z oyligini ko'ra oladi (crud'dan oldin, aniqroq prefiks).
+  { path: "/payrolls/me",  methods: ["GET"], roles: [...ALL_STAFF, "texnik"] },
+  { path: "/my-earnings", methods: ["GET"], roles: ["shifokor", "laborant", "registrator", "kassir", "texnik", "hamshira"], },
   { path: "/payrolls",     methods: ["GET"], roles: [...FINANCE_PLUS_REG] },
   { path: "/payrolls",     methods: ["POST", "PUT", "PATCH", "DELETE"], roles: FINANCE },
   { path: "/finance",      roles: FINANCE_PLUS_REG },
-  { path: "/debts",        roles: FINANCE_PLUS_REG },
+  // Qarzlarni shifokor o'qiydi (bemor sahifasi), yozish — moliya/registrator.
+  { path: "/debts",        methods: ["GET"], roles: FINANCE_PLUS_REG },
+  { path: "/debts",        methods: ["POST", "PUT", "PATCH", "DELETE"], roles: FINANCE_PLUS_REG },
   // Promo kodlar — barcha hodim ko'ra oladi, kassa va registrator yozadi
   { path: "/promo-codes",  methods: ["GET"], roles: ALL_STAFF },
   { path: "/promo-codes",  methods: ["POST", "PUT", "PATCH", "DELETE"], roles: FINANCE_PLUS_REG },
@@ -98,18 +121,33 @@ const RULES: Rule[] = [
   { path: "/call-logs",  methods: ["POST", "PUT", "PATCH", "DELETE"], roles: FRONT_DESK },
 
   // --- Inventar (texnik mahsulotlar va buyurtmalar) ---
-  { path: "/tech-products", methods: ["GET"], roles: ["admin", "shifokor", "kassir", "buxgalter"] },
+  { path: "/tech-products", methods: ["GET"], roles: ["admin", "shifokor", "kassir", "texnik", "registrator", "hamshira"] },
   { path: "/tech-products", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ADMIN_ONLY },
-  { path: "/tech-orders",   methods: ["GET"], roles: ["admin", "shifokor", "kassir", "buxgalter"] },
+  { path: "/tech-orders",   methods: ["GET"], roles: ["admin", "shifokor", "kassir"] },
   { path: "/tech-orders",   methods: ["POST", "PUT", "PATCH", "DELETE"], roles: DOCTOR_WRITE },
+  { path: "/tech-jobs",     methods: ["GET"], roles: ["admin", "shifokor", "kassir", "texnik"] },
+  { path: "/tech-jobs",     methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ADMIN_ONLY },
+
+  // --- Hamshira xizmatlari katalogi — admin yaratadi/narxlaydi; hamshira va registrator ko'radi.
+  { path: "/nurse-services", methods: ["GET"], roles: ["admin", "hamshira", "registrator", "kassir"] },
+  { path: "/nurse-services", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ADMIN_ONLY },
+  // --- Hamshira ishlari jurnali — hamshira o'zi kiritadi; admin/registrator nazorat qiladi.
+  { path: "/nurse-jobs",    methods: ["GET"], roles: NURSE_OVERSIGHT },
+  { path: "/nurse-jobs",    methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ["admin", "hamshira"] },
+
+  // --- Tish kartasi: hamma ko'radi; yozish — admin, shifokor (stomatolog), texnik ---
+  { path: "/dental-chart", methods: ["GET"], roles: [...ALL_STAFF, "texnik"] },
+  { path: "/dental-chart", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ["admin", "shifokor", "texnik"] },
 
   // --- Davomat: barcha hodim ko'radi, faqat admin va registrator yozadi/o'chiradi ---
-  { path: "/attendance", methods: ["GET"], roles: ALL_STAFF },
-  { path: "/attendance", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: FRONT_DESK },
+  // Texnik ham o'z davomatini ko'radi (faqat o'zinikini).
+  { path: "/attendance", methods: ["GET"], roles: [...ALL_STAFF, "texnik"] },
+  { path: "/attendance", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ["admin", "registrator", "kassir"] },
 ];
 
 // Autentifikatsiya talab qilinmaydigan path'lar (auth.ts'da batafsil belgilangan).
-const PUBLIC_PREFIXES = ["/healthz", "/docs", "/openapi", "/auth/", "/public/"];
+// /geo — viloyat/tuman/mahalla ma'lumotnomasi (ommaviy reference data, barcha rollar + bosh sahifa o'qiydi).
+const PUBLIC_PREFIXES = ["/healthz", "/docs", "/openapi", "/auth/", "/public/", "/geo/"];
 
 // Bosh sahifa uchun public GET endpoints (auth.ts'ga mos)
 const PUBLIC_GET = new Set(["/employees", "/services", "/service-categories", "/assignments"]);
@@ -151,7 +189,9 @@ export function rbac(req: Request, res: Response, next: NextFunction) {
     return res.status(401).json({ error: "Avtorizatsiya talab qilinadi" });
   }
 
-  const role = authUser.role;
+  // Stomatolog (tish shifokori) — klinik ruxsatlar bo'yicha shifokorga teng.
+  // Butun RBAC jadvalini takrorlamaslik uchun rolni shifokorga "alias" qilamiz.
+  const role: Role = authUser.role === "stomatolog" ? "shifokor" : authUser.role;
 
   // Admin har doim ruxsat etilgan
   if (role === "admin") return next();

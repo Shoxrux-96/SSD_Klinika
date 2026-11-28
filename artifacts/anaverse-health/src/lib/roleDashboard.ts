@@ -6,6 +6,10 @@ export type DashboardSection = {
 };
 
 export const roleDashboardConfig: Record<string, DashboardSection[]> = {
+  texnik: [
+    { id: "tech-orders", title: "Texnik buyurtma", description: "Texnik xodimlar bajargan xizmatlar va ularning summalari", priority: "high" },
+    { id: "tech-products", title: "Texnik mahsulotlar", description: "Mahsulotlar qoldig'i va narxlari", priority: "medium" },
+  ],
   admin: [
     { id: "overview", title: "Umumiy KPI", description: "Kunlik, oylik, kassa, qarzlar va bemor oqimi", priority: "high" },
     { id: "operations", title: "Operatsion nazorat", description: "Qabul, navbat, doktorlar va ish jadvali", priority: "high" },
@@ -42,17 +46,29 @@ export const roleDashboardConfig: Record<string, DashboardSection[]> = {
     { id: "inventory", title: "Inventar", description: "Mahsulotlar va buyurtmalarni kuzatish", priority: "medium" },
     { id: "reports", title: "Hisobotlar", description: "Real-time moliya va operatsion ko‘rsatkichlar", priority: "high" },
   ],
-  buxgalter: [
-    { id: "cash-box", title: "Kassa va moliya", description: "Bugungi tushum, to‘lovlar, qarzlar va operatsion ko‘rsatkichlar", priority: "high" },
-    { id: "payments", title: "To‘lovlar", description: "Invoice, receipt va qarzlarning real-time holati", priority: "high" },
-    { id: "debt", title: "Qarzlar", description: "Qolgan va kechiktirilgan to‘lovlar", priority: "high" },
-    { id: "summary", title: "Kunlik hisobot", description: "Kassa balansi, to‘lovlar va status", priority: "high" },
-    { id: "inventory", title: "Inventar", description: "Mahsulotlar va buyurtmalarni kuzatish", priority: "medium" },
-    { id: "reports", title: "Hisobotlar", description: "Real-time moliya va operatsion ko‘rsatkichlar", priority: "high" },
+  hamshira: [
+    { id: "nurse-work", title: "Hamshira ishlari", description: "Bugun bajarilgan xizmatlar va ularning summalari", priority: "high" },
+    { id: "stationary-care", title: "Statsionar g'amxo'rlik", description: "Yotoqdagi bemorlarga ko'rsatilgan xizmatlar", priority: "high" },
+    { id: "earnings", title: "Daromad", description: "Oylik, bajarilgan ishlar bonusi va jami", priority: "high" },
+    { id: "attendance", title: "Davomat", description: "Kunlik davomat holati", priority: "medium" },
+  ],
+  stomatolog: [
+    { id: "today-patients", title: "Bugungi bemorlar", description: "Hozirgi navbat va qabul reja", priority: "high" },
+    { id: "treatment-3step", title: "3 qadamlik davolash", description: "Bemorlarni 3 qadamda davolash va har bir qadamni saqlash", priority: "high" },
+    { id: "patient-charts", title: "Tish kartalari", description: "Bemor tish kartalari va davolash tarixini ko'rish", priority: "high" },
+    { id: "treatments", title: "Tish davolari", description: "Retseptlar, dorilar va buyruqlar", priority: "high" },
+    { id: "lab", title: "Lab natijalari", description: "Analiz natijalari va doktor ko'rishi", priority: "high" },
+    { id: "prescriptions", title: "Retseptlar", description: "Retseptlar, dorilar va buyruqlar", priority: "medium" },
+    { id: "follow-up", title: "Follow-up", description: "Qayta ko'rish, nazorat va eslatmalar", priority: "medium" },
   ],
 };
 
 export const roleQuickActions: Record<string, string[]> = {
+  texnik: [
+    "Texnik buyurtmalarni ko'rish",
+    "Xizmat summalarini tekshirish",
+    "Mahsulotlar qoldig'ini ko'rish",
+  ],
   admin: [
     "Bemorlarni ko‘rish",
     "Kassa hisobotini ochish",
@@ -84,12 +100,18 @@ export const roleQuickActions: Record<string, string[]> = {
     "Kunlik hisobot",
     "Real-time kassa kuzatuvi",
   ],
-  buxgalter: [
-    "To‘lov qabul qilish",
-    "Invoice yaratish",
-    "Qarzlarni ko‘rish",
-    "Kunlik hisobot",
-    "Real-time kassa kuzatuvi",
+  hamshira: [
+    "Bajarilgan xizmat qo‘shish",
+    "Bugungi ishlarni ko‘rish",
+    "Daromadni ko‘rish",
+    "Davomatni ko‘rish",
+  ],
+  stomatolog: [
+    "Bugungi bemorlar",
+    "Tish kartalari",
+    "Retsept yozish",
+    "3 qadamlik davolash",
+    "Lab natijasini ko‘rish",
   ],
 };
 

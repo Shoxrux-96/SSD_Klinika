@@ -128,6 +128,7 @@
     @apply font-sans antialiased bg-background text-foreground;
     margin: 0;
     min-width: 320px;
+    overflow-x: clip; /* gorizontal chiqib ketishni oldini oladi (sticky buzilmaydi) */
     background:
       radial-gradient(ellipse at 7% 2%, rgba(255,228,220, .56), transparent 29rem),
       radial-gradient(ellipse at 94% 27%, rgba(255,232,226, .42), transparent 31rem),
@@ -423,10 +424,22 @@ h1,h2,h3,p { margin-top:0; }
 .doctor-caption {position:absolute;left:14px;right:14px;bottom:14px;padding:12px 14px;background:rgba(255,255,255,.92);backdrop-filter:blur(12px);border-radius:14px}
 .doctor-caption strong {display:block;font-size:12px;color:#8a2000}.doctor-caption span{font-size:10px;color:#9e837a;display:block;margin-top:3px}
 .doctor-grid {display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
-.doctor-card {overflow:hidden;background:white;border:1px solid #edf0fb;border-radius:23px;box-shadow:0 8px 24px rgba(136,67,46,.06)}
-.doctor-card img {width:100%;height:205px;object-fit:cover;object-position:50% 30%; background:#e9edff}
-.doctor-card-copy {padding:14px 15px 16px}
-.doctor-card-copy strong {display:block;font-size:12px;color:#8a2000}.doctor-card-copy span {display:block;font-size:10px;color:#a28982;margin-top:5px;line-height:1.4}
+.doctor-card {display:flex;flex-direction:column;overflow:hidden;background:white;border:1px solid #f0e6e0;border-radius:22px;box-shadow:0 8px 24px rgba(136,67,46,.06);transition:transform .22s cubic-bezier(.4,0,.2,1),box-shadow .22s,border-color .22s}
+.doctor-card:hover {transform:translateY(-5px);box-shadow:0 20px 40px -14px rgba(136,67,46,.22);border-color:#ecd3c7}
+.doctor-card-photo {position:relative;overflow:hidden}
+.doctor-card-photo::after {content:'';position:absolute;inset:0;background:linear-gradient(to top,rgba(63,20,8,.28),transparent 42%);pointer-events:none}
+.doctor-card-photo img {display:block;width:100%;height:230px;object-fit:cover;object-position:50% 22%;background:#e9edff;transition:transform .35s ease}
+.doctor-card:hover .doctor-card-photo img {transform:scale(1.045)}
+.doctor-exp-badge {position:absolute;top:12px;right:12px;z-index:1;display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:700;color:#8a2000;background:rgba(255,255,255,.92);backdrop-filter:blur(6px);padding:6px 11px;border-radius:999px;box-shadow:0 4px 12px rgba(136,67,46,.18)}
+.doctor-card-copy {display:flex;flex-direction:column;gap:10px;padding:16px 17px 18px}
+.doctor-card-copy strong {display:block;font-size:17px;font-weight:700;color:#3f1a0c;line-height:1.25;letter-spacing:-.01em}
+.doctor-role-tag {align-self:flex-start;display:inline-flex;align-items:center;gap:5px;font-size:12.5px;font-weight:700;color:#8a2000;background:linear-gradient(135deg,#fdf1ec,#fbe3d8);border:1px solid #f3dcd1;padding:5px 12px;border-radius:999px}
+.doctor-meta {display:flex;flex-direction:column;gap:9px;margin-top:3px;padding-top:12px;border-top:1px solid #f6ede8}
+.doctor-meta-row {display:flex;align-items:center;gap:10px}
+.doctor-meta-row .dm-ico {flex-shrink:0;width:30px;height:30px;border-radius:9px;display:grid;place-items:center}
+.doctor-meta-row div {min-width:0;display:flex;flex-direction:column;line-height:1.3}
+.doctor-meta-row small {font-size:10px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:#b29b92}
+.doctor-meta-row b {font-size:13.5px;font-weight:600;color:#4a3129;line-height:1.35;margin-top:1px;overflow-wrap:anywhere}
 .doctor-carousel {position:relative}
 .doctor-carousel.has-nav {padding:0 48px}
 .doctor-viewport {overflow:hidden;width:100%}
@@ -440,15 +453,6 @@ h1,h2,h3,p { margin-top:0; }
 .doctor-dot {width:8px;height:8px;border-radius:50%;background:#edd9d0;border:0;cursor:pointer;padding:0;transition:background .2s,transform .2s}
 .doctor-dot.active {background:#8a2000;transform:scale(1.3)}
 .doctor-grid-empty {text-align:center;padding:30px;color:#a28982;background:#faf4f1;border-radius:16px;border:1px dashed #edd9d0}
-.doctor-services-wrap {position:relative;display:inline-block;margin-top:10px}
-.doctor-services-btn {font-size:11px;font-weight:600;color:#8a2000;background:#fdf1ec;border:1px solid #f3dcd1;padding:5px 12px;border-radius:999px;cursor:pointer;transition:background .18s,transform .18s}
-.doctor-services-btn:hover {background:#f3dcd1;transform:translateY(-1px)}
-.doctor-services-pop {position:absolute;bottom:calc(100% + 8px);left:0;min-width:220px;max-width:300px;background:#fff;border:1px solid #f3dcd1;border-radius:14px;box-shadow:0 12px 28px rgba(136,67,46,.18);padding:12px;z-index:20;opacity:0;visibility:hidden;transform:translateY(4px);transition:opacity .15s,transform .15s,visibility .15s;pointer-events:none}
-.doctor-services-wrap:hover .doctor-services-pop,
-.doctor-services-wrap:focus-within .doctor-services-pop {opacity:1;visibility:visible;transform:translateY(0);pointer-events:auto}
-.doctor-services-pop strong {display:block;font-size:10px;color:#a28982;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px;font-weight:700}
-.doctor-services-pop ul {list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;max-height:220px;overflow-y:auto}
-.doctor-services-pop li {font-size:11px;color:#8a2000;background:#fdf1ec;border:1px solid #f3dcd1;padding:4px 10px;border-radius:999px;line-height:1.3}
 .facility-section { display:grid;grid-template-columns:.75fr 1.25fr;gap:38px;align-items:center;padding:38px;border-radius:30px;background:#9f2600;color:white;overflow:hidden; }
 .facility-section .kicker {color:#ffcfc0}.facility-section h2 {font-family:var(--app-font-serif);font-size:clamp(29px,3vw,39px);letter-spacing:-.05em;line-height:1.13;margin:13px 0}
 .facility-section p {font-size:12px;line-height:1.75;color:#f2d8d0;max-width:340px;margin-bottom:21px}

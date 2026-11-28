@@ -1,11 +1,17 @@
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 
+import { initRealtime } from './admin/realtime';
 import App from './App';
 import { AdminLayout } from './admin/AdminLayout';
 import { AdminOverview } from './admin/pages/AdminOverview';
 import { AdminStaff } from './admin/pages/AdminStaff';
 import { AdminPatients } from './admin/pages/AdminPatients';
+import { AdminPatientPage } from './admin/pages/AdminPatientPage';
+import { AdminNurseServices } from './admin/pages/AdminNurseServices';
+import { AdminTechWorks } from './admin/pages/AdminTechWorks';
+import { NurseWork } from './clinic/NurseWork';
+import { ReceptionMyEarnings } from './reception/ReceptionMyEarnings';
 import { AdminAppointments } from './admin/pages/AdminAppointments';
 import { AdminServices } from './admin/pages/AdminServices';
 import { AdminAssignments } from './admin/pages/AdminAssignments';
@@ -19,7 +25,6 @@ import { AdminSettings } from './admin/pages/AdminSettings';
 import { AdminQueue } from './admin/pages/AdminQueue';
 import { AdminTreatments } from './admin/pages/AdminTreatments';
 import { AdminTechProducts } from './admin/pages/AdminTechProducts';
-import { AdminPrescriptions } from './admin/pages/AdminPrescriptions';
 import { AdminLaboratory } from './admin/pages/AdminLaboratory';
 import { AdminAudit } from './admin/pages/AdminAudit';
 import { AdminPayroll } from './admin/pages/AdminPayroll';
@@ -36,12 +41,14 @@ import { DoctorQueue } from './clinic/DoctorQueue';
 import { DoctorReferrals } from './clinic/DoctorReferrals';
 import { DoctorPayroll } from './clinic/DoctorPayroll';
 import { DoctorTreatments } from './clinic/DoctorTreatments';
+import { NewTreatment } from './clinic/NewTreatment';
 // Laboratoriya sahifasi — admin va laborant bir xil manba (lab_results jadvali)
 import { AdminLaboratory as LaborantLab } from './admin/pages/AdminLaboratory';
 import { ReceptionLayout } from './reception/ReceptionLayout';
 import { ReceptionOverview } from './reception/ReceptionOverview';
 import { CashierLayout } from './cashier/CashierLayout';
 import { CashierOverview } from './cashier/CashierOverview';
+import { MyEarnings } from './admin/pages/MyEarnings';
 
 import './index.css';
 import './admin/admin.css';
@@ -83,6 +90,9 @@ import './admin/admin.css';
   };
 })();
 
+// Real-time sinxronizatsiya — WebSocket ulanishini ishga tushiramiz (barcha rollar uchun).
+initRealtime();
+
 createRoot(document.getElementById('root')!, {
   onCaughtError: (error, errorInfo) => {
     console.error(error, errorInfo.componentStack);
@@ -104,6 +114,7 @@ createRoot(document.getElementById('root')!, {
             <Route path="queue" element={<AdminQueue />} />
             <Route path="appointments" element={<AdminAppointments />} />
             <Route path="patients" element={<AdminPatients />} />
+            <Route path="patients/:id" element={<AdminPatientPage />} />
             <Route path="staff" element={<AdminStaff />} />
             <Route path="workers" element={<AdminWorkers />} />
             <Route path="payroll" element={<AdminPayroll />} />
@@ -117,22 +128,27 @@ createRoot(document.getElementById('root')!, {
             <Route path="call-center" element={<AdminCallCenter />} />
             <Route path="reports" element={<AdminReports />} />
             <Route path="treatments" element={<AdminTreatments />} />
+            <Route path="treatments/new" element={<NewTreatment basePath="/admin/treatments" selfDoctor={false} queueAutoPick={false} />} />
             <Route path="tech-products" element={<AdminTechProducts />} />
-            <Route path="prescriptions" element={<AdminPrescriptions />} />
             <Route path="laboratory" element={<AdminLaboratory />} />
             <Route path="audit" element={<AdminAudit />} />
+            <Route path="nurse-services" element={<AdminNurseServices />} />
+            <Route path="tech-works" element={<AdminTechWorks />} />
+            <Route path="my-earnings" element={<MyEarnings />} />
             <Route path="settings" element={<AdminSettings />} />
           </Route>
 
-          {/* CLINIC — shifokor, laborant */}
+          {/* CLINIC — shifokor, stomatolog, laborant, hamshira */}
           <Route path="/clinic" element={
-            <RoleRoute allow={['shifokor', 'laborant']}><ClinicLayout /></RoleRoute>
+            <RoleRoute allow={['shifokor', 'stomatolog', 'laborant', 'hamshira']}><ClinicLayout /></RoleRoute>
           }>
             <Route index element={<ClinicOverview />} />
             <Route path="queue" element={<DoctorQueue />} />
             <Route path="patients" element={<AdminPatients />} />
+            <Route path="patients/:id" element={<AdminPatientPage />} />
+            <Route path="nurse-work" element={<NurseWork />} />
             <Route path="treatments" element={<DoctorTreatments />} />
-            <Route path="prescriptions" element={<AdminPrescriptions />} />
+            <Route path="treatments/new" element={<NewTreatment />} />
             <Route path="referrals" element={<DoctorReferrals />} />
             <Route path="laboratory" element={<LaborantLab />} />
             <Route path="attendance" element={<AdminAttendance />} />
@@ -144,19 +160,24 @@ createRoot(document.getElementById('root')!, {
             <RoleRoute allow={['registrator']}><ReceptionLayout /></RoleRoute>
           }>
             <Route index element={<ReceptionOverview />} />
+            <Route path="nurse-jobs" element={<AdminNurseServices />} />
+            <Route path="my-earnings" element={<ReceptionMyEarnings />} />
             <Route path="appointments" element={<AdminAppointments />} />
             <Route path="queue" element={<AdminQueue />} />
             <Route path="patients" element={<AdminPatients />} />
+            <Route path="patients/:id" element={<AdminPatientPage />} />
             <Route path="call-center" element={<AdminCallCenter />} />
-            <Route path="services" element={<AdminServices />} />
             <Route path="cashier" element={<AdminCashier />} />
             <Route path="attendance" element={<AdminAttendance />} />
-            <Route path="payroll" element={<AdminPayroll />} />
+            {/* Admin bergan qo'shimcha ruxsatlar: hodimlar, rollar, sozlamalar */}
+            <Route path="staff" element={<AdminStaff />} />
+            <Route path="roles" element={<AdminRoles />} />
+            <Route path="settings" element={<AdminSettings />} />
           </Route>
 
-          {/* CASHIER / BUXGALTER — admin kabi, faqat Davolash va Xizmatlar bo'limlarisiz */}
+          {/* CASHIER — kassir (to'liq moliya roli); admin kabi, faqat Davolash va Xizmatlarsiz */}
           <Route path="/cashier" element={
-            <RoleRoute allow={['kassir', 'buxgalter']}><CashierLayout /></RoleRoute>
+            <RoleRoute allow={['kassir']}><CashierLayout /></RoleRoute>
           }>
             <Route index element={<CashierOverview />} />
             <Route path="kassa" element={<AdminCashier />} />
@@ -165,10 +186,13 @@ createRoot(document.getElementById('root')!, {
             <Route path="appointments" element={<AdminAppointments />} />
             <Route path="queue" element={<AdminQueue />} />
             <Route path="patients" element={<AdminPatients />} />
+            <Route path="patients/:id" element={<AdminPatientPage />} />
             <Route path="staff" element={<AdminStaff />} />
             <Route path="workers" element={<AdminWorkers />} />
-            <Route path="attendance" element={<AdminAttendance />} />
-            <Route path="payroll" element={<AdminPayroll />} />
+            <Route path="payroll" element={<AdminPayroll allStaff title="Hodimlar daromadi" subtitle="Tizimdagi barcha hodimlar — oylik maosh va ulushlari bilan (shifokorlar, laborantlar, hamshiralar, registratorlar va boshqalar)." />} />
+            <Route path="attendance" element={<AdminAttendance title="Hodimlar davomati" />} />
+            {/* Noma'lum /cashier/* (masalan eski my-earnings) — dashboardga qaytariladi */}
+            <Route path="*" element={<Navigate to="/cashier" replace />} />
           </Route>
         </Routes>
       </AuthProvider>

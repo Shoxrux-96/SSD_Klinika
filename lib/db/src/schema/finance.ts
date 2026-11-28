@@ -24,6 +24,8 @@ export const payrollsTable = pgTable("payrolls", {
   total: integer("total").notNull().default(0),
   status: text("status").notNull().default("kutilmoqda"), // kutilmoqda | to'landi
   paidAt: bigint("paid_at", { mode: "number" }),
+  // Qo'shimcha sozlamalar JSON: { currency, labBonus, note }
+  notes: text("notes"),
   createdAt: bigint("created_at", { mode: "number" }).notNull(),
 });
 

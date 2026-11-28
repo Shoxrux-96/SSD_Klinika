@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
 import {
-  prescriptionsTable,
   treatmentsTable,
+  stationaryTreatmentsTable,
   labResultsTable,
 } from "@workspace/db";
 import { crudRouter } from "../lib/crud";
@@ -17,11 +17,11 @@ router.use(crudRouter({
 }));
 
 router.use(crudRouter({
-  path: "/prescriptions",
-  table: prescriptionsTable,
-  idColumn: prescriptionsTable.id,
+  path: "/stationary",
+  table: stationaryTreatmentsTable,
+  idColumn: stationaryTreatmentsTable.id,
   defaults: () => ({ createdAt: Date.now() }),
-  orderBy: prescriptionsTable.createdAt,
+  orderBy: stationaryTreatmentsTable.createdAt,
 }));
 
 router.use(crudRouter({

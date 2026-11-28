@@ -41,3 +41,10 @@ human.glb.bak
 # Replit artifacts
 .replit
 .breakpoints
+
+# PostgreSQL data directory — MUHIM: bu papka o'chmasligi kerak (barcha ma'lumotlar shu yerda)
+.pgdata/
+# Database backups
+backups/
+# Runtime logs
+.logs/

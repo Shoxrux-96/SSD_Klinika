@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
-  Bell, ChevronDown, Hospital, LogOut, Menu, Search, X,
+  Bell, ChevronDown, Hospital, LogOut, Menu, X,
 } from 'lucide-react';
 import { useAuth } from './AuthContext';
+import { PatientSearch } from '../admin/components/PatientSearch';
 
 export type NavItem = { to: string; end?: boolean; icon: any; label: string };
 export type NavSection = { key: string; label: string; items: NavItem[] };
@@ -17,17 +18,10 @@ export function RoleLayout({
 }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const nav = useNavigate();
-  const loc = useLocation();
   const { user, logout } = useAuth();
 
-  const activeSection = sections.find((s) =>
-    s.items.some((i) => (i.end ? loc.pathname === i.to : loc.pathname.startsWith(i.to))),
-  )?.key ?? sections[0]?.key;
-  const [openSections, setOpenSections] = useState<Record<string, boolean>>(() =>
-    activeSection ? { [activeSection]: true } : {},
-  );
-
-  const toggleSection = (k: string) => setOpenSections((p) => ({ ...p, [k]: !p[k] }));
+  // Barcha sahifalar bitta tekis ro'yxatda — guruh/dropdown yo'q, hammasi teng.
+  const allItems: NavItem[] = [...topItems, ...sections.flatMap((s) => s.items)];
 
   return (
     <div className={`admin-shell${sidebarOpen ? ' is-mobile-open' : ''}`}>
@@ -47,7 +41,7 @@ export function RoleLayout({
 
         <nav className="admin-nav">
           <div className="admin-nav-top">
-            {topItems.map((item, idx) => (
+            {allItems.map((item, idx) => (
               <NavLink
                 key={item.to} to={item.to} end={item.end}
                 className={({ isActive }) =>
@@ -60,34 +54,6 @@ export function RoleLayout({
               </NavLink>
             ))}
           </div>
-          {sections.map((section) => {
-            const isOpen = !!openSections[section.key];
-            const hasActive = section.items.some((i) =>
-              i.end ? loc.pathname === i.to : loc.pathname.startsWith(i.to),
-            );
-            return (
-              <div className={`admin-nav-group${isOpen ? ' is-open' : ''}${hasActive ? ' has-active' : ''}`} key={section.key}>
-                <button type="button" className="admin-nav-group-head" onClick={() => toggleSection(section.key)} aria-expanded={isOpen}>
-                  <span>{section.label}</span>
-                  <ChevronDown size={14} className="admin-nav-chevron" />
-                </button>
-                <ul className="admin-nav-list">
-                  {section.items.map((item) => (
-                    <li key={item.to}>
-                      <NavLink
-                        to={item.to} end={item.end}
-                        className={({ isActive }) => `admin-nav-link${isActive ? ' is-active' : ''}`}
-                        onClick={() => setSidebarOpen(false)}
-                      >
-                        <item.icon size={16} />
-                        <span>{item.label}</span>
-                      </NavLink>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            );
-          })}
         </nav>
 
         <div className="admin-sidebar-foot">
@@ -109,11 +75,7 @@ export function RoleLayout({
           <button className="admin-menu-toggle" type="button" onClick={() => setSidebarOpen(true)} aria-label="Menyuni ochish">
             <Menu size={20} />
           </button>
-          <div className="admin-search">
-            <Search size={16} />
-            <input type="text" placeholder="Qidirish…" aria-label="Qidirish" />
-            <kbd>⌘K</kbd>
-          </div>
+          <PatientSearch />
           <div className="admin-topbar-actions">
             <button type="button" className="admin-icon-btn" aria-label="Bildirishnomalar">
               <Bell size={18} />

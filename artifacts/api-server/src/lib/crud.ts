@@ -12,6 +12,9 @@ type CrudOpts<T extends PgTable> = {
   defaults?: (body: any) => Record<string, unknown>;
   beforeWrite?: (body: any) => Record<string, unknown>;
   orderBy?: SQL<any> | any;
+  // Pagination settings (optional)
+  pageSize?: number;
+  pageParam?: "page" | "cursor";
 };
 
 export function crudRouter<T extends PgTable>(opts: CrudOpts<T>): IRouter {

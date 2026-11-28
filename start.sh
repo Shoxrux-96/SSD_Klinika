@@ -11,7 +11,7 @@ PGDATA="$ROOT/.pgdata"
 PGPORT=55434
 export DATABASE_URL="postgres://postgres@127.0.0.1:${PGPORT}/ssd_klinika"
 export PORT=5000
-export AUTH_DISABLED=${AUTH_DISABLED:-true}
+export AUTH_DISABLED=${AUTH_DISABLED:-false}
 export NODE_ENV=${NODE_ENV:-development}
 export JWT_SECRET="${JWT_SECRET:-dev-local-jwt-secret-$(hostname)}"
 
@@ -42,6 +42,9 @@ fi
 echo "[db] drizzle push"
 pnpm --filter @workspace/db run push --force >/dev/null
 
+# 3a) Viloyat/tuman/mahalla ma'lumotnomasi (idempotent)
+node scripts/seed-geo.mjs
+
 # 3b) Legacy KV-blob (debts, tech-orders) → jadvalga ko'chirish (idempotent)
 node scripts/migrate-blob-stores.mjs >/dev/null 2>&1 || true
 
@@ -53,11 +56,9 @@ if [ "${USERS_COUNT:-0}" = "0" ]; then
   node scripts/seed-users.mjs || echo "[seed] ⚠ seed xato bergan bo'lsa, qo'lda bash scripts/seed-users.sh"
 fi
 
-# 5) Build API if dist missing
-if [ ! -f artifacts/api-server/dist/index.mjs ]; then
-  echo "[api] build"
-  pnpm --filter @workspace/api-server run build >/dev/null
-fi
+# 5) Build API — har safar qayta quramiz, source o'zgarishlari doim joriy bo'lsin
+echo "[api] build"
+pnpm --filter @workspace/api-server run build >/dev/null
 
 # Kill any previous local api/vite on same ports
 fuser -k 5000/tcp 3000/tcp 2>/dev/null || true
