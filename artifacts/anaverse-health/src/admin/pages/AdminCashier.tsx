@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { CalendarField } from '../../components/ui/CalendarField';
 import { usePatients, useServices, useEmployees, useAssignments, makeShareLookup } from '../store';
-import { useTreatments, treatmentTechAmount } from '../clinicalData';
+import { useTreatments, treatmentTechAmount, treatmentPayable } from '../clinicalData';
 import { useTechProducts } from '../techStore';
 import { useTechWorks, markTechWorkPaid } from '../techWorksStore';
 import {
@@ -261,7 +261,7 @@ export function AdminCashier() {
     };
     const trByPatient = new Map<string, typeof treatments>();
     for (const t of treatments) {
-      if (!t.patient || ((t.amount ?? 0) + treatmentTechAmount(t, techSaleByName)) <= 0) continue;
+      if (!t.patient || treatmentPayable(t, techSaleByName) <= 0) continue;
       const k = keyOf(t.patientId, t.patient);
       const arr = trByPatient.get(k) ?? [];
       arr.push(t);
@@ -288,7 +288,7 @@ export function AdminCashier() {
       const sorted = [...trs].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
       let pool = paidByPatient.get(key) ?? 0;
       for (const t of sorted) {
-        const amount = (t.amount ?? 0) + treatmentTechAmount(t, techSaleByName);
+        const amount = treatmentPayable(t, techSaleByName);
         const targeted = Math.min(amount, paidByTreatment.get(t.id) ?? 0);
         const fromPool = Math.min(pool, amount - targeted);
         pool -= fromPool;

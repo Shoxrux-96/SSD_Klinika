@@ -12,13 +12,72 @@ import {
   serviceCategoriesTable,
   transactionsTable,
 } from "@workspace/db";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { crudRouter } from "../lib/crud";
 import { safeErrorMessage } from "../lib/safeError";
 
 const router: IRouter = Router();
 
+
+// Laboratoriya kreditini hisoblash: to'langan laboratoriya tahlili (paid, price>0) davolash ichidagi
+// xuddi shu nomdagi xizmat summasidan AYIRILADI — bemor ikki marta to'lamasin.
+// Har to'lov faqat bitta davolash xizmatiga bog'lanadi (eng eski mos davolash). Hisob o'qish vaqtida
+// qayta hisoblanadi, shuning uchun to'lov/davolash o'zgarganda sinxronlash muammosi yo'q.
+async function computeLabCredits(patientId?: string) {
+  const labWhere = patientId
+    ? and(eq(labResultsTable.patientId, patientId), eq(labResultsTable.paymentStatus, "paid"))
+    : eq(labResultsTable.paymentStatus, "paid");
+  const trWhere = patientId ? eq(treatmentsTable.patientId, patientId) : undefined;
+  const [labs, trs] = await Promise.all([
+    db.select().from(labResultsTable).where(labWhere).orderBy(labResultsTable.createdAt),
+    trWhere
+      ? db.select().from(treatmentsTable).where(trWhere).orderBy(treatmentsTable.createdAt)
+      : db.select().from(treatmentsTable).orderBy(treatmentsTable.createdAt),
+  ]);
+  const names = (t: any): string[] => {
+    let list: string[] = [];
+    try { list = JSON.parse(t.notes ?? "{}")?.services ?? []; } catch { /* ignore */ }
+    if (t.serviceId) list.push(String(t.serviceId));
+    return list.map((n) => String(n).trim().toLowerCase());
+  };
+  // treatmentId -> { amount, names }
+  const out = new Map<string, { amount: number; names: string[] }>();
+  const used = new Set<string>(); // "treatmentId|name" — bir xizmat bir marta kreditlanadi
+  for (const lab of labs) {
+    const want = String(lab.testName ?? "").trim().toLowerCase();
+    if (!want || !(lab.price > 0)) continue;
+    const tr = trs.find((t) => t.patientId === lab.patientId && names(t).includes(want) && !used.has(`${t.id}|${want}`));
+    if (!tr) continue;
+    used.add(`${tr.id}|${want}`);
+    const cur = out.get(tr.id) ?? { amount: 0, names: [] };
+    cur.amount += lab.price;
+    cur.names.push(lab.testName);
+    out.set(tr.id, cur);
+  }
+  return out;
+}
+
 // --- Davolashlar (ambulator) — /treatments. Davolash tarixi va shifokor/stomatolog formalari shu yerdan.
+// GET javobiga labCredit qo'shiladi (to'langan laboratoriya summasi — davolash qarzidan ayiriladi).
+router.get("/treatments", async (_req, res) => {
+  try {
+    const rows = await db.select().from(treatmentsTable).orderBy(treatmentsTable.createdAt);
+    const cr = await computeLabCredits();
+    res.json(rows.map((r) => ({ ...r, labCredit: cr.get(r.id)?.amount ?? 0 })));
+  } catch (e: any) {
+    res.status(500).json({ error: safeErrorMessage(e, "Davolashlarni olishda xatolik") });
+  }
+});
+router.get("/treatments/:id", async (req, res) => {
+  try {
+    const [row] = await db.select().from(treatmentsTable).where(eq(treatmentsTable.id, req.params.id));
+    if (!row) return res.status(404).json({ error: "Not found" });
+    const cr = await computeLabCredits(row.patientId);
+    res.json({ ...row, labCredit: cr.get(row.id)?.amount ?? 0 });
+  } catch (e: any) {
+    res.status(500).json({ error: safeErrorMessage(e, "Davolashni olishda xatolik") });
+  }
+});
 router.use(crudRouter({
   path: "/treatments",
   table: treatmentsTable,

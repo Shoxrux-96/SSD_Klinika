@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Edit, Edit3, Eye, FileHeart, MapPin, Phone, Plus, X } from 'lucide-react';
 import { CalendarField } from '../../components/ui/CalendarField';
 import { updatePatient, usePatients, type Patient } from '../store';
-import { labTestDate, useLabTests, useTreatments, treatmentGrandTotal, treatmentTechAmount, type LabTestRecord, type Treatment } from '../clinicalData';
+import { labTestDate, useLabTests, useTreatments, treatmentGrandTotal, treatmentTechAmount, treatmentPayable, type LabTestRecord, type Treatment } from '../clinicalData';
 import { useTechProducts } from '../techStore';
 import { useAuth, getAuthToken } from '../../auth/AuthContext';
 import { MedicalCardModal, PatientProfileModal, calcAge, fmtDate } from './AdminPatients';
@@ -163,7 +163,7 @@ export function AdminPatientPage({ patientId, embedded }: { patientId?: string; 
   // Qarz = bemorning davolash jami (xizmat + texnik) − to'langan; manfiy bo'lsa 0.
   const patientTreatTotal = treatments
     .filter((t) => (t.patientId ? t.patientId === patient.id : t.patient === patient.fullName))
-    .reduce((s, t) => s + (t.amount ?? 0) + treatmentTechAmount(t, techSaleByName), 0);
+    .reduce((s, t) => s + treatmentPayable(t, techSaleByName), 0);
   const debtSum = Math.max(0, patientTreatTotal - paid);
   const promoCodes = promoCodesFor(promos, patient.id);
 

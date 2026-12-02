@@ -34,6 +34,15 @@ export function treatmentTechAmount(
   return prod + staff;
 }
 
+// Bemorning QARZI (to'lashi kerak bo'lgan qolgan summa): jami − laboratoriyada allaqachon to'langan qism.
+// Qarz hisobining yagona manbasi — kassa va bemor qarzlari shundan foydalanadi.
+export function treatmentPayable(
+  t: { amount?: number; labCredit?: number; techOrderEnabled?: boolean; techOrderItems?: TechOrderItem[]; techStaffItems?: TechStaffItem[] },
+  salePriceByName: Map<string, number>,
+): number {
+  return Math.max(0, treatmentGrandTotal(t, salePriceByName) - (Number(t.labCredit) || 0));
+}
+
 // Bemor to'laydigan jami = xizmatlar (amount) + texnik qism. Kassa, Davolash jadvali va chek shundan oladi.
 export function treatmentGrandTotal(
   t: { amount?: number; techOrderEnabled?: boolean; techOrderItems?: TechOrderItem[]; techStaffItems?: TechStaffItem[] },
@@ -43,6 +52,8 @@ export function treatmentGrandTotal(
 }
 export type Treatment = {
   id: string;
+  // Server hisoblaydi: shu davolash xizmatlari uchun allaqachon to'langan laboratoriya summasi (ikki marta to'lamaslik)
+  labCredit?: number;
   // Asosiy identifikator: patients.id (UUID). Eski yozuvlar uchun ism-familya bo'lishi mumkin.
   patientId?: string;
   // Qo'shimcha identifikator (xavfsizlik/legacy fallback)
@@ -90,6 +101,7 @@ function trFromApi(row: any): Treatment {
   const extra = row.notes ? safeJson(row.notes) : {};
   return {
     id: row.id,
+    labCredit: Number(row.labCredit) || 0,
     patientId: row.patientId ?? undefined,
     patientJshshir: row.patientJshshir ?? extra.patientJshshir,
     patient: extra.patientName ?? row.patientId ?? '', // ko'rsatish uchun
