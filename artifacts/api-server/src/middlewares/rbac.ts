@@ -160,7 +160,8 @@ const RULES: Rule[] = [
 const PUBLIC_PREFIXES = ["/healthz", "/docs", "/openapi", "/auth/", "/public/", "/geo/"];
 
 // Bosh sahifa uchun public GET endpoints (auth.ts'ga mos)
-const PUBLIC_GET = new Set(["/employees", "/services", "/service-categories", "/assignments"]);
+// /employees — anonim uchun faqat publicProfile (doctors.ts); /assignments — ichki (ulush foizlari), faqat xodimlarga.
+const PUBLIC_GET = new Set(["/employees", "/services", "/service-categories"]);
 const PUBLIC_SETTING_KEYS = new Set(["ssd-contact-settings", "ssd-promo-settings", "ssd-clinic-info"]);
 
 function isPublic(path: string, method?: string): boolean {

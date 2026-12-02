@@ -26,9 +26,28 @@ function sanitize(row: any) {
   return { ...rest, hasPassword: !!passwordHash };
 }
 
-router.get("/employees", async (_req, res) => {
+// Anonim (landing sahifa) uchun faqat jamoat ma'lumotlari — login, telefon, email, ish jadvali yashirin.
+function publicProfile(row: any) {
+  return {
+    id: row.id,
+    fullName: row.fullName,
+    position: row.position,
+    specialty: row.specialty,
+    experience: row.experience,
+    photo: row.photo,
+    category: row.category,
+    role: row.role,
+    archived: row.archived,
+  };
+}
+
+router.get("/employees", async (req, res) => {
   const rows = await db.select().from(employeesTable).orderBy(employeesTable.addedAt);
-  res.json(rows.map(sanitize));
+  // To'liq yozuv faqat xodim rollariga; boshqa (hodim) yoki anonim — publicProfile.
+  const STAFF_FULL = new Set(["admin", "shifokor", "stomatolog", "laborant", "registrator", "kassir", "hamshira", "texnik"]);
+  const role = (req as any).authUser?.role as string | undefined;
+  const full = !!role && STAFF_FULL.has(role);
+  res.json(rows.map(full ? sanitize : publicProfile));
 });
 
 router.get("/employees/:id", async (req, res) => {

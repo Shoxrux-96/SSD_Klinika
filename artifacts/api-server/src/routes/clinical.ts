@@ -60,8 +60,10 @@ router.put("/stationary/daily-fee", async (req, res) => {
 // Shifokor/stomatolog faqat o'zi olib boruvchi yoki yo'naltirgan statsionar yozuvlarini ko'radi (server tomonida).
 async function statScope(req: any): Promise<{ id: string; name: string } | null | "all"> {
   const au = req.authUser as { role?: string; sub?: string } | undefined;
-  if (!au || (au.role !== "shifokor" && au.role !== "stomatolog")) return "all";
-  if (!au.sub) return null;
+  // To'liq ko'rish: admin, registrator, kassir. Shifokor/stomatolog — faqat o'zinikini.
+  // Boshqa rollar (laborant, hamshira) moliyaviy statsionar ma'lumotini ko'rmaydi.
+  if (au?.role === "admin" || au?.role === "registrator" || au?.role === "kassir") return "all";
+  if (!au?.sub || (au.role !== "shifokor" && au.role !== "stomatolog")) return null;
   const [emp] = await db.select({ id: employeesTable.id, fullName: employeesTable.fullName })
     .from(employeesTable).where(eq(employeesTable.id, au.sub));
   return emp ? { id: emp.id, name: emp.fullName } : null;
