@@ -1,4 +1,5 @@
 import {
+  BedDouble,
   LayoutDashboard, Receipt, CalendarCheck, ListOrdered, Users, PhoneCall, Wallet, Syringe,
   UserCog, Shield, Settings,
 } from 'lucide-react';
@@ -14,6 +15,7 @@ const sections = [
   { key: 'asosiy', label: 'Asosiy', items: [
     { to: '/reception/cashier', icon: Receipt, label: 'Kassa' },
     { to: '/reception/appointments', icon: CalendarCheck, label: 'Qabullar' },
+    { to: '/reception/stationary', icon: BedDouble, label: 'Statsionar' },
     { to: '/reception/queue', icon: ListOrdered, label: 'Navbat' },
     { to: '/reception/patients', icon: Users, label: 'Bemorlar' },
     { to: '/reception/call-center', icon: PhoneCall, label: 'Call markaz' },

@@ -28,7 +28,9 @@ export function DoctorQueue() {
   const rooms = useQueueRooms();
   const myRoom = rooms[docKey];
   const myRoomLabel = roomLabel(myRoom);
-  const pg = usePagination(mine, [mine.length]);
+  // Yakunlanganlar (tugatildi) faol ro'yxatdan chiqadi.
+  const activeMine = useMemo(() => mine.filter((q) => q.status !== 'tugatildi'), [mine]);
+  const pg = usePagination(activeMine, [activeMine.length]);
 
   const inRoomList = mine.filter((q) => q.status === 'kabinetda');
   const inRoomFirst = inRoomList[0];

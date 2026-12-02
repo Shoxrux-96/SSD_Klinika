@@ -1,13 +1,21 @@
 import { Router, type IRouter } from "express";
+import { randomUUID } from "node:crypto";
 import {
+  db,
+  labResultsTable,
+  queueItemsTable,
   treatmentsTable,
   stationaryTreatmentsTable,
-  labResultsTable,
+  settingsTable,
+  employeesTable,
 } from "@workspace/db";
+import { eq, sql } from "drizzle-orm";
 import { crudRouter } from "../lib/crud";
+import { safeErrorMessage } from "../lib/safeError";
 
 const router: IRouter = Router();
 
+// --- Davolashlar (ambulator) — /treatments. Davolash tarixi va shifokor/stomatolog formalari shu yerdan.
 router.use(crudRouter({
   path: "/treatments",
   table: treatmentsTable,
@@ -16,20 +24,219 @@ router.use(crudRouter({
   orderBy: treatmentsTable.createdAt,
 }));
 
+// --- Statsionar kunlik to'lov — yagona qiymat, admin belgilaydi, barcha bemorlarga bir xil.
+// Settings jadvalida saqlanadi; keshda ham turadi (crud beforeWrite sinxron ishlaydi).
+const STAT_FEE_KEY = "stationary_daily_fee";
+let statFeeCache = 0;
+db.select().from(settingsTable).where(eq(settingsTable.key, STAT_FEE_KEY))
+  .then(([row]) => { statFeeCache = Math.max(0, Math.round(Number(row?.value) || 0)); })
+  .catch(() => { /* jadval hali yo'q bo'lsa — 0 */ });
+
+router.get("/stationary/daily-fee", (_req, res) => {
+  res.json({ fee: statFeeCache });
+});
+
+router.put("/stationary/daily-fee", async (req, res) => {
+  try {
+    const fee = Number(req.body?.fee);
+    if (!Number.isFinite(fee) || fee < 0 || fee > 1_000_000_000) {
+      return res.status(400).json({ error: "Kunlik to'lov noto'g'ri qiymat" });
+    }
+    const value = Math.round(fee);
+    const now = Date.now();
+    await db.insert(settingsTable)
+      .values({ key: STAT_FEE_KEY, value, updatedAt: now })
+      .onConflictDoUpdate({ target: settingsTable.key, set: { value, updatedAt: now } });
+    statFeeCache = value;
+    // Mavjud barcha statsionar yozuvlarni yangi narx bo'yicha qayta hisoblaymiz.
+    await db.update(stationaryTreatmentsTable)
+      .set({ dailyPrice: value, totalAmount: sql`${stationaryTreatmentsTable.days} * ${value}` });
+    res.json({ fee: value });
+  } catch (e: any) {
+    res.status(400).json({ error: safeErrorMessage(e, "Kunlik to'lovni saqlashda xatolik") });
+  }
+});
+
+// Shifokor/stomatolog faqat o'zi olib boruvchi yoki yo'naltirgan statsionar yozuvlarini ko'radi (server tomonida).
+async function statScope(req: any): Promise<{ id: string; name: string } | null | "all"> {
+  const au = req.authUser as { role?: string; sub?: string } | undefined;
+  if (!au || (au.role !== "shifokor" && au.role !== "stomatolog")) return "all";
+  if (!au.sub) return null;
+  const [emp] = await db.select({ id: employeesTable.id, fullName: employeesTable.fullName })
+    .from(employeesTable).where(eq(employeesTable.id, au.sub));
+  return emp ? { id: emp.id, name: emp.fullName } : null;
+}
+function ownStat(row: any, me: { id: string; name: string }) {
+  return row.doctorId === me.id || row.referrerId === me.id
+    || row.doctorName === me.name || row.referrerName === me.name;
+}
+router.get("/stationary", async (req, res, next) => {
+  try {
+    const me = await statScope(req);
+    if (me === "all") return next();
+    const rows = await db.select().from(stationaryTreatmentsTable).orderBy(stationaryTreatmentsTable.createdAt);
+    if (!me) return res.json([]);
+    res.json(rows.filter((r) => ownStat(r, me)));
+  } catch (e: any) {
+    res.status(500).json({ error: safeErrorMessage(e, "Statsionar ro'yxatini olishda xatolik") });
+  }
+});
+router.get("/stationary/:id", async (req, res, next) => {
+  try {
+    const me = await statScope(req);
+    if (me === "all") return next();
+    const [row] = await db.select().from(stationaryTreatmentsTable).where(eq(stationaryTreatmentsTable.id, req.params.id));
+    if (!row || !me || !ownStat(row, me)) return res.status(404).json({ error: "Not found" });
+    res.json(row);
+  } catch (e: any) {
+    res.status(500).json({ error: safeErrorMessage(e, "Statsionar yozuvini olishda xatolik") });
+  }
+});
+
+// --- Statsionar davolashlar — /stationary.
+// Kunlik narx klientdan qabul qilinmaydi: har doim admin belgilagan yagona kunlik to'lov.
+// Summa faqat kun soni yuborilganda qayta hisoblanadi (narx o'zgarishi /daily-fee orqali ommaviy yangilanadi).
 router.use(crudRouter({
   path: "/stationary",
   table: stationaryTreatmentsTable,
   idColumn: stationaryTreatmentsTable.id,
   defaults: () => ({ createdAt: Date.now() }),
+  beforeWrite: (body) => {
+    const out: Record<string, unknown> = { ...body, dailyPrice: statFeeCache };
+    if (body.days !== undefined) {
+      const days = Math.max(1, Math.round(Number(body.days)) || 1);
+      out.days = days;
+      out.totalAmount = days * statFeeCache;
+    }
+    return out;
+  },
   orderBy: stationaryTreatmentsTable.createdAt,
 }));
 
-router.use(crudRouter({
-  path: "/lab-results",
-  table: labResultsTable,
-  idColumn: labResultsTable.id,
-  defaults: () => ({ createdAt: Date.now() }),
-  orderBy: labResultsTable.createdAt,
-}));
+// --- Lab natijalari (laborant yozadi) — /lab-results.
+// Laborant narx kiritmay, narx patient traktatdan olinadi. Faqat testName, result, status kiritadi.
+router.post("/lab-results", async (req, res) => {
+  try {
+    const b = req.body ?? {};
+    const patientId = b.patientId;
+
+    // Patient ID bo'lsa, uqinaviy narxni traktatdan olish mumkin
+    let price = 0;
+    let paymentStatus = "unpaid";
+
+    if (patientId) {
+      // Patient traktatlarini tekshirish - agar davolash bo'lsa narx undan olinadi
+      const [treatment] = await db
+        .select({ price: treatmentsTable.price })
+        .from(treatmentsTable)
+        .where(eq(treatmentsTable.patientId, patientId))
+        .limit(1);
+      
+      if (treatment?.price && treatment.price > 0) {
+        price = treatment.price;
+        paymentStatus = "unpaid"; // Yangi lab natijasi uchun avtomatik unpaid
+      }
+    }
+
+    const row = {
+      id: b.id ?? randomUUID(),
+      patientId: patientId,
+      patientJshshir: b.patientJshshir,
+      doctorId: b.doctorId,
+      treatmentId: b.treatmentId,
+      testName: b.testName ?? "",
+      result: b.result ?? "",
+      unit: b.unit ?? "",
+      referenceRange: b.referenceRange ?? "",
+      status: b.status ?? "tayyor",
+      date: b.date ?? new Date().toISOString().split("T")[0],
+      createdAt: b.createdAt ?? Date.now(),
+      // To'lov ma'lumotlari - laborant kiritmay, avtomatik hosilaydi
+      price: price, // Avtomatik patient traktatdan
+      paymentStatus: paymentStatus, // Avtomatik "unpaid" boshlanadi
+      // Navbat bog'lanishi (laborant kiritganda quyidagi ma'lumotlar keladi)
+      queueItemId: b.queueItemId ?? null,
+    };
+
+    // Transaction avtomatik yaratilmaydi, chunki narx patient traktatdan keladi
+    // Agar navbat item bo'lsa, uning statusini yangilash
+    if (row.queueItemId) {
+      await db
+        .update(queueItemsTable)
+        .set({ status: "laborattaydigan" }) // Laboraga yuborilgan
+        .where(eq(queueItemsTable.id, row.queueItemId));
+    }
+
+    const [created] = await db
+      .insert(labResultsTable)
+      .values(row)
+      .returning();
+
+    res.status(201).json(created);
+  } catch (e: any) {
+    res.status(400).json({ error: safeErrorMessage(e, "Laboratoriya natijalari yozishda xatolik") });
+  }
+});
+
+// Natijani tahrirlash (laborant)
+router.patch("/lab-results/:id", async (req, res) => {
+  try {
+    const patch = { ...req.body };
+    delete patch.id;
+
+    // Laborant narx o'zgartira olmasligi kerak - faqat test natijasi va status
+    // Agar o'zgartirilgan bo'lsa, oldinchisini saqlaymiz
+    const [existingResult] = await db
+      .select()
+      .from(labResultsTable)
+      .where(eq(labResultsTable.id, req.params.id));
+
+    if (!existingResult) return res.status(404).json({ error: "Not found" });
+
+    // Faqat test ma'lumotlarini tahrirlash - narx o'zgartirilmagan
+    const updateData: any = {};
+    if (patch.testName !== undefined) updateData.testName = patch.testName;
+    if (patch.result !== undefined) updateData.result = patch.result;
+    if (patch.unit !== undefined) updateData.unit = patch.unit;
+    if (patch.referenceRange !== undefined) updateData.referenceRange = patch.referenceRange;
+    if (patch.status !== undefined) updateData.status = patch.status;
+    if (patch.date !== undefined) updateData.date = patch.date;
+
+    const [row] = await db
+      .update(labResultsTable)
+      .set(updateData)
+      .where(eq(labResultsTable.id, req.params.id))
+      .returning();
+
+    if (!row) return res.status(404).json({ error: "Not found" });
+    res.json(row);
+  } catch (e: any) {
+    res.status(400).json({ error: safeErrorMessage(e, "Laboratoriya natijalari tahrirlashda xatolik") });
+  }
+});
+
+router.get("/lab-results", async (_req, res) => {
+  const rows = await db.select().from(labResultsTable).orderBy(labResultsTable.createdAt);
+  res.json(rows);
+});
+
+router.get("/lab-results/:id", async (req, res) => {
+  const [row] = await db
+    .select()
+    .from(labResultsTable)
+    .where(eq(labResultsTable.id, req.params.id));
+  if (!row) return res.status(404).json({ error: "Not found" });
+  res.json(row);
+});
+
+router.delete("/lab-results/:id", async (req, res) => {
+  // Transaction ham o'chirilishi mumkin (agar kerak bo'lsa)
+  const [row] = await db
+    .delete(labResultsTable)
+    .where(eq(labResultsTable.id, req.params.id))
+    .returning();
+  if (!row) return res.status(404).json({ error: "Not found" });
+  res.status(204).send();
+});
 
 export default router;

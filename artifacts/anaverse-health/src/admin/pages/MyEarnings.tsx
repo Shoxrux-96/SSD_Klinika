@@ -10,6 +10,7 @@ import { usePayroll } from './AdminPayroll';
 import { useAttendance, salaryInRange, INCOME_TAX } from '../attendanceStore';
 import { usePagination, TablePagination } from '../components/TablePagination';
 import { CalendarField } from '../../components/ui/CalendarField';
+import { TechEarnings } from './TechEarnings';
 
 type Period = 'monthly' | 'yearly' | 'daily';
 
@@ -92,7 +93,15 @@ function PeriodTable<T>({ icon, title, head, colSpan, emptyText, compute, render
   );
 }
 
+// Rol bo'yicha to'g'ri daromad sahifasini tanlaydi (hooks tartibini buzmaslik uchun thin dispatcher).
 export function MyEarnings() {
+  const { user } = useAuth();
+  // Texnik xodim — daromadi faqat bajargan texnik ishlaridan + oylik maoshdan iborat (alohida model).
+  if (user?.role === 'texnik') return <TechEarnings />;
+  return <StaffEarnings />;
+}
+
+function StaffEarnings() {
   const { user } = useAuth();
   // Laborant va hamshira shifokor ishlarini (xizmat ulushi, statsionar, lab yo'naltirish) bajarmaydi — ularni ko'rsatmaymiz.
   const isLaborant = user?.role === 'laborant';

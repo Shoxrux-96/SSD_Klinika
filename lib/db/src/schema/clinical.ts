@@ -73,10 +73,15 @@ export const labResultsTable = pgTable(
     status: text("status").notNull().default("tayyor"),
     date: text("date").notNull(),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
+    // To'lov ma'lumotlari
+    price: integer("price").notNull().default(0),
+    paymentStatus: text("payment_status").notNull().default("unpaid"), // unpaid | paid | partial
+    queueItemId: text("queue_item_id"), // Qaysi navbatdan kelyotgani
   },
   (t) => ({
     byPatient: index("lab_patient_idx").on(t.patientId),
     byTreatment: index("lab_treatment_idx").on(t.treatmentId),
+    byQueue: index("lab_queue_idx").on(t.queueItemId),
   }),
 );
 

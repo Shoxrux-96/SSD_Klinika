@@ -192,6 +192,7 @@ export function AdminServices() {
                               <td>{fmtPrice(s.price, s.currency)}</td>
                               <td><span className={`svc-currency-chip cur-${s.currency}`}>{CURRENCY_LABEL[s.currency]}</span></td>
                               <td className="admin-cell-right">
+                                <div style={{ display: 'flex', flexDirection: 'row', flexWrap: 'nowrap', gap: 6, justifyContent: 'flex-end', alignItems: 'center' }}>
                                 <button className="admin-icon-btn sm ok" title="Tahrirlash" onClick={() => setSvcModal({ mode: 'edit', initial: s })}><Edit3 size={14} /></button>
                                 {s.archived ? (
                                   <button className="admin-icon-btn sm" title="Arxivdan chiqarish" onClick={() => unarchiveService(s.id)}><ArchiveRestore size={14} /></button>
@@ -205,6 +206,7 @@ export function AdminServices() {
                                 >
                                   <Trash2 size={14} />
                                 </button>
+                                </div>
                               </td>
                             </tr>
                           );

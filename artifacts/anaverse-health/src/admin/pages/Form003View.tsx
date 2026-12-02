@@ -13,7 +13,7 @@ import { usePatients } from '../store';
 const LINE_H = 28; // px — chiziqlar oralig'i va matn qator balandligi
 
 // Hujjatning ichki ko'rinishi — ham modalda, ham chop etishda bir xil
-const DOC_CSS = `
+export const DOC_CSS = `
   .f003-sheet { width: 210mm; height: 297mm; margin: 0 auto; padding: 14mm 16mm; overflow: hidden;
     background: #fff; color: #1a2340; font-family: 'Times New Roman', 'Liberation Serif', serif;
     display: flex; flex-direction: column; }
@@ -47,7 +47,7 @@ const DOC_CSS = `
 `;
 
 // Chop etish uchun maxsus iframe — brauzer sarlavha/footerlarisiz, A4
-function printF003() {
+export function printF003() {
   const src = document.getElementById('f003-print');
   if (!src) return;
   const iframe = document.createElement('iframe');
@@ -77,6 +77,67 @@ function printF003() {
 }
 
 type Props = { treatment: Treatment; onClose: () => void };
+
+// 003 bayonnoma varaqasining ichki qismi (modalsiz) — tabli ko'ruvchida ham qayta ishlatiladi.
+export function Form003Sheet({ treatment: t }: { treatment: Treatment }) {
+  const patients = usePatients();
+  const patient = patients.find((p) => (t.patientId && p.id === t.patientId)) ?? patients.find((p) => p.fullName === t.patient);
+
+  const fullName = patient?.fullName || t.patient || '';
+  const gender = patient?.gender === 'erkak' ? 'Erkak' : patient?.gender === 'ayol' ? 'Ayol' : '';
+  const bYY = patient?.birthDate?.slice(0, 4) ?? '';
+  const bMM = patient?.birthDate?.slice(5, 7) ?? '';
+  const bDD = patient?.birthDate?.slice(8, 10) ?? '';
+  const addr = [patient?.region, patient?.district, patient?.address].filter(Boolean).join(', ');
+  const workplace = t.workplace || '';
+  const dxExam = [t.diagnosis, t.examPlan].filter(Boolean).join('\n');
+
+  return (
+    <div id="f003-print" className="f003-sheet" style={{ boxShadow: '0 2px 14px rgba(15,23,42,.14)' }}>
+      <div className="f003-brand">SIRIUS STOMA DENT DIAGNOSTIKA MARKAZI</div>
+      <hr className="f003-rule" />
+      <div className="f003-title">BEMORNING TIBBIY BAYONNOMASI № <u>{t.id}</u></div>
+      <div className="f003-fld f003-fld-row"><b>1. Familiyasi, ismi, otasining ismi:</b> <span className="u u-flex">{fullName || ' '}</span></div>
+      <div className="f003-fld f003-fld-row">
+        <b>2. Jinsi:</b> <span className="u" style={{ minWidth: 110 }}>{gender || ' '}</span>
+        <b style={{ marginLeft: 10 }}>3. Tug‘ilgan sana: kun</b> <span className="u" style={{ minWidth: 46 }}>{bDD || ' '}</span>
+        <b>oy</b> <span className="u" style={{ minWidth: 58 }}>{bMM || ' '}</span>
+        <b>yil</b> <span className="u" style={{ minWidth: 68 }}>{bYY || ' '}</span>
+      </div>
+      <div className="f003-fld f003-fld-row"><b>4. Doimiy yashash joyi:</b> <span className="u u-flex">{addr || ' '}</span></div>
+      <div className="f003-fld f003-fld-row"><b>5. Ish joyi, kasbi, lavozimi:</b> <span className="u u-flex">{workplace || ' '}</span></div>
+      <div className="f003-fld f003-fld-row">
+        <b>6. Nogironlikning turi va guruhi:</b> <span className="u u-flex">{t.disabilityType || ' '}</span>
+        <b style={{ marginLeft: 8 }}>Urush nogironi:</b> <span className="u" style={{ minWidth: 90 }}>{t.warVeteran || ' '}</span>
+      </div>
+      <div className="f003-mid">
+        <div className="f003-section">
+          <div className="f003-sec">SHIKOYATLAR VA KASALLIK TARIXI</div>
+          <div className="f003-sec-lines">{t.complaints || ''}</div>
+        </div>
+        <div className="f003-section">
+          <div className="f003-sec">TASHXIS VA TEKSHIRISH REJASI</div>
+          <div className="f003-sec-lines">{dxExam}</div>
+        </div>
+        <div className="f003-section">
+          <div className="f003-sec">DAVOLASH REJASI</div>
+          <div className="f003-sec-lines">{t.treatmentPlan || ''}</div>
+        </div>
+      </div>
+      <div className="f003-foot-block">
+        <div className="f003-sign">
+          <b>Davolash shifokori:</b>
+          <div className="sg"><span className="u">{t.doctor || ' '}</span><small>F.I.O.</small></div>
+          <div className="sg" style={{ maxWidth: 160 }}><span className="u">{' '}</span><small>imzosi</small></div>
+        </div>
+        <div className="f003-foot">
+          <span>SIRIUS STOMA DENT — Bemorning tibbiy bayonnomasi</span>
+          <span>Sana: {t.date}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function Form003View({ treatment: t, onClose }: Props) {
   const patients = usePatients();

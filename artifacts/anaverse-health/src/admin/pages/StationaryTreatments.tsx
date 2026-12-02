@@ -7,7 +7,7 @@ import { AdminPatientPage } from './AdminPatientPage';
 import { useAuth } from '../../auth/AuthContext';
 import {
   addStationary, computeStationary, daysBetween, removeStationary, updateStationary,
-  useStationary, type StationaryTreatment,
+  useStationary, useStationaryDailyFee, setStationaryDailyFee, type StationaryTreatment,
 } from '../stationaryStore';
 
 function som(n: number): string {
@@ -46,10 +46,28 @@ const emptyForm = (): FormState => ({
   doctorSharePercent: '40', referrerAmount: '50000', status: 'yotibdi', note: '',
 });
 
-export function StationaryTreatments({ onlyDoctor }: { onlyDoctor?: string } = {}) {
+export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoctor?: string; readOnly?: boolean } = {}) {
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
   const rows = useStationary();
+  // Yagona kunlik to'lov — admin belgilaydi, barcha bemorlarga bir xil qo'llanadi.
+  const dailyFee = useStationaryDailyFee();
+  const [feeEdit, setFeeEdit] = useState<string | null>(null);
+  const [feeBusy, setFeeBusy] = useState(false);
+  const [feeErr, setFeeErr] = useState('');
+  async function saveFee() {
+    if (feeEdit === null) return;
+    const n = Math.round(Number(feeEdit));
+    if (!Number.isFinite(n) || n < 0) { setFeeErr("Kunlik to'lov 0 yoki undan katta bo'lishi kerak"); return; }
+    setFeeBusy(true); setFeeErr('');
+    try {
+      await setStationaryDailyFee(n);
+      setFeeEdit(null);
+    } catch (e) {
+      console.error(e);
+      setFeeErr("Saqlashda xatolik yuz berdi. Qayta urinib ko'ring.");
+    } finally { setFeeBusy(false); }
+  }
   const patients = usePatients();
   const employees = useEmployees();
   const treatments = useTreatments();
@@ -142,7 +160,7 @@ export function StationaryTreatments({ onlyDoctor }: { onlyDoctor?: string } = {
   // Modal ichidagi tirik hisob-kitob
   const calc = modal ? computeStationary({
     days: Number(modal.days) || 0,
-    dailyPrice: Number(modal.dailyPrice) || 0,
+    dailyPrice: dailyFee,
     doctorSharePercent: Number(modal.doctorSharePercent) || 0,
     referrerAmount: Number(modal.referrerAmount) || 0,
   }) : null;
@@ -183,7 +201,7 @@ export function StationaryTreatments({ onlyDoctor }: { onlyDoctor?: string } = {
       admitDate: modal.admitDate,
       dischargeDate: modal.dischargeDate,
       days: Math.max(1, Math.round(Number(modal.days) || 1)),
-      dailyPrice: Math.max(0, Math.round(Number(modal.dailyPrice) || 0)),
+      dailyPrice: dailyFee, // server baribir admin belgilagan yagona narxni qo'yadi
       doctorSharePercent: Math.min(100, Math.max(0, Math.round(Number(modal.doctorSharePercent) || 0))),
       referrerAmount: Math.max(0, Math.round(Number(modal.referrerAmount) || 0)),
       status: modal.status,
@@ -206,6 +224,26 @@ export function StationaryTreatments({ onlyDoctor }: { onlyDoctor?: string } = {
 
   return (
     <div>
+      <div className="stat-fee-card">
+        <div>
+          <small>Kunlik to'lov (barcha bemorlar uchun)</small>
+          <strong>{som(dailyFee)}</strong>
+        </div>
+        {isAdmin && feeEdit === null && (
+          <button className="admin-btn admin-btn-ghost" onClick={() => { setFeeErr(''); setFeeEdit(String(dailyFee)); }}><Edit size={13} /> Tahrirlash</button>
+        )}
+        {isAdmin && feeEdit !== null && (
+          <div className="stat-fee-edit">
+            <input type="number" min={0} autoFocus value={feeEdit} onChange={(e) => setFeeEdit(e.target.value)} placeholder="0" />
+            <span>so'm</span>
+            <button className="admin-btn admin-btn-primary" disabled={feeBusy} onClick={saveFee}><Save size={13} /> {feeBusy ? 'Saqlanmoqda…' : 'Saqlash'}</button>
+            <button className="admin-btn admin-btn-ghost" disabled={feeBusy} onClick={() => setFeeEdit(null)}>Bekor</button>
+          </div>
+        )}
+        {feeErr && <div className="stat-fee-err">{feeErr}</div>}
+        {isAdmin && feeEdit === null && <small className="stat-fee-hint">O'zgartirilganda barcha statsionar yozuvlar yangi narx bo'yicha qayta hisoblanadi.</small>}
+      </div>
+
       <div className="rep-kpi-row" style={{ marginBottom: 14 }}>
         <div className="rep-kpi">
           <small>Hozir yotganlar</small>
@@ -237,9 +275,9 @@ export function StationaryTreatments({ onlyDoctor }: { onlyDoctor?: string } = {
           </select>
         </div>
         <div className="tr-count">Topildi: <strong>{filtered.length}</strong></div>
-        <button className="admin-btn admin-btn-primary" style={{ marginLeft: 'auto' }} onClick={openCreate}>
+        {!readOnly && <button className="admin-btn admin-btn-primary" style={{ marginLeft: 'auto' }} onClick={openCreate}>
           <Plus size={15} /> Yangi statsionar
-        </button>
+        </button>}
       </div>
 
       <div className="admin-table-wrap">
@@ -286,8 +324,10 @@ export function StationaryTreatments({ onlyDoctor }: { onlyDoctor?: string } = {
                   </td>
                   <td><span className={`admin-chip chip-${r.status === 'chiqarildi' ? 'ok' : 'wait'}`}>{r.status}</span></td>
                   <td className="admin-cell-right">
-                    <button className="admin-icon-btn sm" aria-label="Tahrirlash" onClick={() => openEdit(r)}><Edit size={14} /></button>
-                    <button className="admin-icon-btn sm" aria-label="O'chirish" onClick={() => handleDelete(r)}><Trash2 size={14} /></button>
+                    {!readOnly && <>
+                      <button className="admin-icon-btn sm" aria-label="Tahrirlash" onClick={() => openEdit(r)}><Edit size={14} /></button>
+                      <button className="admin-icon-btn sm" aria-label="O'chirish" onClick={() => handleDelete(r)}><Trash2 size={14} /></button>
+                    </>}
                   </td>
                 </tr>
               );
@@ -406,17 +446,17 @@ export function StationaryTreatments({ onlyDoctor }: { onlyDoctor?: string } = {
                 </label>
               </div>
 
-              {isAdmin && (
-                <div className="stat-pricing">
-                  <div className="stat-pricing-head">
-                    <span>Moliyaviy sozlamalar</span>
-                    <small>faqat admin tahrirlaydi</small>
-                  </div>
-                  <div className="appt-modal-row">
-                    <label className="tw-label">
-                      <span>1 kunlik narx (so'm)</span>
-                      <input type="number" min={0} value={modal.dailyPrice} onChange={(e) => setModal({ ...modal, dailyPrice: e.target.value })} placeholder="0" />
-                    </label>
+              <div className="stat-pricing">
+                <div className="stat-pricing-head">
+                  <span>Moliyaviy sozlamalar</span>
+                  <small>kunlik to'lov — admin belgilaydi</small>
+                </div>
+                <div className="appt-modal-row">
+                  <label className="tw-label">
+                    <span>1 kunlik narx (so'm)</span>
+                    <input type="text" readOnly value={new Intl.NumberFormat('uz-UZ').format(dailyFee)} />
+                  </label>
+                  {isAdmin && (<>
                     <label className="tw-label" style={{ maxWidth: 140 }}>
                       <span>Shifokor ulushi (%)</span>
                       <input type="number" min={0} max={100} value={modal.doctorSharePercent} onChange={(e) => setModal({ ...modal, doctorSharePercent: e.target.value })} />
@@ -425,9 +465,9 @@ export function StationaryTreatments({ onlyDoctor }: { onlyDoctor?: string } = {
                       <span>Yo'naltirganga (so'm)</span>
                       <input type="number" min={0} value={modal.referrerAmount} onChange={(e) => setModal({ ...modal, referrerAmount: e.target.value })} />
                     </label>
-                  </div>
+                  </>)}
                 </div>
-              )}
+              </div>
 
               <div className="appt-modal-row">
                 <label className="tw-label" style={{ maxWidth: 160 }}>
@@ -445,10 +485,11 @@ export function StationaryTreatments({ onlyDoctor }: { onlyDoctor?: string } = {
 
               {calc && (
                 <div className="stat-calc">
-                  <div><small>Jami summa</small><strong>{som(calc.total)}</strong></div>
+                  <div><small>Jami summa ({Number(modal.days) || 0} kun × {som(dailyFee)})</small><strong>{som(calc.total)}</strong></div>
                   <div><small>Shifokor ulushi ({modal.doctorSharePercent || 0}%)</small><strong>{som(calc.doctorShareGross)}</strong></div>
-                  <div><small>Yo'naltirganga</small><strong>{som(calc.referrerPay)}</strong></div>
+                  <div><small>Yo'naltirganga (bir marta)</small><strong>{som(calc.referrerPay)}</strong></div>
                   <div className="stat-calc-net"><small>Shifokorga qoladi</small><strong>{som(calc.doctorNet)}</strong></div>
+                  <div><small>Korxonaga qoladi</small><strong>{som(calc.total - calc.doctorShareGross)}</strong></div>
                 </div>
               )}
 

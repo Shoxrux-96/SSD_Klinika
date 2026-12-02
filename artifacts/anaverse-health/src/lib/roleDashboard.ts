@@ -9,6 +9,7 @@ export const roleDashboardConfig: Record<string, DashboardSection[]> = {
   texnik: [
     { id: "tech-orders", title: "Texnik buyurtma", description: "Texnik xodimlar bajargan xizmatlar va ularning summalari", priority: "high" },
     { id: "tech-products", title: "Texnik mahsulotlar", description: "Mahsulotlar qoldig'i va narxlari", priority: "medium" },
+    { id: "attendance", title: "Davomat va oylik", description: "Kunlik davomat holati va oylik hisoboti", priority: "medium" },
   ],
   admin: [
     { id: "overview", title: "Umumiy KPI", description: "Kunlik, oylik, kassa, qarzlar va bemor oqimi", priority: "high" },
@@ -68,6 +69,7 @@ export const roleQuickActions: Record<string, string[]> = {
     "Texnik buyurtmalarni ko'rish",
     "Xizmat summalarini tekshirish",
     "Mahsulotlar qoldig'ini ko'rish",
+    "Davomatni ko'rish",
   ],
   admin: [
     "Bemorlarni ko‘rish",

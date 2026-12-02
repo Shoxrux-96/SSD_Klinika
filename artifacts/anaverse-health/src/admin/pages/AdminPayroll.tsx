@@ -728,6 +728,7 @@ export function AdminPayroll({
         return (
           <SalaryModal
             employeeName={emp.fullName}
+            isTech={emp.role === 'texnik' || emp.position === 'Texnik xodim'}
             entry={payroll[emp.id]}
             onClose={() => setEditing(null)}
             onSave={(data) => { upsertEntry({ employeeId: emp.id, ...data }); setEditing(null); }}
@@ -849,9 +850,10 @@ function DoctorDetail({
 }
 
 export function SalaryModal({
-  employeeName, entry, onClose, onSave,
+  employeeName, isTech = false, entry, onClose, onSave,
 }: {
   employeeName: string;
+  isTech?: boolean;
   entry: PayrollEntry | undefined;
   onClose: () => void;
   onSave: (data: Omit<PayrollEntry, 'employeeId'>) => void;
@@ -890,10 +892,18 @@ export function SalaryModal({
               </select>
             </label>
           </div>
-          <label>
-            <span>Laboratoriyaga yo'naltirish bonusi — shifokor (har bemor uchun, so'm)</span>
-            <input type="number" min={0} value={labBonus} onChange={(e) => setLabBonus(Number(e.target.value))} placeholder="Masalan: 20000" />
-          </label>
+          {!isTech && (
+            <label>
+              <span>Laboratoriyaga yo'naltirish bonusi — shifokor (har bemor uchun, so'm)</span>
+              <input type="number" min={0} value={labBonus} onChange={(e) => setLabBonus(Number(e.target.value))} placeholder="Masalan: 20000" />
+            </label>
+          )}
+          {isTech && (
+            <div style={{ color: '#64748b', fontSize: 12, background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: 12 }}>
+              Texnik hodim daromadi — har bir texnik xizmat uchun belgilangan <strong>aniq summa</strong> asosida.
+              Xizmat summalari "Texnik ishlar → Texnik buyurtma" bo'limida ("Texnik xizmat qo'shish") kiritiladi.
+            </div>
+          )}
           <label>
             <span>Izoh</span>
             <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Masalan: KPI bonus bilan" />

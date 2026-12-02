@@ -104,7 +104,9 @@ export function AdminQueue() {
   const [tvOpen, setTvOpen] = useState(false);
   const [chekW, setChekW] = useState<ChekWidth>(() => getChekWidth());
   const changeWidth = (w: ChekWidth) => { setChekWidth(w); setChekW(w); };
-  const pg = usePagination(queue, [queue.length]);
+  // Faol navbat — yakunlanganlar (tugatildi) ro'yxatdan chiqadi (statistikada saqlanadi).
+  const activeQueue = queue.filter((q) => q.status !== 'tugatildi');
+  const pg = usePagination(activeQueue, [activeQueue.length]);
 
   const inRoom = queue.filter((q) => q.status === 'kabinetda').length;
   const waiting = queue.filter((q) => q.status === 'navbatda').length;
@@ -177,7 +179,7 @@ export function AdminQueue() {
               </tr>
             </thead>
             <tbody>
-              {queue.length === 0 && (
+              {activeQueue.length === 0 && (
                 <tr><td colSpan={7} className="admin-cell-muted" style={{ textAlign: 'center', padding: 24 }}>Navbat bo‘sh — bemorlar Qabullar sahifasidan «Keldi» bosilgach bu yerda paydo bo‘ladi</td></tr>
               )}
               {pg.pageRows.map((q) => (

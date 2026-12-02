@@ -42,6 +42,38 @@ export const techJobsTable = pgTable(
   }),
 );
 
+// Texnik ish topshiriqlari — shifokor davolashda texnik hodimni belgilaganda yoziladi.
+// Texnik hodim o'z sahifasida ko'radi, to'lov bo'lgach boshlaydi, natija kiritib yakunlaydi.
+// status: kutilmoqda (yangi) | jarayonda (boshlangan) | yakunlandi (o'zgartirib bo'lmaydi)
+// paymentStatus: unpaid | paid — kassada to'lov qilingach "paid" bo'ladi, shundan keyin boshlash mumkin.
+export const techWorksTable = pgTable(
+  "tech_works",
+  {
+    id: text("id").primaryKey(),
+    treatmentId: text("treatment_id"),               // davolashga bog'lanish (to'lov holati shu orqali)
+    patientId: text("patient_id"),
+    patientName: text("patient_name"),
+    doctorId: text("doctor_id"),                      // yo'naltirgan shifokor
+    doctorName: text("doctor_name"),
+    employeeId: text("employee_id").notNull(),        // texnik hodim
+    serviceName: text("service_name").notNull(),      // bajariladigan texnik ish/xizmat
+    amount: integer("amount").notNull().default(0),   // texnik hodim oladigan summa
+    status: text("status").notNull().default("kutilmoqda"), // kutilmoqda | jarayonda | yakunlandi
+    result: text("result"),                           // texnik hodim kiritgan natija
+    paymentStatus: text("payment_status").notNull().default("unpaid"), // unpaid | paid
+    date: text("date").notNull(),                     // YYYY-MM-DD
+    startedAt: bigint("started_at", { mode: "number" }),
+    completedAt: bigint("completed_at", { mode: "number" }),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+  },
+  (t) => ({
+    byEmployee: index("tech_works_employee_idx").on(t.employeeId),
+    byTreatment: index("tech_works_treatment_idx").on(t.treatmentId),
+    byStatus: index("tech_works_status_idx").on(t.status),
+    uniqWork: uniqueIndex("tech_works_uniq").on(t.treatmentId, t.employeeId, t.serviceName),
+  }),
+);
+
 // Hamshira xizmatlari katalogi — admin yaratadi va narx belgilaydi.
 // Masalan: "Osma ukol", "Mushak ichiga ukol", "Bemor g'amxo'rligi".
 // price = shu xizmat uchun hamshira oladigan standart summa (hamshira jurnalda o'zgartira oladi).
@@ -85,6 +117,7 @@ export const nurseJobsTable = pgTable(
 
 export type TechProduct = typeof techProductsTable.$inferSelect;
 export type TechJob = typeof techJobsTable.$inferSelect;
+export type TechWork = typeof techWorksTable.$inferSelect;
 export type Attendance = typeof attendanceTable.$inferSelect;
 export type NurseService = typeof nurseServicesTable.$inferSelect;
 export type NurseJob = typeof nurseJobsTable.$inferSelect;

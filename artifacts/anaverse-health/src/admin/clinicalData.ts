@@ -167,8 +167,10 @@ export async function addTreatment(t: Omit<Treatment, 'id'>) {
     method: 'POST',
     body: JSON.stringify(trToApi({ ...t, id: `T-${Date.now().toString(36).toUpperCase()}` as any })),
   });
-  trState = [trFromApi(created), ...trState];
+  const row = trFromApi(created);
+  trState = [row, ...trState];
   emitTr();
+  return row;
 }
 export async function updateTreatment(id: string, patch: Partial<Treatment>) {
   const updated = await api<any>(`/treatments/${id}`, {
@@ -327,6 +329,9 @@ export type LabTestRecord = {
   results?: Record<string, string>;
   labDoctor?: string;
   laborant?: string;
+  // To'lov ma'lumotlari (avtomatik hisoblaganda foydalaniladi)
+  price: number;            // Lab narxi (som)
+  paymentStatus: string;    // unpaid | paid | partial
 };
 
 function labFromApi(row: any): LabTestRecord {
@@ -346,6 +351,9 @@ function labFromApi(row: any): LabTestRecord {
     labDoctor: row.doctorId ?? extra.labDoctor,
     laborant: extra.laborant,
     templateId: extra.templateId,
+    // To'lov ma'lumotlari - yangi sanda bazada borishiga ANOQALI
+    price: row.price ?? 0,
+    paymentStatus: row.paymentStatus ?? "unpaid",
   };
 }
 
@@ -380,6 +388,8 @@ export async function addLabTest(t: Omit<LabTestRecord, 'id' | 'createdAt'> & { 
     testName: t.testType,
     status: t.status ?? 'yangi',
     date: t.docDate ?? new Date().toISOString().slice(0, 10),
+    price: t.price ?? 0, // Narx (agar kiritilganda avtomatik transaction yaradaladi)
+    paymentStatus: t.paymentStatus ?? "unpaid", // To'lov holati
     result: JSON.stringify({
       patientName: t.patientName,
       patientJshshir: t.patientJshshir,
@@ -405,6 +415,8 @@ export async function updateLabTest(id: string, patch: Partial<LabTestRecord>) {
   if (patch.testType !== undefined) body.testName = patch.testType;
   if (patch.status !== undefined) body.status = patch.status;
   if (patch.docDate !== undefined) body.date = patch.docDate;
+  if (patch.price !== undefined) body.price = patch.price;
+  if (patch.paymentStatus !== undefined) body.paymentStatus = patch.paymentStatus;
   body.result = JSON.stringify({
     patientName: merged.patientName,
     patientJshshir: merged.patientJshshir,

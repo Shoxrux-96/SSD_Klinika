@@ -6164,6 +6164,15 @@ input[type="range"].clinical-slider::-moz-range-thumb { width: 14px; height: 14p
 .stat-modal .stat-calc { padding: 10px; gap: 8px; }
 
 /* ===== Statsionar: moliyaviy (admin) maydonlar ===== */
+.stat-fee-card { display:flex; align-items:center; flex-wrap:wrap; gap:12px 16px; background:#fff; border:1px solid #e2e8f0; border-radius:12px; padding:12px 16px; margin-bottom:14px; }
+.stat-fee-card > div:first-child { display:flex; flex-direction:column; gap:2px; }
+.stat-fee-card small { font-size:12px; color:#64748b; }
+.stat-fee-card strong { font-size:18px; color:#0f172a; }
+.stat-fee-edit { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.stat-fee-edit input { width:160px; padding:7px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:14px; }
+.stat-fee-edit span { font-size:13px; color:#475569; }
+.stat-fee-hint { font-size:12px; color:#94a3b8; margin-left:auto; }
+.stat-fee-err { width:100%; font-size:12.5px; color:#b91c1c; }
 .stat-pricing { border: 1px dashed #c7d2fe; border-radius: 12px; padding: 10px 12px; background: #fafbff; }
 .stat-pricing-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .stat-pricing-head span { font-size: 13px; font-weight: 600; color: #3730a3; }
