@@ -125,23 +125,10 @@ router.post("/lab-results", async (req, res) => {
     const b = req.body ?? {};
     const patientId = b.patientId;
 
-    // Patient ID bo'lsa, uqinaviy narxni traktatdan olish mumkin
-    let price = 0;
-    let paymentStatus = "unpaid";
-
-    if (patientId) {
-      // Patient traktatlarini tekshirish - agar davolash bo'lsa narx undan olinadi
-      const [treatment] = await db
-        .select({ price: treatmentsTable.price })
-        .from(treatmentsTable)
-        .where(eq(treatmentsTable.patientId, patientId))
-        .limit(1);
-      
-      if (treatment?.price && treatment.price > 0) {
-        price = treatment.price;
-        paymentStatus = "unpaid"; // Yangi lab natijasi uchun avtomatik unpaid
-      }
-    }
+    // Narx faqat xizmat katalogidan (b.serviceId). Davolash narxidan olinmaydi.
+    const billing = await labBilling(String(patientId ?? ""), b.serviceId);
+    const price = billing.price;
+    const paymentStatus = billing.paymentStatus;
 
     const row = {
       id: b.id ?? randomUUID(),
@@ -261,6 +248,31 @@ async function isLabService(serviceId: string): Promise<{ id: string; name: stri
   return { id: svc.id, name: svc.name, price: Math.max(0, Math.round(Number(svc.price) || 0)) };
 }
 
+// Xizmat bemorning davolashi ichida allaqachon hisoblanganmi? (ikki marta to'lovning oldini olish)
+// Faol davolash (yakunlanmagan) yoki bugungi davolash tekshiriladi.
+async function isIncludedInTreatment(patientId: string, serviceName: string): Promise<boolean> {
+  if (!patientId || !serviceName) return false;
+  const today = new Date().toISOString().slice(0, 10);
+  const rows = await db.select().from(treatmentsTable).where(eq(treatmentsTable.patientId, patientId));
+  const want = serviceName.trim().toLowerCase();
+  return rows.some((t) => {
+    if (t.status === "yakunlandi" && t.date !== today) return false;
+    let names: string[] = [];
+    try { names = JSON.parse(t.notes ?? "{}")?.services ?? []; } catch { /* ignore */ }
+    if (t.serviceId) names.push(String(t.serviceId));
+    return names.some((n) => String(n).trim().toLowerCase() === want);
+  });
+}
+
+// Laboratoriya tahlili narxi: faqat xizmat katalogidan. Davolashda allaqachon bo'lsa — "included" (0 so'm).
+async function labBilling(patientId: string, serviceId: unknown): Promise<{ price: number; paymentStatus: string; serviceName?: string }> {
+  if (!serviceId) return { price: 0, paymentStatus: "unpaid" };
+  const svc = await isLabService(String(serviceId));
+  if (!svc) return { price: 0, paymentStatus: "unpaid" };
+  if (await isIncludedInTreatment(patientId, svc.name)) return { price: 0, paymentStatus: "included", serviceName: svc.name };
+  return { price: svc.price, paymentStatus: svc.price > 0 ? "unpaid" : "paid", serviceName: svc.name };
+}
+
 router.post("/lab-results/order", async (req, res) => {
   try {
     const b = req.body ?? {};
@@ -269,6 +281,7 @@ router.post("/lab-results/order", async (req, res) => {
     if (!patientName && !b.patientId) return res.status(400).json({ error: "Bemor tanlanmagan" });
     const svc = await isLabService(String(b.serviceId));
     if (!svc) return res.status(400).json({ error: "Tanlangan xizmat laboratoriya xizmati emas yoki topilmadi" });
+    const billing = await labBilling(String(b.patientId ?? ""), svc.id);
 
     const now = Date.now();
     const [created] = await db.insert(labResultsTable).values({
@@ -284,8 +297,8 @@ router.post("/lab-results/order", async (req, res) => {
       status: "kutilmoqda",
       date: new Date().toISOString().slice(0, 10),
       createdAt: now,
-      price: svc.price,
-      paymentStatus: svc.price > 0 ? "unpaid" : "paid",
+      price: billing.price,
+      paymentStatus: billing.paymentStatus,
       queueItemId: null,
     }).returning();
     res.status(201).json(created);

@@ -45,7 +45,7 @@ export async function payLabOrder(labResultId: string, method: 'naqd' | 'karta' 
   });
 }
 
-// To'lash kutilayotgan (narxli, to'lanmagan, hali boshlanmagan) buyurtmalar — kassa uchun.
+// To'lash kutilayotgan (narxli, to'lanmagan) laboratoriya buyurtmalari — kassa uchun.
 export function useUnpaidLabOrders(enabled: boolean = true): LabOrderRow[] {
   const [rows, setRows] = useState<LabOrderRow[]>([]);
   useEffect(() => {
@@ -54,7 +54,8 @@ export function useUnpaidLabOrders(enabled: boolean = true): LabOrderRow[] {
     const load = () => api<LabOrderRow[]>('/lab-results')
       .then((all) => {
         if (!alive) return;
-        setRows(all.filter((r) => r.price > 0 && r.paymentStatus !== 'paid' && r.status === 'kutilmoqda')
+        // Narxli, hali to'lanmagan (kutilmoqda, jarayonda yoki tayyor) — barchasi kassaga tushadi.
+        setRows(all.filter((r) => r.price > 0 && r.paymentStatus !== 'paid' && r.paymentStatus !== 'included')
           .sort((a, b) => b.createdAt - a.createdAt));
       })
       .catch(() => {});

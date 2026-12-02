@@ -4,7 +4,7 @@ import {
   CheckCircle2, Clock, Droplet, Eye, FileText, FlaskConical, Microscope,
   Printer, Save, Scan, Search, Trash2, X, XCircle, Zap, FileImage,
 } from 'lucide-react';
-import { usePatients, useEmployees, useQueue } from '../store';
+import { usePatients, useEmployees, useQueue, useServices, useServiceCategories } from '../store';
 import { LabOrderModal } from './LabOrderModal';
 import { usePagination, TablePagination } from '../components/TablePagination';
 import { registerRefetcher } from '../realtime';
@@ -32,6 +32,7 @@ type LabTest = {
   doctorId?: string;
   doctorName?: string;
   templateId: string;
+  serviceId?: string;       // xizmat katalogidagi laboratoriya xizmati (narx shu yerdan)
   testType: string;
   priority: 'oddiy' | 'shoshilinch';
   status: LabStatus;
@@ -362,12 +363,13 @@ function labToRowBody(t: Partial<LabTest> & { id?: string }) {
   const {
     id, patientName, testType, status, docDate, labDoctor,
     patientId, patientJshshir, queueId, doctorId, doctorName, templateId, priority, docNumber,
-    patientBirth, patientAddress, sampleDate, laborant, results, resultNote, readyAt, price, paymentStatus,
+    patientBirth, patientAddress, sampleDate, laborant, results, resultNote, readyAt, price, paymentStatus, serviceId,
   } = t;
   // UUID bo'lsa UUID, aks holda ism — eski yozuvlar uchun fallback
   const dbPatientId = patientId ?? patientName;
   return {
     ...(id ? { id } : {}),
+    ...(serviceId ? { serviceId } : {}),
     ...(dbPatientId !== undefined ? { patientId: dbPatientId } : {}),
     ...(patientJshshir !== undefined ? { patientJshshir } : {}),
     ...(testType !== undefined ? { testName: testType } : {}),
@@ -930,6 +932,17 @@ function DocInlineEditor({
   const [doctorId, setDoctorId] = useState('');
   const [priority, setPriority] = useState<'oddiy' | 'shoshilinch'>('oddiy');
 
+  // Laboratoriya xizmati (narx shu xizmatdan). Shablon nomi bilan mos xizmat avtomatik tanlanadi.
+  const catalogServices = useServices();
+  const catalogCats = useServiceCategories();
+  const labServices = useMemo(() => {
+    const ids = new Set(catalogCats.filter((c) => /lab/i.test(c.name ?? '')).map((c) => c.id));
+    return catalogServices.filter((s) => !s.archived && ids.has(s.categoryId ?? ''));
+  }, [catalogServices, catalogCats]);
+  const [serviceId, setServiceId] = useState<string>(() =>
+    labServices.find((s) => s.name.trim().toLowerCase() === tpl.title.trim().toLowerCase())?.id ?? '');
+  const pickedService = labServices.find((s) => s.id === serviceId);
+
   const [docNumber, setDocNumber] = useState('');
   const [docDate, setDocDate] = useState(todayStr());
   const [patientName, setPatientName] = useState(initialPatientName ?? '');
@@ -958,7 +971,9 @@ function DocInlineEditor({
   };
 
   const chosenName = patientName.trim() || selectedPatient?.fullName || '';
-  const canSave = chosenName.length > 0;
+  // Xizmat katalogda bo'lsa — tanlash majburiy (aks holda tahlil to'lovsiz o'tib ketadi).
+  const serviceOk = labServices.length === 0 || !!serviceId;
+  const canSave = chosenName.length > 0 && serviceOk;
 
   const buildPayload = (): NewTestPayload => {
     const doc = employees.find((e) => e.id === doctorId);
@@ -977,7 +992,8 @@ function DocInlineEditor({
       docNumber, docDate, patientBirth, patientAddress, sampleDate,
       labDoctor, laborant,
       results: values,
-      price: 0, // Default price, can be updated later
+      serviceId: serviceId || undefined,
+      price: 0, // server katalogdan hisoblaydi (klient narxi e'tiborga olinmaydi)
       paymentStatus: "unpaid",
     };
   };
@@ -1095,6 +1111,22 @@ function DocInlineEditor({
                   <span><strong>Shoshilinch</strong><small>Darhol bajariladi</small></span>
                 </button>
               </div>
+            </section>
+
+            <section className="lab-section">
+              <div className="lab-section-head">
+                <div className="lab-section-dot" style={{ background: '#0ea5a3' }}><FlaskConical size={14} /></div>
+                <div><strong>Xizmat va to'lov</strong><small>Narx xizmat katalogidan olinadi</small></div>
+              </div>
+              <label className="tw-label" style={{ display: 'block' }}>
+                <span>Laboratoriya xizmati</span>
+                <select value={serviceId} onChange={(e) => setServiceId(e.target.value)}>
+                  <option value="">— tanlang —</option>
+                  {labServices.map((s) => <option key={s.id} value={s.id}>{s.name} — {new Intl.NumberFormat('uz-UZ').format(s.price)} so'm</option>)}
+                </select>
+              </label>
+              {labServices.length === 0 && <small style={{ color: '#b45309' }}>Laboratoriya xizmatlari katalogda yo'q — avval Xizmatlar bo'limida qo'shing.</small>}
+              {pickedService && <small style={{ color: '#475569' }}>Summa: <strong>{new Intl.NumberFormat('uz-UZ').format(pickedService.price)} so'm</strong> — bemor davolashida bo'lsa, qayta hisoblanmaydi.</small>}
             </section>
           </div>
 
