@@ -5,6 +5,7 @@ import {
   Printer, Save, Scan, Search, Trash2, X, XCircle, Zap, FileImage,
 } from 'lucide-react';
 import { usePatients, useEmployees, useQueue } from '../store';
+import { LabOrderModal } from './LabOrderModal';
 import { usePagination, TablePagination } from '../components/TablePagination';
 import { registerRefetcher } from '../realtime';
 import { useAuth } from '../../auth/AuthContext';
@@ -515,6 +516,7 @@ export function AdminLaboratory() {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<LabStatus | 'all'>('all');
   const [picker, setPicker] = useState<null | { patientId?: string; patientName?: string; queueId?: string }>(null);
+  const [orderOpen, setOrderOpen] = useState(false);
   const [previewTpl, setPreviewTpl] = useState<LabTemplate | null>(null);
   const [editing, setEditing] = useState<LabTest | null>(null);
   const [viewing, setViewing] = useState<LabTest | null>(null);
@@ -555,6 +557,9 @@ export function AdminLaboratory() {
         </div>
         {!readOnly && (
           <div className="admin-page-actions">
+            <button className="admin-btn admin-btn-ghost" onClick={() => setOrderOpen(true)}>
+              + Xizmat bo'yicha qabul
+            </button>
             <button className="admin-btn admin-btn-primary" onClick={() => setPicker({})}>
               + Yangi tahlil
             </button>
@@ -682,7 +687,11 @@ export function AdminLaboratory() {
                   <td><span className={`admin-chip ${statusChip[t.status]}`}>{statusLabel[t.status]}</span></td>
                   <td>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      {canEdit && !readOnly && (
+                      {/* To'lov qilinmagan narxli tahlil — kassa to'lamaguncha boshlanmaydi */}
+                      {canEdit && !readOnly && t.price > 0 && t.paymentStatus !== 'paid' && t.status === 'kutilmoqda' && (
+                        <span className="admin-chip chip-wait">To'lov kutilmoqda</span>
+                      )}
+                      {canEdit && !readOnly && !(t.price > 0 && t.paymentStatus !== 'paid' && t.status === 'kutilmoqda') && (
                         <button
                           className="admin-btn admin-btn-primary"
                           style={{ padding: '4px 8px', fontSize: 12 }}
@@ -729,7 +738,8 @@ export function AdminLaboratory() {
         </div>
       </section>
 
-      {picker && (
+      {orderOpen && <LabOrderModal onClose={() => setOrderOpen(false)} />}
+            {picker && (
         <DocPickerModal
           initialPatientId={picker.patientId}
           initialPatientName={picker.patientName}

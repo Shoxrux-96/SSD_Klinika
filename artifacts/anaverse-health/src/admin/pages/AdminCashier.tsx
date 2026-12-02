@@ -15,6 +15,7 @@ import {
   type PromoCode,
 } from '../../promoSettings';
 import { useContactSettings } from '../../contactSettings';
+import { LabPaymentsCard } from './LabPaymentsCard';
 
 /* ---------------- Types & API glue ---------------- */
 type Method = 'naqd' | 'plastik' | 'bank';
@@ -385,6 +386,8 @@ export function AdminCashier() {
           <button className="admin-btn admin-btn-primary" onClick={() => setOpen(true)}>+ Yangi to‘lov</button>
         </div>
       </div>
+
+      <LabPaymentsCard />
 
       {/* 4 KPI cards */}
       <div className="cash-kpis">

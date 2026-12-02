@@ -94,6 +94,9 @@ const RULES: Rule[] = [
   { path: "/prescriptions", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: DOCTOR_WRITE },
 
   // Laboratoriya — ko'rish hamma, yozish faqat laborant (shifokor faqat ko'radi)
+  // Laboratoriya buyurtmasi (laborant qabulda xizmat tanlaydi) va kassa to'lovi
+  { path: "/lab-results/order", methods: ["POST"], roles: LAB_WRITE },
+  { path: "/lab-payments", methods: ["POST"], roles: FINANCE_PLUS_REG },
   { path: "/lab-results", methods: ["GET"], roles: ALL_STAFF },
   { path: "/lab-results", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: LAB_WRITE },
 

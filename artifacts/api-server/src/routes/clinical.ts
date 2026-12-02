@@ -8,6 +8,9 @@ import {
   stationaryTreatmentsTable,
   settingsTable,
   employeesTable,
+  servicesTable,
+  serviceCategoriesTable,
+  transactionsTable,
 } from "@workspace/db";
 import { eq, sql } from "drizzle-orm";
 import { crudRouter } from "../lib/crud";
@@ -195,6 +198,11 @@ router.patch("/lab-results/:id", async (req, res) => {
 
     if (!existingResult) return res.status(404).json({ error: "Not found" });
 
+    // To'lovsiz tahlil ishga tushmaydi: narxli buyurtma faqat to'langandan keyin jarayonga o'tadi.
+    if (patch.status && patch.status !== "kutilmoqda" && existingResult.price > 0 && existingResult.paymentStatus !== "paid") {
+      return res.status(409).json({ error: "To'lov qilinmagan — tahlil boshlanmaydi" });
+    }
+
     // Faqat test ma'lumotlarini tahrirlash - narx o'zgartirilmagan
     const updateData: any = {};
     if (patch.testName !== undefined) updateData.testName = patch.testName;
@@ -239,6 +247,87 @@ router.delete("/lab-results/:id", async (req, res) => {
     .returning();
   if (!row) return res.status(404).json({ error: "Not found" });
   res.status(204).send();
+});
+
+// --- Laboratoriya buyurtmasi (laborant to'g'ridan-to'g'ri qabulda xizmat tanlaydi) ---
+// Narx serverda xizmat katalogidan olinadi (klient narxini yubora olmaydi). Yangi buyurtma
+// to'lanmagan holatda yaratiladi; kassa to'lagach (POST /lab-payments) laborant ishni boshlaydi.
+async function isLabService(serviceId: string): Promise<{ id: string; name: string; price: number } | null> {
+  const [svc] = await db.select().from(servicesTable).where(eq(servicesTable.id, serviceId));
+  if (!svc || svc.archived) return null;
+  const cats = await db.select().from(serviceCategoriesTable);
+  const labCatIds = new Set(cats.filter((c) => /lab/i.test(c.name ?? "")).map((c) => c.id));
+  if (!svc.categoryId || !labCatIds.has(svc.categoryId)) return null;
+  return { id: svc.id, name: svc.name, price: Math.max(0, Math.round(Number(svc.price) || 0)) };
+}
+
+router.post("/lab-results/order", async (req, res) => {
+  try {
+    const b = req.body ?? {};
+    const patientName = String(b.patientName ?? "").trim();
+    if (!b.serviceId) return res.status(400).json({ error: "Xizmat tanlanmagan" });
+    if (!patientName && !b.patientId) return res.status(400).json({ error: "Bemor tanlanmagan" });
+    const svc = await isLabService(String(b.serviceId));
+    if (!svc) return res.status(400).json({ error: "Tanlangan xizmat laboratoriya xizmati emas yoki topilmadi" });
+
+    const now = Date.now();
+    const [created] = await db.insert(labResultsTable).values({
+      id: randomUUID(),
+      patientId: b.patientId ?? `walkin_${now}`,
+      patientJshshir: b.patientJshshir ?? null,
+      doctorId: null,
+      treatmentId: null,
+      testName: svc.name,
+      result: JSON.stringify({ patientName, serviceId: svc.id, source: "order" }),
+      unit: "",
+      referenceRange: "",
+      status: "kutilmoqda",
+      date: new Date().toISOString().slice(0, 10),
+      createdAt: now,
+      price: svc.price,
+      paymentStatus: svc.price > 0 ? "unpaid" : "paid",
+      queueItemId: null,
+    }).returning();
+    res.status(201).json(created);
+  } catch (e: any) {
+    res.status(400).json({ error: safeErrorMessage(e, "Laboratoriya buyurtmasini yaratishda xatolik") });
+  }
+});
+
+// Kassa to'lovi: lab buyurtma paid bo'ladi va kirim (income) tranzaksiyasi yoziladi.
+router.post("/lab-payments", async (req, res) => {
+  try {
+    const labResultId = String(req.body?.labResultId ?? "");
+    const method = ["naqd", "karta", "transfer"].includes(req.body?.method) ? req.body.method : "naqd";
+    if (!labResultId) return res.status(400).json({ error: "Buyurtma ko'rsatilmagan" });
+    const out = await db.transaction(async (tx) => {
+      const [row] = await tx.select().from(labResultsTable).where(eq(labResultsTable.id, labResultId));
+      if (!row) return { status: 404, body: { error: "Buyurtma topilmadi" } };
+      if (row.paymentStatus === "paid") return { status: 409, body: { error: "Allaqachon to'langan" } };
+      if (!(row.price > 0)) return { status: 400, body: { error: "Bu tahlil uchun to'lov talab qilinmaydi" } };
+      const [paid] = await tx.update(labResultsTable)
+        .set({ paymentStatus: "paid" })
+        .where(eq(labResultsTable.id, labResultId))
+        .returning();
+      const [trx] = await tx.insert(transactionsTable).values({
+        id: randomUUID(),
+        type: "income",
+        amount: row.price,
+        currency: "som",
+        method,
+        patientId: row.patientId,
+        serviceId: null,
+        employeeId: null,
+        description: JSON.stringify({ kind: "lab", labResultId, testName: row.testName }),
+        date: new Date().toISOString().slice(0, 10),
+        createdAt: Date.now(),
+      }).returning();
+      return { status: 201, body: { lab: paid, transactionId: trx.id } };
+    });
+    res.status(out.status).json(out.body);
+  } catch (e: any) {
+    res.status(400).json({ error: safeErrorMessage(e, "To'lovni qayd etishda xatolik") });
+  }
 });
 
 export default router;
