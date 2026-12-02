@@ -12,21 +12,32 @@ import {
   serviceCategoriesTable,
   transactionsTable,
 } from "@workspace/db";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { crudRouter } from "../lib/crud";
 import { safeErrorMessage } from "../lib/safeError";
 
 const router: IRouter = Router();
 
 
+// Laboratoriya buyurtmasi bo'yicha to'langan jami (har bir to'lov — tranzaksiya, lab_result_id orqali).
+async function labPaidMap(labIds?: string[]): Promise<Map<string, number>> {
+  const rows = await db
+    .select({ id: transactionsTable.labResultId, sum: sql<number>`coalesce(sum(${transactionsTable.amount}), 0)` })
+    .from(transactionsTable)
+    .where(labIds
+      ? and(sql`${transactionsTable.labResultId} is not null`, inArray(transactionsTable.labResultId, labIds))
+      : sql`${transactionsTable.labResultId} is not null`)
+    .groupBy(transactionsTable.labResultId);
+  return new Map(rows.filter((r) => r.id).map((r) => [String(r.id), Number(r.sum) || 0]));
+}
+
 // Laboratoriya kreditini hisoblash: to'langan laboratoriya tahlili (paid, price>0) davolash ichidagi
 // xuddi shu nomdagi xizmat summasidan AYIRILADI — bemor ikki marta to'lamasin.
 // Har to'lov faqat bitta davolash xizmatiga bog'lanadi (eng eski mos davolash). Hisob o'qish vaqtida
 // qayta hisoblanadi, shuning uchun to'lov/davolash o'zgarganda sinxronlash muammosi yo'q.
 async function computeLabCredits(patientId?: string) {
-  const labWhere = patientId
-    ? and(eq(labResultsTable.patientId, patientId), eq(labResultsTable.paymentStatus, "paid"))
-    : eq(labResultsTable.paymentStatus, "paid");
+  const payingStatus = inArray(labResultsTable.paymentStatus, ["paid", "partial"]);
+  const labWhere = patientId ? and(eq(labResultsTable.patientId, patientId), payingStatus) : payingStatus;
   const trWhere = patientId ? eq(treatmentsTable.patientId, patientId) : undefined;
   const [labs, trs] = await Promise.all([
     db.select().from(labResultsTable).where(labWhere).orderBy(labResultsTable.createdAt),
@@ -37,15 +48,17 @@ async function computeLabCredits(patientId?: string) {
   // treatmentId -> { amount, names }
   const out = new Map<string, { amount: number; names: string[] }>();
   const used = new Set<string>(); // "treatmentId|key" — bir xizmat bir marta kreditlanadi
+  const paid = await labPaidMap(labs.map((l) => l.id));
   for (const lab of labs) {
-    if (!(lab.price > 0)) continue;
+    const paidAmt = Math.min(lab.price, paid.get(lab.id) ?? 0);
+    if (!(paidAmt > 0)) continue;
     const key = lab.serviceId ? `id:${lab.serviceId}` : `name:${String(lab.testName ?? "").trim().toLowerCase()}`;
     const svc = { id: lab.serviceId ?? "", name: String(lab.testName ?? "") };
     const tr = trs.find((t) => t.patientId === lab.patientId && treatmentCovers(t, svc) && !used.has(`${t.id}|${key}`));
     if (!tr) continue;
     used.add(`${tr.id}|${key}`);
     const cur = out.get(tr.id) ?? { amount: 0, names: [] };
-    cur.amount += lab.price;
+    cur.amount += paidAmt;
     cur.names.push(lab.testName);
     out.set(tr.id, cur);
   }
@@ -269,7 +282,8 @@ router.patch("/lab-results/:id", async (req, res) => {
 
 router.get("/lab-results", async (_req, res) => {
   const rows = await db.select().from(labResultsTable).orderBy(labResultsTable.createdAt);
-  res.json(rows);
+  const paid = await labPaidMap(rows.map((r) => r.id));
+  res.json(rows.map((r) => ({ ...r, paidAmount: paid.get(r.id) ?? 0 })));
 });
 
 router.get("/lab-results/:id", async (req, res) => {
@@ -372,35 +386,56 @@ router.post("/lab-results/order", async (req, res) => {
   }
 });
 
-// Kassa to'lovi: lab buyurtma paid bo'ladi va kirim (income) tranzaksiyasi yoziladi.
+// Kassa to'lovi (qisman yoki to'liq). Har to'lov alohida tranzaksiya, lab_result_id bilan.
+// Qoldiq (price − to'langan) dan ortiq to'lash mumkin emas; qator blokirovka qilinadi (parallel to'lov yo'q).
 router.post("/lab-payments", async (req, res) => {
   try {
     const labResultId = String(req.body?.labResultId ?? "");
     const method = ["naqd", "karta", "transfer"].includes(req.body?.method) ? req.body.method : "naqd";
     if (!labResultId) return res.status(400).json({ error: "Buyurtma ko'rsatilmagan" });
+    const reqAmount = req.body?.amount === undefined || req.body?.amount === null || req.body?.amount === ""
+      ? null : Math.round(Number(req.body.amount));
+    if (reqAmount !== null && (!Number.isFinite(reqAmount) || reqAmount <= 0)) {
+      return res.status(400).json({ error: "To'lov summasi noto'g'ri" });
+    }
     const out = await db.transaction(async (tx) => {
-      const [row] = await tx.select().from(labResultsTable).where(eq(labResultsTable.id, labResultId));
+      const [row] = await tx.select().from(labResultsTable)
+        .where(eq(labResultsTable.id, labResultId)).for("update");
       if (!row) return { status: 404, body: { error: "Buyurtma topilmadi" } };
-      if (row.paymentStatus === "paid") return { status: 409, body: { error: "Allaqachon to'langan" } };
       if (!(row.price > 0)) return { status: 400, body: { error: "Bu tahlil uchun to'lov talab qilinmaydi" } };
-      const [paid] = await tx.update(labResultsTable)
-        .set({ paymentStatus: "paid" })
+      const [sumRow] = await tx.select({ sum: sql<number>`coalesce(sum(${transactionsTable.amount}), 0)` })
+        .from(transactionsTable).where(eq(transactionsTable.labResultId, labResultId));
+      const alreadyPaid = Number(sumRow?.sum) || 0;
+      const remaining = row.price - alreadyPaid;
+      if (remaining <= 0) return { status: 409, body: { error: "Allaqachon to'liq to'langan" } };
+      const amount = reqAmount ?? remaining;
+      if (amount > remaining) {
+        return { status: 400, body: { error: `Qoldiqdan ko'p to'lab bo'lmaydi (qoldiq: ${remaining})`, remaining } };
+      }
+      const newPaid = alreadyPaid + amount;
+      const status = newPaid >= row.price ? "paid" : "partial";
+      const [lab] = await tx.update(labResultsTable)
+        .set({ paymentStatus: status })
         .where(eq(labResultsTable.id, labResultId))
         .returning();
       const [trx] = await tx.insert(transactionsTable).values({
         id: randomUUID(),
         type: "income",
-        amount: row.price,
+        amount,
         currency: "som",
         method,
         patientId: row.patientId,
-        serviceId: null,
+        serviceId: row.serviceId ?? null,
         employeeId: null,
+        labResultId,
         description: JSON.stringify({ kind: "lab", labResultId, testName: row.testName }),
         date: new Date().toISOString().slice(0, 10),
         createdAt: Date.now(),
       }).returning();
-      return { status: 201, body: { lab: paid, transactionId: trx.id } };
+      return {
+        status: 201,
+        body: { lab: { ...lab, paidAmount: newPaid }, transactionId: trx.id, paid: amount, remaining: row.price - newPaid },
+      };
     });
     res.status(out.status).json(out.body);
   } catch (e: any) {

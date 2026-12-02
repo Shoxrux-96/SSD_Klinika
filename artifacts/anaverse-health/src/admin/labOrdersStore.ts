@@ -10,7 +10,8 @@ export type LabOrderRow = {
   result: string | null;
   status: string;
   price: number;
-  paymentStatus: string;
+  paymentStatus: string;   // unpaid | partial | paid | included
+  paidAmount?: number;     // shu ana qadar to'langan jami (tranzaksiyalar yig'indisi)
   createdAt: number;
   date: string;
 };
@@ -38,11 +39,17 @@ export async function createLabOrder(input: { patientId?: string; patientName: s
   return api<LabOrderRow>('/lab-results/order', { method: 'POST', body: JSON.stringify(input) });
 }
 
-export async function payLabOrder(labResultId: string, method: 'naqd' | 'karta' | 'transfer' = 'naqd') {
-  return api<{ lab: LabOrderRow; transactionId: string }>('/lab-payments', {
+// Qisman yoki to'liq to'lov. amount berilmasa — qoldiqning hammasi.
+export async function payLabOrder(labResultId: string, method: 'naqd' | 'karta' | 'transfer' = 'naqd', amount?: number) {
+  return api<{ lab: LabOrderRow; transactionId: string; paid: number; remaining: number }>('/lab-payments', {
     method: 'POST',
-    body: JSON.stringify({ labResultId, method }),
+    body: JSON.stringify({ labResultId, method, ...(amount !== undefined ? { amount } : {}) }),
   });
+}
+
+// Buyurtmaning qoldig'i (narx − to'langan). Faqat qoldig'i bor buyurtmalar kassada chiqadi.
+export function labRemaining(r: LabOrderRow): number {
+  return Math.max(0, (r.price || 0) - (r.paidAmount || 0));
 }
 
 // To'lash kutilayotgan (narxli, to'lanmagan) laboratoriya buyurtmalari — kassa uchun.
@@ -55,7 +62,7 @@ export function useUnpaidLabOrders(enabled: boolean = true): LabOrderRow[] {
       .then((all) => {
         if (!alive) return;
         // Narxli, hali to'lanmagan (kutilmoqda, jarayonda yoki tayyor) — barchasi kassaga tushadi.
-        setRows(all.filter((r) => r.price > 0 && r.paymentStatus !== 'paid' && r.paymentStatus !== 'included')
+        setRows(all.filter((r) => r.price > 0 && r.paymentStatus !== 'paid' && r.paymentStatus !== 'included' && labRemaining(r) > 0)
           .sort((a, b) => b.createdAt - a.createdAt));
       })
       .catch(() => {});
