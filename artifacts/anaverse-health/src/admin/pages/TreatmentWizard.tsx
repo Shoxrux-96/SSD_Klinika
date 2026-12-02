@@ -421,6 +421,8 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
       diagnosis,
       service: serviceNames[0],
       services: serviceNames,
+      // Xizmat ID lari — laboratoriya bilan bog'lanish (nom emas, ID bo'yicha; ikki marta to'lovning oldini olish)
+      serviceIds: selectedServices.map((s) => s.id),
       amount: totalAmount,
       complaints,
       methods: treatmentPlan,

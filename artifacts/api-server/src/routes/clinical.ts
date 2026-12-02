@@ -34,21 +34,16 @@ async function computeLabCredits(patientId?: string) {
       ? db.select().from(treatmentsTable).where(trWhere).orderBy(treatmentsTable.createdAt)
       : db.select().from(treatmentsTable).orderBy(treatmentsTable.createdAt),
   ]);
-  const names = (t: any): string[] => {
-    let list: string[] = [];
-    try { list = JSON.parse(t.notes ?? "{}")?.services ?? []; } catch { /* ignore */ }
-    if (t.serviceId) list.push(String(t.serviceId));
-    return list.map((n) => String(n).trim().toLowerCase());
-  };
   // treatmentId -> { amount, names }
   const out = new Map<string, { amount: number; names: string[] }>();
-  const used = new Set<string>(); // "treatmentId|name" — bir xizmat bir marta kreditlanadi
+  const used = new Set<string>(); // "treatmentId|key" — bir xizmat bir marta kreditlanadi
   for (const lab of labs) {
-    const want = String(lab.testName ?? "").trim().toLowerCase();
-    if (!want || !(lab.price > 0)) continue;
-    const tr = trs.find((t) => t.patientId === lab.patientId && names(t).includes(want) && !used.has(`${t.id}|${want}`));
+    if (!(lab.price > 0)) continue;
+    const key = lab.serviceId ? `id:${lab.serviceId}` : `name:${String(lab.testName ?? "").trim().toLowerCase()}`;
+    const svc = { id: lab.serviceId ?? "", name: String(lab.testName ?? "") };
+    const tr = trs.find((t) => t.patientId === lab.patientId && treatmentCovers(t, svc) && !used.has(`${t.id}|${key}`));
     if (!tr) continue;
-    used.add(`${tr.id}|${want}`);
+    used.add(`${tr.id}|${key}`);
     const cur = out.get(tr.id) ?? { amount: 0, names: [] };
     cur.amount += lab.price;
     cur.names.push(lab.testName);
@@ -190,6 +185,7 @@ router.post("/lab-results", async (req, res) => {
     const paymentStatus = billing.paymentStatus;
 
     const row = {
+      serviceId: b.serviceId ? String(b.serviceId) : null,
       id: b.id ?? randomUUID(),
       patientId: patientId,
       patientJshshir: b.patientJshshir,
@@ -307,20 +303,29 @@ async function isLabService(serviceId: string): Promise<{ id: string; name: stri
   return { id: svc.id, name: svc.name, price: Math.max(0, Math.round(Number(svc.price) || 0)) };
 }
 
+// Davolash xizmatlari: ID ro'yxati (notes.serviceIds — yangi yozuvlar) va nomlar (eski yozuvlar uchun).
+function treatmentServices(t: { notes?: string | null; serviceId?: string | null }) {
+  let parsed: any = {};
+  try { parsed = JSON.parse(t.notes ?? "{}") ?? {}; } catch { /* ignore */ }
+  const ids: string[] = Array.isArray(parsed.serviceIds) ? parsed.serviceIds.map(String) : [];
+  const names: string[] = Array.isArray(parsed.services) ? parsed.services.map((n: any) => String(n).trim().toLowerCase()) : [];
+  return { ids, names, hasIds: ids.length > 0 };
+}
+
+// Laboratoriya xizmati davolashda bormi? Yangi (ID bor) davolashda FAQAT ID bo'yicha solishtiriladi;
+// eski (ID yo'q) davolashda xizmat nomi bo'yicha (orqaga moslik).
+function treatmentCovers(t: any, svc: { id: string; name: string }): boolean {
+  const s = treatmentServices(t);
+  if (s.hasIds) return s.ids.includes(svc.id);
+  return s.names.includes(svc.name.trim().toLowerCase());
+}
+
 // Xizmat bemorning davolashi ichida allaqachon hisoblanganmi? (ikki marta to'lovning oldini olish)
-// Faol davolash (yakunlanmagan) yoki bugungi davolash tekshiriladi.
-async function isIncludedInTreatment(patientId: string, serviceName: string): Promise<boolean> {
-  if (!patientId || !serviceName) return false;
+async function isIncludedInTreatment(patientId: string, svc: { id: string; name: string }): Promise<boolean> {
+  if (!patientId || !svc?.id) return false;
   const today = new Date().toISOString().slice(0, 10);
   const rows = await db.select().from(treatmentsTable).where(eq(treatmentsTable.patientId, patientId));
-  const want = serviceName.trim().toLowerCase();
-  return rows.some((t) => {
-    if (t.status === "yakunlandi" && t.date !== today) return false;
-    let names: string[] = [];
-    try { names = JSON.parse(t.notes ?? "{}")?.services ?? []; } catch { /* ignore */ }
-    if (t.serviceId) names.push(String(t.serviceId));
-    return names.some((n) => String(n).trim().toLowerCase() === want);
-  });
+  return rows.some((t) => !(t.status === "yakunlandi" && t.date !== today) && treatmentCovers(t, svc));
 }
 
 // Laboratoriya tahlili narxi: faqat xizmat katalogidan. Davolashda allaqachon bo'lsa — "included" (0 so'm).
@@ -328,7 +333,7 @@ async function labBilling(patientId: string, serviceId: unknown): Promise<{ pric
   if (!serviceId) return { price: 0, paymentStatus: "unpaid" };
   const svc = await isLabService(String(serviceId));
   if (!svc) return { price: 0, paymentStatus: "unpaid" };
-  if (await isIncludedInTreatment(patientId, svc.name)) return { price: 0, paymentStatus: "included", serviceName: svc.name };
+  if (await isIncludedInTreatment(patientId, svc)) return { price: 0, paymentStatus: "included", serviceName: svc.name };
   return { price: svc.price, paymentStatus: svc.price > 0 ? "unpaid" : "paid", serviceName: svc.name };
 }
 
@@ -349,8 +354,9 @@ router.post("/lab-results/order", async (req, res) => {
       patientJshshir: b.patientJshshir ?? null,
       doctorId: null,
       treatmentId: null,
+      serviceId: svc.id,
       testName: svc.name,
-      result: JSON.stringify({ patientName, serviceId: svc.id, source: "order" }),
+      result: JSON.stringify({ patientName, source: "order" }),
       unit: "",
       referenceRange: "",
       status: "kutilmoqda",
