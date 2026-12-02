@@ -4,8 +4,8 @@
 set -euo pipefail
 
 # Loyiha ildiz va .env
-ROOT="/opt/ssd-klinika"
-BACKUP_DIR="/var/backups/ssd-klinika"
+ROOT="${SSD_ROOT:-/opt/ssd-klinika-v2}"
+BACKUP_DIR="${SSD_BACKUP_DIR:-/var/backups/ssd-klinika}"
 RETENTION_DAYS=14
 
 mkdir -p "$BACKUP_DIR"
