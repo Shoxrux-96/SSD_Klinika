@@ -2,6 +2,15 @@ import { Router, type IRouter } from "express";
 
 const router: IRouter = Router();
 
+// PRODUCTION: API hujjatlari (sxema/endpointlar ro'yxati) reconnaissance uchun — faqat DOCS_ENABLED=true bo'lsa.
+router.use((req, res, next) => {
+  const isDocs = req.path.startsWith("/docs") || req.path.startsWith("/openapi");
+  if (isDocs && process.env.NODE_ENV === "production" && process.env.DOCS_ENABLED !== "true") {
+    return res.status(404).json({ error: "Not found" });
+  }
+  next();
+});
+
 const openapiYaml = `openapi: 3.1.0
 info:
   title: SSD Klinika API

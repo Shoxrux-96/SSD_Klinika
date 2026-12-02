@@ -35,7 +35,10 @@ function loadPasswordsFromShell() {
   return map;
 }
 
-const shellPws = loadPasswordsFromShell();
+// PRODUCTION: repodagi dev parollar (seed-users.sh) HECH QACHON ishlatilmaydi.
+const IS_PROD = process.env.NODE_ENV === "production";
+const shellPws = IS_PROD ? {} : loadPasswordsFromShell();
+const generated = []; // production'da yaratilgan parollar — bir marta ko'rsatiladi
 
 function randomPw() {
   // 12 belgi, alnum + bitta maxsus belgi
@@ -48,7 +51,9 @@ function pickPw(login, envKey) {
   if (envVal && envVal.length >= 8) return envVal;
   const shellVal = shellPws[login];
   if (shellVal && shellVal.length >= 8) return shellVal;
-  return randomPw();
+  const pw = randomPw();
+  if (IS_PROD) generated.push({ login, pw });
+  return pw;
 }
 
 const USERS = [
@@ -74,10 +79,18 @@ for (const u of USERS) {
     [u.username],
   );
   if (existing.rowCount > 0) {
-    await client.query(
-      `UPDATE employees SET password_hash = $1, role = $2, full_name = $3 WHERE username = $4`,
-      [pwHash, u.role, u.fullName, u.username],
-    );
+    // Production: mavjud parolni qayta yozmaymiz (har deploy parol reset bo'lmasin).
+    if (IS_PROD) {
+      await client.query(
+        `UPDATE employees SET role = $1, full_name = $2 WHERE username = $3`,
+        [u.role, u.fullName, u.username],
+      );
+    } else {
+      await client.query(
+        `UPDATE employees SET password_hash = $1, role = $2, full_name = $3 WHERE username = $4`,
+        [pwHash, u.role, u.fullName, u.username],
+      );
+    }
     console.log(`  ↻ ${u.username.padEnd(28)} (${u.role})`);
   } else {
     const id = randomUUID();
@@ -89,6 +102,11 @@ for (const u of USERS) {
     );
     console.log(`  + ${u.username.padEnd(28)} (${u.role})`);
   }
+}
+
+if (IS_PROD && generated.length) {
+  console.log("\n  ⚠ Yangi tasodifiy parollar (bir marta ko'rsatiladi — darhol o'zgartiring):");
+  for (const g of generated) console.log(`     ${g.login}  ${g.pw}`);
 }
 
 // Eski qisqa loginli yozuvlarni olib tashlash (admin, shifokor, laborant, ...)
