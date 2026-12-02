@@ -18,11 +18,12 @@ const PUBLIC_PATHS = new Set([
 // shifokor karuseli, xizmatlar katalogi, aloqa ma'lumotlari. Faqat o'qish
 // uchun. Yozish (POST/PUT/PATCH/DELETE) hamon avtorizatsiya talab qiladi.
 // Ochiq GET yo'llar (anonim landing uchun). Handler token bo'lsa to'liq, bo'lmasa qisqartirilgan javob beradi.
-// /assignments bu yerda yo'q — ulush foizlari faqat xodimlarga.
+// /assignments ham ochiq, lekin handler anonimga bo'sh ro'yxat qaytaradi (ulush foizlari yashiriladi).
 const PUBLIC_GET_PATHS = new Set([
   "/employees",
   "/services",
   "/service-categories",
+  "/assignments",
 ]);
 
 // Ochiq yo'llarda ham token bo'lsa, foydalanuvchini aniqlaymiz (rad etmasdan).

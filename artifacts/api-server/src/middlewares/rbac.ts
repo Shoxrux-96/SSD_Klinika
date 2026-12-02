@@ -75,7 +75,8 @@ const RULES: Rule[] = [
   { path: "/services",          methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ADMIN_ONLY },
   { path: "/service-categories", methods: ["GET"], roles: ALL_STAFF },
   { path: "/service-categories", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ADMIN_ONLY },
-  { path: "/assignments",       methods: ["GET"], roles: ALL_STAFF },
+  // GET /assignments: anonim → bo'sh ro'yxat (services.ts); xodim → to'liq.
+  { path: "/assignments",       methods: ["GET"], roles: [...ALL_STAFF, "texnik", "hodim"] },
   { path: "/assignments",       methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ADMIN_ONLY },
 
   // --- Klinik yozuvlar (ko'rish — hamma, yozish — shifokor/laborant alohida) ---
@@ -164,7 +165,7 @@ const PUBLIC_PREFIXES = ["/healthz", "/docs", "/openapi", "/auth/", "/public/", 
 
 // Bosh sahifa uchun public GET endpoints (auth.ts'ga mos)
 // /employees — anonim uchun faqat publicProfile (doctors.ts); /assignments — ichki (ulush foizlari), faqat xodimlarga.
-const PUBLIC_GET = new Set(["/employees", "/services", "/service-categories"]);
+const PUBLIC_GET = new Set(["/employees", "/services", "/service-categories", "/assignments"]);
 const PUBLIC_SETTING_KEYS = new Set(["ssd-contact-settings", "ssd-promo-settings", "ssd-clinic-info"]);
 
 function isPublic(path: string, method?: string): boolean {
