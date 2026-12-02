@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ChevronLeft, ChevronRight, Edit, Eye, Plus, Search } from 'lucide-react';
-import { useTreatments, treatmentGrandTotal, type Treatment } from '../clinicalData';
+import { AlertTriangle, ChevronLeft, ChevronRight, Edit, Eye, Plus, Search, Trash2, X } from 'lucide-react';
+import { useTreatments, treatmentGrandTotal, removeTreatment, type Treatment } from '../clinicalData';
 import { useTechProducts } from '../techStore';
-import { Form003View } from './Form003View';
+import { useEmployees } from '../store';
+import { TreatmentFormViewer } from './TreatmentFormViewer';
 import { StationaryTreatments } from './StationaryTreatments';
 import { useAuth } from '../../auth/AuthContext';
 
@@ -17,7 +18,16 @@ function formatSom(n?: number): string {
 export function AdminTreatments() {
   const treatments = useTreatments();
   const techProducts = useTechProducts();
+  const employees = useEmployees();
   const techSaleByName = useMemo(() => new Map(techProducts.map((p) => [p.name, p.salePrice])), [techProducts]);
+  // Davolashni qaysi rol yaratgani — shifokor/stomatolog formasi uchun (ism bo'yicha mos keladi)
+  const roleByDoctor = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const e of employees) if (e.fullName) m.set(e.fullName, e.role ?? '');
+    return m;
+  }, [employees]);
+  const defaultTabFor = (t: Treatment): 'f003' | 'stom' =>
+    (roleByDoctor.get(t.doctor) === 'stomatolog' || (t.teeth != null && t.teeth.length > 0)) ? 'stom' : 'f003';
   const { user } = useAuth();
   const navigate = useNavigate();
   // Admin barcha davolashlarni ko'radi; boshqa rol (shifokor) — faqat o'ziniki
@@ -30,7 +40,26 @@ export function AdminTreatments() {
   const [pageSize, setPageSize] = useState<number>(15);
   const [page, setPage] = useState(1);
   const [viewing, setViewing] = useState<Treatment | null>(null);
+  const [deleting, setDeleting] = useState<Treatment | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteErr, setDeleteErr] = useState<string | null>(null);
   const [tab, setTab] = useState<'ambulator' | 'statsionar'>('ambulator');
+  // Faqat admin davolash yozuvini o'chira oladi
+  const canDelete = user?.role === 'admin';
+
+  async function confirmDelete() {
+    if (!deleting) return;
+    setDeleteBusy(true);
+    setDeleteErr(null);
+    try {
+      await removeTreatment(deleting.id);
+      setDeleting(null);
+    } catch (e: any) {
+      setDeleteErr(e?.message || "O'chirishda xatolik yuz berdi.");
+    } finally {
+      setDeleteBusy(false);
+    }
+  }
 
   const services = useMemo(() => {
     const set = new Set<string>();
@@ -175,6 +204,14 @@ export function AdminTreatments() {
                         ><Edit size={14} /></button>
                       );
                     })()}
+                    {canDelete && (
+                      <button
+                        className="admin-icon-btn sm admin-icon-btn-danger"
+                        aria-label="O'chirish"
+                        title="Davolash yozuvini o'chirish"
+                        onClick={() => { setDeleteErr(null); setDeleting(t); }}
+                      ><Trash2 size={14} /></button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -223,7 +260,46 @@ export function AdminTreatments() {
         </div>
       </section>
       )}
-      {viewing && <Form003View treatment={viewing} onClose={() => setViewing(null)} />}
+      {viewing && <TreatmentFormViewer treatment={viewing} defaultTab={defaultTabFor(viewing)} onClose={() => setViewing(null)} />}
+
+      {deleting && (
+        <div className="trdel-overlay" onClick={() => !deleteBusy && setDeleting(null)}>
+          <div className="trdel-modal" onClick={(e) => e.stopPropagation()}>
+            <button className="trdel-close" aria-label="Yopish" disabled={deleteBusy} onClick={() => setDeleting(null)}><X size={16} /></button>
+            <div className="trdel-icon"><AlertTriangle size={22} /></div>
+            <h3>Davolash yozuvini o'chirish</h3>
+            <p>
+              <strong>{deleting.patient}</strong> uchun <strong>{deleting.date}</strong> sanadagi
+              {deleting.service ? <> «{deleting.service}»</> : ' davolash'} yozuvi butunlay o'chiriladi.
+              Bu amalni bekor qilib bo'lmaydi.
+            </p>
+            {deleteErr && <div className="trdel-err">{deleteErr}</div>}
+            <div className="trdel-actions">
+              <button className="admin-btn admin-btn-ghost" disabled={deleteBusy} onClick={() => setDeleting(null)}>Bekor qilish</button>
+              <button className="admin-btn admin-btn-danger" disabled={deleteBusy} onClick={confirmDelete}>
+                <Trash2 size={14} /> {deleteBusy ? "O'chirilmoqda…" : "Ha, o'chirish"}
+              </button>
+            </div>
+          </div>
+          <style>{trDelCss}</style>
+        </div>
+      )}
     </div>
   );
 }
+
+const trDelCss = `
+.trdel-overlay { position:fixed; inset:0; background:rgba(15,23,42,.55); display:flex; align-items:center; justify-content:center; z-index:1000; padding:16px; }
+.trdel-modal { position:relative; background:#fff; border-radius:16px; width:100%; max-width:420px; padding:24px; box-shadow:0 20px 50px rgba(0,0,0,.25); text-align:center; }
+.trdel-close { position:absolute; top:12px; right:12px; background:#f1f5f9; border:none; border-radius:8px; width:30px; height:30px; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; color:#64748b; }
+.trdel-close:hover { background:#e2e8f0; }
+.trdel-icon { width:52px; height:52px; border-radius:50%; background:#fef2f2; color:#dc2626; display:inline-flex; align-items:center; justify-content:center; margin-bottom:12px; }
+.trdel-modal h3 { margin:0 0 8px; font-size:17px; color:#0f172a; }
+.trdel-modal p { margin:0 0 16px; font-size:13.5px; color:#475569; line-height:1.55; }
+.trdel-err { background:#fef2f2; border:1px solid #fecaca; color:#b91c1c; border-radius:8px; padding:8px 10px; font-size:12.5px; margin-bottom:12px; }
+.trdel-actions { display:flex; gap:10px; justify-content:center; }
+.admin-icon-btn-danger:hover { background:#fef2f2 !important; color:#dc2626 !important; border-color:#fecaca !important; }
+.admin-btn-danger { background:#dc2626; border:1px solid #dc2626; color:#fff; display:inline-flex; align-items:center; gap:6px; }
+.admin-btn-danger:hover:not(:disabled) { background:#b91c1c; border-color:#b91c1c; }
+.admin-btn-danger:disabled { opacity:.65; cursor:not-allowed; }
+`;

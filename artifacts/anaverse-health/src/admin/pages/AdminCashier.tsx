@@ -9,6 +9,7 @@ import { CalendarField } from '../../components/ui/CalendarField';
 import { usePatients, useServices, useEmployees, useAssignments, makeShareLookup } from '../store';
 import { useTreatments, treatmentTechAmount } from '../clinicalData';
 import { useTechProducts } from '../techStore';
+import { useTechWorks, markTechWorkPaid } from '../techWorksStore';
 import {
   generatePromoForPayment, usePromoCodes, findPromoByCode, markPromoUsed,
   type PromoCode,
@@ -268,10 +269,17 @@ export function AdminCashier() {
     // To'lovlarni ham UUID (yoki ism) bo'yicha guruhlab, qarz daftaridagi
     // ochiq qarz summasini ham chiqarib tashlaymiz (qisman to'lov qarzi ikki marta
     // ko'rinmasin — qarz daftari ham, to'lanmagan ro'yxat ham bir xil davolashga ishora qiladi).
+    // Muayyan davolash uchun to'lovlar (treatmentId bor) — to'g'ridan-to'g'ri o'sha davolashga
+    // qo'llanadi (bemor kaliti ism/UUID mos kelmasa ham qarz yopiladi). Qolgani — FIFO pool.
+    const paidByTreatment = new Map<string, number>();
     const paidByPatient = new Map<string, number>();
     for (const p of payments) {
-      const k = keyOf(p.patientId, p.patientName);
-      paidByPatient.set(k, (paidByPatient.get(k) ?? 0) + p.total);
+      if (p.treatmentId) {
+        paidByTreatment.set(p.treatmentId, (paidByTreatment.get(p.treatmentId) ?? 0) + p.total);
+      } else {
+        const k = keyOf(p.patientId, p.patientName);
+        paidByPatient.set(k, (paidByPatient.get(k) ?? 0) + p.total);
+      }
     }
 
     const list: Row[] = [];
@@ -280,8 +288,10 @@ export function AdminCashier() {
       let pool = paidByPatient.get(key) ?? 0;
       for (const t of sorted) {
         const amount = (t.amount ?? 0) + treatmentTechAmount(t, techSaleByName);
-        const applied = Math.min(pool, amount);
-        pool -= applied;
+        const targeted = Math.min(amount, paidByTreatment.get(t.id) ?? 0);
+        const fromPool = Math.min(pool, amount - targeted);
+        pool -= fromPool;
+        const applied = targeted + fromPool;
         const debt = amount - applied;
         if (debt <= 0) continue;
         list.push({
@@ -337,6 +347,19 @@ export function AdminCashier() {
 
   // Qisman to'langan to'lovlarning qoldig'i to'g'ridan-to'g'ri To'lanmagan ro'yxatida ko'rinadi.
   const unpaidTab = debts.list;
+
+  // Texnik ishlar uchun to'lov darvozasi: davolash qarzi to'liq yopilgach, shu davolashdagi
+  // texnik ishlarni "paid" qilamiz — shundan keyin texnik hodim ishni boshlay oladi.
+  const techWorks = useTechWorks();
+  useEffect(() => {
+    const debtIds = new Set(debts.list.map((r) => r.id));
+    for (const w of techWorks) {
+      if (w.paymentStatus === 'paid' || !w.treatmentId) continue;
+      if (debtIds.has(w.treatmentId)) continue;               // hali to'lanmagan qarz bor
+      if (!treatments.some((t) => t.id === w.treatmentId)) continue; // davolash topilmadi
+      markTechWorkPaid(w.id, true).catch(() => {});
+    }
+  }, [debts, techWorks, treatments]);
 
   return (
     <div className="admin-page cash-page">

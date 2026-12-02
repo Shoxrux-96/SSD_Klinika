@@ -101,6 +101,9 @@ export function LineChart({
   data: BucketDatum[]; color?: string; height?: number; format?: (v: number) => string;
 }) {
   const w = 600;
+  if (!data || data.length === 0) {
+    return <div className="dc-line dc-line-empty" style={{ height }} />;
+  }
   const max = Math.max(1, ...data.map((d) => d.value));
   const stepX = data.length > 1 ? w / (data.length - 1) : w;
   const pts = data.map((d, i) => {

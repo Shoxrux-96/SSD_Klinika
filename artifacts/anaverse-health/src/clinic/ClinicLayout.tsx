@@ -1,4 +1,5 @@
 import {
+  BedDouble,
   LayoutDashboard, CalendarCheck, Users, ClipboardList, Pill, Wallet, ListOrdered, FlaskConical, Syringe, Smile, FileText,
 } from 'lucide-react';
 import { RoleLayout, type NavSection } from '../auth/RoleLayout';
@@ -15,6 +16,7 @@ const shifokorSections: NavSection[] = [
   ]},
   { key: 'davolash', label: 'Davolash', items: [
     { to: '/clinic/treatments', icon: ClipboardList, label: 'Davolash' },
+    { to: '/clinic/stationary', icon: BedDouble, label: 'Statsionar' },
     { to: '/clinic/laboratory', icon: FlaskConical, label: 'Lab (koʻrish)' },
   ]},
   { key: 'shaxsiy', label: 'Shaxsiy', items: [
@@ -53,6 +55,7 @@ const stomatologSections: NavSection[] = [
   ]},
   { key: 'davolash', label: 'Davolash', items: [
     { to: '/clinic/treatments', icon: ClipboardList, label: 'Davolash tarixi' },
+    { to: '/clinic/stationary', icon: BedDouble, label: 'Statsionar' },
     { to: '/clinic/laboratory', icon: FlaskConical, label: 'Lab (koʻrish)' },
   ]},
   { key: 'shaxsiy', label: 'Shaxsiy', items: [

@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import { randomUUID } from "node:crypto";
-import { db, queueItemsTable } from "@workspace/db";
+import { db, queueItemsTable, patientsTable, transactionsTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { safeErrorMessage } from "../lib/safeError";
 
@@ -8,7 +8,30 @@ const router: IRouter = Router();
 
 router.get("/queue", async (_req, res) => {
   const rows = await db.select().from(queueItemsTable).orderBy(queueItemsTable.addedAt);
-  res.json(rows);
+  // Her bir itemga bog'liq bemor to'lov holatini olish
+  const rowsWithPayment = await Promise.all(rows.map(async (row) => {
+    const [patient] = row.patientId
+      ? await db.select().from(patientsTable).where(eq(patientsTable.id, row.patientId))
+      : [undefined];
+
+    // Patient uchun oxirgi transaction (narx uchun)
+    const [lastTx] = row.patientId
+      ? await db.select().from(transactionsTable)
+          .where(eq(transactionsTable.patientId, row.patientId))
+          .orderBy(transactionsTable.createdAt)
+          .limit(1)
+      : [undefined];
+
+    return {
+      ...row,
+      patientName: patient?.fullName || row.patient || "Noma'lum",
+      patientJshshir: patient?.jshshir || "",
+      // Navbat satrida to'lov holati saqlanmaydi — real to'lov kassa/qarzdan aniqlanadi.
+      paymentStatus: "unknown",
+      price: lastTx?.amount || 0,
+    };
+  }));
+  res.json(rowsWithPayment);
 });
 
 router.post("/queue", async (req, res) => {

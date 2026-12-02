@@ -43,14 +43,23 @@ type FormState = {
 
 export function AdminTechJobs() {
   const employees = useEmployees();
-  const jobs = useTechJobs();
+  const allJobs = useTechJobs();
   const { user } = useAuth();
   const canWrite = user?.role === 'admin';
+  const isTech = user?.role === 'texnik';
 
-  // Texnik xodimlar — lavozimi "Texnik xodim" bo'lgan, arxivlanmagan hodimlar
+  // Texnik xodim faqat o'ziga tegishli xizmatlarni ko'radi.
+  const jobs = useMemo(
+    () => (isTech ? allJobs.filter((j) => j.employeeId === user?.id) : allJobs),
+    [allJobs, isTech, user],
+  );
+
+  // Texnik xodimlar — lavozimi "Texnik xodim" bo'lgan, arxivlanmagan hodimlar (texnik uchun — faqat o'zi)
   const technicians = useMemo(
-    () => employees.filter((e) => !e.archived && (e.role === 'texnik' || e.position === TECH_POSITION)),
-    [employees],
+    () => employees
+      .filter((e) => !e.archived && (e.role === 'texnik' || e.position === TECH_POSITION))
+      .filter((e) => !isTech || e.id === user?.id),
+    [employees, isTech, user],
   );
   const techById = useMemo(() => new Map(employees.map((e) => [e.id, e])), [employees]);
 

@@ -10,6 +10,7 @@ import { AdminPatients } from './admin/pages/AdminPatients';
 import { AdminPatientPage } from './admin/pages/AdminPatientPage';
 import { AdminNurseServices } from './admin/pages/AdminNurseServices';
 import { AdminTechWorks } from './admin/pages/AdminTechWorks';
+import { TechDashboard } from './admin/pages/TechDashboard';
 import { NurseWork } from './clinic/NurseWork';
 import { ReceptionMyEarnings } from './reception/ReceptionMyEarnings';
 import { AdminAppointments } from './admin/pages/AdminAppointments';
@@ -24,6 +25,7 @@ import { AdminReports } from './admin/pages/AdminReports';
 import { AdminSettings } from './admin/pages/AdminSettings';
 import { AdminQueue } from './admin/pages/AdminQueue';
 import { AdminTreatments } from './admin/pages/AdminTreatments';
+import { StationaryPage } from './admin/pages/StationaryPage';
 import { AdminTechProducts } from './admin/pages/AdminTechProducts';
 import { AdminLaboratory } from './admin/pages/AdminLaboratory';
 import { AdminAudit } from './admin/pages/AdminAudit';
@@ -53,6 +55,27 @@ import { MyEarnings } from './admin/pages/MyEarnings';
 import './index.css';
 import './admin/admin.css';
 
+// --- Dev overlay shovqinini bartaraf etish ---
+// @replit/vite-plugin-runtime-error-modal har qanday window "error" hodisasini ushlaydi va
+// serializatsiya qilib bo'lmaydigan hodisalarni (evt.error == null — masalan three.js/3D
+// jadvallar keltirib chiqaradigan "ResizeObserver loop" yoki cross-origin "Script error.")
+// "(unknown runtime error)" sifatida ko'rsatadi. Bular zararsiz — plagin handleri bubble
+// fazada, shuning uchun capture fazada ushlab, unga yetib bormasligi uchun to'xtatamiz.
+// Haqiqiy xatolar (evt.error — Error obyekti) tegilmaydi, o'z overlay'ini oladi.
+(() => {
+  if (typeof window === 'undefined' || (window as any).__ssdErrFilter) return;
+  (window as any).__ssdErrFilter = true;
+  window.addEventListener('error', (evt) => {
+    const msg = String((evt as ErrorEvent).message ?? '');
+    if (!(evt as ErrorEvent).error || /ResizeObserver loop/i.test(msg)) {
+      evt.stopImmediatePropagation();
+    }
+  }, true);
+  window.addEventListener('unhandledrejection', (evt) => {
+    if ((evt as PromiseRejectionEvent).reason == null) evt.stopImmediatePropagation();
+  }, true);
+})();
+
 // Barcha same-origin /api/* fetch so'rovlariga localStorage'dagi JWT ni qo'shamiz.
 // 401 kelsa — sessiya revoke/expired → lokal tokenni tozalash + login sahifasiga.
 (() => {
@@ -79,7 +102,8 @@ import './admin/admin.css';
         // Server tomonidan sessiya bekor qilingan / muddati o'tgan
         if (response.status === 401 && !url.includes('/api/auth/login')) {
           localStorage.removeItem(TOKEN_KEY);
-          if (!location.pathname.startsWith('/no-access') && location.pathname !== '/') {
+          const normalizedPathname = location.pathname.replace(/^\/+/, '/');
+  if (!normalizedPathname.startsWith('/no-access') && normalizedPathname !== '/') {
             setTimeout(() => { location.href = '/'; }, 50);
           }
         }
@@ -106,9 +130,9 @@ createRoot(document.getElementById('root')!, {
           <Route path="/login" element={<Navigate to="/" replace />} />
           <Route path="/no-access" element={<NoAccess />} />
 
-          {/* ADMIN — faqat admin */}
+          {/* ADMIN — admin + texnik (texnik faqat tech-works/tech-dashboard/my-earnings/attendance ko'radi, AdminLayout cheklaydi) */}
           <Route path="/admin" element={
-            <RoleRoute allow={['admin']}><AdminLayout /></RoleRoute>
+            <RoleRoute allow={['admin', 'texnik']}><AdminLayout /></RoleRoute>
           }>
             <Route index element={<AdminOverview />} />
             <Route path="queue" element={<AdminQueue />} />
@@ -134,6 +158,7 @@ createRoot(document.getElementById('root')!, {
             <Route path="audit" element={<AdminAudit />} />
             <Route path="nurse-services" element={<AdminNurseServices />} />
             <Route path="tech-works" element={<AdminTechWorks />} />
+            <Route path="tech-dashboard" element={<TechDashboard />} />
             <Route path="my-earnings" element={<MyEarnings />} />
             <Route path="settings" element={<AdminSettings />} />
           </Route>
@@ -149,6 +174,7 @@ createRoot(document.getElementById('root')!, {
             <Route path="nurse-work" element={<NurseWork />} />
             <Route path="treatments" element={<DoctorTreatments />} />
             <Route path="treatments/new" element={<NewTreatment />} />
+            <Route path="stationary" element={<StationaryPage self title="Statsionar" subtitle="Siz davolagan yoki yo'naltirgan statsionar bemorlar va sizning ulushingiz." />} />
             <Route path="referrals" element={<DoctorReferrals />} />
             <Route path="laboratory" element={<LaborantLab />} />
             <Route path="attendance" element={<AdminAttendance />} />
@@ -161,6 +187,7 @@ createRoot(document.getElementById('root')!, {
           }>
             <Route index element={<ReceptionOverview />} />
             <Route path="nurse-jobs" element={<AdminNurseServices />} />
+            <Route path="stationary" element={<StationaryPage readOnly title="Statsionar to'lovlari" subtitle="Barcha statsionar bemorlar va kunlik to'lovlar (faqat ko'rish)." />} />
             <Route path="my-earnings" element={<ReceptionMyEarnings />} />
             <Route path="appointments" element={<AdminAppointments />} />
             <Route path="queue" element={<AdminQueue />} />
@@ -181,6 +208,7 @@ createRoot(document.getElementById('root')!, {
           }>
             <Route index element={<CashierOverview />} />
             <Route path="kassa" element={<AdminCashier />} />
+            <Route path="stationary" element={<StationaryPage readOnly title="Statsionar to'lovlari" subtitle="Barcha statsionar bemorlar va kunlik to'lovlar (faqat ko'rish)." />} />
             <Route path="finance" element={<AdminFinance />} />
             <Route path="call-center" element={<AdminCallCenter />} />
             <Route path="appointments" element={<AdminAppointments />} />

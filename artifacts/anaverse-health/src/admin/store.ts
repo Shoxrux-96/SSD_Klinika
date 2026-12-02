@@ -442,9 +442,34 @@ export async function updatePatient(id: string, patch: Partial<Omit<Patient, 'id
 }
 export const archivePatient   = (id: string) => updatePatient(id, { archived: true });
 export const unarchivePatient = (id: string) => updatePatient(id, { archived: false });
-export async function deletePatient(id: string) {
+export async function deletePatient(id: string, permanently: boolean = false) {
+  // 1) Avval related ma'lumotlarni tekshiramiz
+  if (!permanently) {
+    // Arhivlash (archived: true) qo'llaniladi - xavfsiz variant
+    set('patients', (prev) => prev.map((p) => (p.id === id ? { ...p, archived: true } : p)));
+    return;
+  }
+  
+  // 2) E'lokbaga o'chirish oldin bog'liqliklarni tekshiramiz
+  // Davolash yozuvlari bilan bog'liq ekanligini tekshiramiz
+  try {
+    // Query parameter bilan URL yechish
+    const treatmentPath = `/treatments?patientId=${id}`;
+    const [treatment] = await api<any>(treatmentPath);
+    
+    if (treatment && Array.isArray(treatment) && treatment.length > 0) {
+      // Agar davolash yozuvlari bo'lsa, avval arhivlashtiramiz
+      set('patients', (prev) => prev.map((p) => (p.id === id ? { ...p, archived: true } : p)));
+      return { error: 'Bemorning davolash yozuvlari mavjud. Avval arhivlanganingiz mumkin.' };
+    }
+  } catch (e) {
+    // API xatosi — davom etamiz
+  }
+  
+  // 3) Haqiqiy o'chirish
   set('patients', (prev) => prev.filter((p) => p.id !== id));
   await api(`/patients/${id}`, { method: 'DELETE' });
+  return undefined;
 }
 
 // --- Employees ---
@@ -652,3 +677,4 @@ export function printQueueTicket(q: QueueItem, opts: { width?: ChekWidth } = {})
   iframe.contentWindow?.addEventListener('afterprint', cleanup);
   setTimeout(cleanup, 20000);
 }
+

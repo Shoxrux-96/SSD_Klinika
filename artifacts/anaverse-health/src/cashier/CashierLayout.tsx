@@ -1,4 +1,5 @@
 import {
+  BedDouble,
   LayoutDashboard, Receipt, Wallet,
   Users, UserCog, CalendarClock,
 } from 'lucide-react';
@@ -12,6 +13,7 @@ const topItems: NavItem[] = [
   { to: '/cashier', end: true, icon: LayoutDashboard, label: 'Dashboard' },
   { to: '/cashier/finance', icon: Wallet, label: 'Moliya' },
   { to: '/cashier/kassa', icon: Receipt, label: 'Kassa' },
+  { to: '/cashier/stationary', icon: BedDouble, label: 'Statsionar' },
   { to: '/cashier/patients', icon: Users, label: 'Bemorlar' },
   // Barcha hodimlar ro'yxati (shifokorlar + boshqa hodimlar bitta ro'yxatda)
   { to: '/cashier/staff', icon: UserCog, label: 'Hodimlar' },

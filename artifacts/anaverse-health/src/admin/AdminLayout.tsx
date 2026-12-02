@@ -89,11 +89,13 @@ export function AdminLayout() {
   const role = user?.role;
 
   const visibleTopItems = topItems.filter((it) => canSee(it, role));
-  // Texnik xodim faqat "Texnik ishlar" sahifasini ko'radi
+  // Texnik xodim faqat "Texnik ishlar" va dashboard sahifasini ko'radi
+  const path = location.pathname.replace(/^\/+/, '/');
   if (role === 'texnik'
-      && !location.pathname.startsWith('/admin/tech-works')
-      && !location.pathname.startsWith('/admin/my-earnings')
-      && !location.pathname.startsWith('/admin/attendance')) {
+      && !path.startsWith('/admin/tech-works')
+      && !path.startsWith('/admin/tech-dashboard')
+      && !path.startsWith('/admin/my-earnings')
+      && !path.startsWith('/admin/attendance')) {
     return <Navigate to="/admin/tech-works" replace />;
   }
   return (

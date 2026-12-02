@@ -80,8 +80,13 @@ const RULES: Rule[] = [
 
   // --- Klinik yozuvlar (ko'rish — hamma, yozish — shifokor/laborant alohida) ---
   { path: "/treatments", methods: ["GET"], roles: ALL_STAFF },
-  { path: "/treatments", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: DOCTOR_WRITE },
+  { path: "/treatments", methods: ["POST", "PUT", "PATCH"], roles: DOCTOR_WRITE },
+  // Davolash yozuvini o'chirish — faqat admin (shifokor o'chira olmaydi).
+  { path: "/treatments", methods: ["DELETE"], roles: ADMIN_ONLY },
 
+  // Statsionar kunlik to'lov — hamma ko'radi, faqat admin o'zgartiradi (aniqroq prefiks, /stationary dan oldin)
+  { path: "/stationary/daily-fee", methods: ["GET"], roles: ALL_STAFF },
+  { path: "/stationary/daily-fee", methods: ["PUT"], roles: ADMIN_ONLY },
   { path: "/stationary", methods: ["GET"], roles: ALL_STAFF },
   { path: "/stationary", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: DOCTOR_WRITE },
 
@@ -127,6 +132,11 @@ const RULES: Rule[] = [
   { path: "/tech-orders",   methods: ["POST", "PUT", "PATCH", "DELETE"], roles: DOCTOR_WRITE },
   { path: "/tech-jobs",     methods: ["GET"], roles: ["admin", "shifokor", "kassir", "texnik"] },
   { path: "/tech-jobs",     methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ADMIN_ONLY },
+  // Texnik ish topshiriqlari — texnik hodim ko'radi/boshlaydi/yakunlaydi; shifokor yaratadi; kassir to'lovni belgilaydi.
+  { path: "/tech-works",    methods: ["GET"], roles: ["admin", "shifokor", "kassir", "texnik", "registrator"] },
+  { path: "/tech-works",    methods: ["POST"], roles: ["admin", "shifokor"] },
+  { path: "/tech-works",    methods: ["PATCH"], roles: ["admin", "shifokor", "kassir", "texnik", "registrator"] },
+  { path: "/tech-works",    methods: ["PUT", "DELETE"], roles: ADMIN_ONLY },
 
   // --- Hamshira xizmatlari katalogi — admin yaratadi/narxlaydi; hamshira va registrator ko'radi.
   { path: "/nurse-services", methods: ["GET"], roles: ["admin", "hamshira", "registrator", "kassir"] },

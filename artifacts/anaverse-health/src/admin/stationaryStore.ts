@@ -142,15 +142,35 @@ const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
 const subscribe = (l: () => void) => { listeners.add(l); return () => listeners.delete(l); };
 
+// Yagona kunlik to'lov (admin belgilaydi, barcha bemorlar uchun bir xil).
+let dailyFee = 0;
+
 let hydrated = false;
 async function hydrate() {
   if (hydrated || typeof window === 'undefined') return;
   hydrated = true;
   try {
-    const rows = await api<any[]>('/stationary');
+    const [rows, feeRes] = await Promise.all([
+      api<any[]>('/stationary'),
+      api<{ fee: number }>('/stationary/daily-fee').catch(() => ({ fee: 0 })),
+    ]);
+    dailyFee = Number(feeRes?.fee) || 0;
     state = (Array.isArray(rows) ? rows : []).map(fromApi).sort((a, b) => b.createdAt - a.createdAt);
     emit();
   } catch (e) { console.error('stationary hydrate failed', e); }
+}
+
+export function useStationaryDailyFee(): number {
+  useEffect(() => { hydrate(); }, []);
+  return useSyncExternalStore(subscribe, () => dailyFee, () => dailyFee);
+}
+
+// Admin kunlik to'lovni o'zgartiradi — server barcha yozuvlarni qayta hisoblaydi.
+export async function setStationaryDailyFee(fee: number) {
+  const res = await api<{ fee: number }>('/stationary/daily-fee', { method: 'PUT', body: JSON.stringify({ fee }) });
+  dailyFee = Number(res?.fee) || 0;
+  hydrated = false;
+  await hydrate();
 }
 
 // Real-time: statsionar davolashlarni majburiy qayta yuklaymiz.

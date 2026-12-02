@@ -316,7 +316,8 @@ function StatusActions({
     if (busy) return;
     setBusy(true);
     await setAppointmentStatus(appt.id, 'keldi');
-    const base = location.pathname.startsWith('/reception') ? '/reception' : '/admin';
+    const normalizedPath = location.pathname.replace(/^\/+/, '/');
+    const base = normalizedPath.startsWith('/reception') ? '/reception' : '/admin';
     navigate(`${base}/queue`);
   };
 

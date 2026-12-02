@@ -34,6 +34,9 @@ type LabTest = {
   testType: string;
   priority: 'oddiy' | 'shoshilinch';
   status: LabStatus;
+  // To'lov ma'lumotlari
+  price: number;            // Lab narxi (som)
+  paymentStatus: string;    // unpaid | paid | partial
   // Doc data
   docNumber?: string;
   docDate?: string;
@@ -339,6 +342,9 @@ function labFromRow(row: any): LabTest {
     testType: row.testName,
     priority: extra.priority ?? 'oddiy',
     status: (row.status ?? 'kutilmoqda') as LabStatus,
+    // To'lov ma'lumotlari - yangi sanda bazada borishiga ANOQALI
+    price: row.price ?? 0,
+    paymentStatus: row.paymentStatus ?? "unpaid",
     docNumber: extra.docNumber,
     docDate: row.date,
     patientBirth: extra.patientBirth,
@@ -355,7 +361,7 @@ function labToRowBody(t: Partial<LabTest> & { id?: string }) {
   const {
     id, patientName, testType, status, docDate, labDoctor,
     patientId, patientJshshir, queueId, doctorId, doctorName, templateId, priority, docNumber,
-    patientBirth, patientAddress, sampleDate, laborant, results, resultNote, readyAt,
+    patientBirth, patientAddress, sampleDate, laborant, results, resultNote, readyAt, price, paymentStatus,
   } = t;
   // UUID bo'lsa UUID, aks holda ism — eski yozuvlar uchun fallback
   const dbPatientId = patientId ?? patientName;
@@ -370,7 +376,7 @@ function labToRowBody(t: Partial<LabTest> & { id?: string }) {
     result: JSON.stringify({
       patientName, patientJshshir, queueId,
       doctorId, doctorName, templateId, priority, docNumber,
-      patientBirth, patientAddress, sampleDate, laborant, results, resultNote, readyAt,
+      patientBirth, patientAddress, sampleDate, laborant, results, resultNote, readyAt, price, paymentStatus,
     }),
   };
 }
@@ -521,7 +527,8 @@ export function AdminLaboratory() {
       return (
         t.patientName.toLowerCase().includes(q) ||
         t.testType.toLowerCase().includes(q) ||
-        (t.doctorName ?? '').toLowerCase().includes(q)
+        (t.doctorName ?? '').toLowerCase().includes(q) ||
+        (t.patientJshshir ?? '').toLowerCase().includes(q)
       );
     });
   }, [tests, query, filter]);
@@ -623,7 +630,7 @@ export function AdminLaboratory() {
               <tr>
                 <th>Sana</th><th>Bemor</th><th>Tahlil turi</th>
                 <th>Yoʻnaltirgan shifokor</th><th>Laborant shifokor</th>
-                <th>Shoshilinch</th><th>Status</th><th>Amallar</th>
+                <th>Shoshilinch</th><th>Status</th><th>Toʻliv</th><th>Amallar</th>
               </tr>
             </thead>
             <tbody>
@@ -637,6 +644,7 @@ export function AdminLaboratory() {
                   <td>{q.doctor}</td>
                   <td><span className="admin-cell-muted">Oddiy</span></td>
                   <td><span className="admin-chip chip-wait">Boshlash</span></td>
+                  <td><span className="admin-cell-muted">Toʻlov ma'lumoti yoʻq</span></td>
                   <td>
                     {canManage ? (
                       <button className="admin-btn admin-btn-primary" style={{ padding: '4px 8px', fontSize: 12 }}
@@ -959,6 +967,8 @@ function DocInlineEditor({
       docNumber, docDate, patientBirth, patientAddress, sampleDate,
       labDoctor, laborant,
       results: values,
+      price: 0, // Default price, can be updated later
+      paymentStatus: "unpaid",
     };
   };
 

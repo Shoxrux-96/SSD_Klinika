@@ -3,6 +3,7 @@ import { Check, ChevronLeft, ChevronRight, Save, Search, X } from 'lucide-react'
 import { useQueue, usePatients, useServices, useServiceCategories, useEmployees, useAssignments } from '../store';
 import { addTreatment, updateTreatment, type AdmissionTests, type TechOrderItem, type TechStaffItem, type Treatment, type TreatmentStatus } from '../clinicalData';
 import { addTechOrder } from '../techOrdersStore';
+import { addTechWork } from '../techWorksStore';
 import { useTechProducts } from '../techStore';
 import { useTechJobs } from '../techJobsStore';
 import { getTeethByDentition } from '../dental3d/dentalData';
@@ -66,7 +67,20 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
   const effectiveRole = (user?.role === 'shifokor' || user?.role === 'stomatolog' || user?.role === 'laborant')
     ? user?.role
     : (selectedDoctorEmp?.role ?? user?.role);
-  const isStomatolog = effectiveRole === 'stomatolog';
+
+  // Admin davolash yozuvini yaratganda forma turini O'ZI tanlaydi:
+  //   • "Shifokor formasi" — oldingi 5 qadamli yozuv
+  //   • "Stomatolog formasi" — 3D tish kartasi bilan 6 qadamli yozuv
+  // Boshqa rollar (klinika shifokori/stomatologi) o'z roli bo'yicha avtomatik aniqlanadi.
+  const canChooseForm = user?.role === 'admin';
+  const [formKind, setFormKind] = useState<'shifokor' | 'stomatolog' | null>(
+    existing ? (existing.teeth?.length ? 'stomatolog' : 'shifokor') : null,
+  );
+  // Admin aniq tanlamagan bo'lsa — tanlangan shifokorning roliga ergashadi.
+  const autoStomatolog = effectiveRole === 'stomatolog';
+  const isStomatolog = canChooseForm
+    ? (formKind ?? (autoStomatolog ? 'stomatolog' : 'shifokor')) === 'stomatolog'
+    : autoStomatolog;
 
   // Agar initialPatient berilgan bo'lsa — navbatdagi ma'lumotlardan avto to'ldirish
   useEffect(() => {
@@ -402,7 +416,8 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
       patient,
       patientId: resolvedPatientId,
       patientJshshir: resolvedJshshir,
-      teeth: selectedTeeth,
+      // Tish kartasi faqat stomatolog formasida saqlanadi — shifokor formasi 5 qadamli, tishsiz.
+      teeth: isStomatolog ? selectedTeeth : [],
       diagnosis,
       service: serviceNames[0],
       services: serviceNames,
@@ -458,12 +473,13 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
       ? (isLocked ? Promise.resolve(undefined) : updateTreatment(existing.id, { ...payload, status }))
       : addTreatment({ ...payload, status });
     // Texnik buyurtmalarni /api/tech-orders jadvaliga yozish — stomatolog "Yo'naltirgan buyurtmalar" sahifasida ko'rinadi.
-    void Promise.resolve(savePromise).then(async () => {
-      if (!techEnabled || techItems.length === 0) return;
+    void Promise.resolve(savePromise).then(async (saved: any) => {
+      if (!techEnabled) return;
       const doc = employees.find((e) => e.fullName === doctor || e.id === doctor);
       const doctorId = doc?.id ?? '';
       if (!doctorId) return;
-      const treatmentId = existing?.id;
+      const treatmentId = existing?.id ?? saved?.id;
+      // 1) Texnik mahsulotlar (buyurtma summasi uchun)
       for (const it of techItems) {
         const unitPrice = techProductPrice.get(it.name) ?? 0;
         if (!it.name || it.qty <= 0 || unitPrice <= 0) continue;
@@ -478,6 +494,23 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
             note: treatmentId ? `treatmentId:${treatmentId}` : undefined,
           });
         } catch (e) { console.warn('tech-order yozishda xatolik', e); }
+      }
+      // 2) Texnik hodimga yo'naltirilgan ishlar — /api/tech-works. Texnik hodim o'z sahifasida ko'radi.
+      for (const x of techStaff) {
+        if (!x.employeeId || !x.service) continue;
+        try {
+          await addTechWork({
+            treatmentId,
+            patientId: resolvedPatientId,
+            patientName: patient,
+            doctorId,
+            doctorName: doctor,
+            employeeId: x.employeeId,
+            serviceName: x.service,
+            amount: Math.max(0, Math.round(Number(x.amount) || 0)),
+            date,
+          });
+        } catch (e) { console.warn('tech-work yozishda xatolik', e); }
       }
     });
     // Tish kartasiga yozish — davolash saqlangandan keyin (bloklamaydi).
@@ -567,6 +600,35 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
               {patient && queue.some((q) => q.patient === patient) && (
                 <div className="tw-hint-ok">
                   Bemor navbatda topildi — shifokor va sana avtomatik to'ldirildi.
+                </div>
+              )}
+
+              {canChooseForm && (
+                <div className="tw-formkind">
+                  <div className="tw-formkind-label">Davolash yozuvi formasi</div>
+                  <div className="tw-formkind-opts">
+                    <button
+                      type="button"
+                      className={'tw-formkind-opt' + (!isStomatolog ? ' is-on' : '')}
+                      onClick={() => setFormKind('shifokor')}
+                    >
+                      <strong>Shifokor formasi</strong>
+                      <span>5 qadamli yozuv (tish kartasisiz)</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={'tw-formkind-opt' + (isStomatolog ? ' is-on' : '')}
+                      onClick={() => setFormKind('stomatolog')}
+                    >
+                      <strong>Stomatolog formasi</strong>
+                      <span>3D tish kartasi bilan yozuv</span>
+                    </button>
+                  </div>
+                  {formKind === null && (
+                    <small className="tw-auto">
+                      Tanlanmasa — shifokor roliga qarab avtomatik ({autoStomatolog ? 'Stomatolog' : 'Shifokor'}) tanlanadi.
+                    </small>
+                  )}
                 </div>
               )}
 
@@ -1099,6 +1161,16 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
 }
 
 const stomDentalCss = `
+.tw-formkind { margin-top:14px; padding:12px; background:#f8fafc; border:1px solid #eef2f7; border-radius:12px; }
+.tw-formkind-label { font-size:12px; font-weight:700; color:#475569; text-transform:uppercase; letter-spacing:.03em; margin-bottom:8px; }
+.tw-formkind-opts { display:flex; gap:10px; flex-wrap:wrap; }
+.tw-formkind-opt { flex:1; min-width:180px; text-align:left; display:flex; flex-direction:column; gap:2px; padding:10px 12px; background:#fff; border:1.5px solid #e2e8f0; border-radius:10px; cursor:pointer; transition:all .12s; }
+.tw-formkind-opt:hover { border-color:#c7d2fe; }
+.tw-formkind-opt strong { font-size:13.5px; color:#1e293b; }
+.tw-formkind-opt span { font-size:11.5px; color:#64748b; }
+.tw-formkind-opt.is-on { border-color:#4f46e5; background:#eef2ff; }
+.tw-formkind-opt.is-on strong { color:#4338ca; }
+.tw-formkind .tw-auto { display:block; margin-top:8px; font-size:11.5px; color:#94a3b8; }
 .std-dentition { display:flex; gap:8px; align-items:center; margin:10px 0 14px; flex-wrap:wrap; }
 .std-dentition button { background:#f1f5f9; border:1px solid #e2e8f0; color:#475569; padding:6px 12px; border-radius:8px; font-size:12.5px; font-weight:600; cursor:pointer; }
 .std-dentition button.is-on { background:#4f46e5; border-color:#4f46e5; color:#fff; }

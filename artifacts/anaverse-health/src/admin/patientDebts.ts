@@ -25,7 +25,7 @@ export type DebtSummary = {
   partialCount: number;  // bo'lib to'lagan (qisman to'lov qilgan) bemorlar soni
 };
 
-type PaymentLike = { patientId?: string; patientName?: string; total: number };
+type PaymentLike = { patientId?: string; patientName?: string; total: number; treatmentId?: string };
 
 const keyOf = (patientId?: string | null, patientName?: string | null) => {
   const pid = (patientId ?? '').trim();
@@ -48,10 +48,19 @@ export function computePatientDebts(
     trByPatient.set(k, arr);
   }
 
+  // To'lovlar ikki turga bo'linadi:
+  // 1) Muayyan davolash uchun (treatmentId bor) — to'g'ridan-to'g'ri o'sha davolashga qo'llanadi
+  //    (bemor kaliti ism/UUID mos kelmasa ham — qarzning "to'lansa ham qotib qolishi" shu bilan hal bo'ladi).
+  // 2) Umumiy to'lov (treatmentId yo'q) — bemor kaliti bo'yicha FIFO pool.
+  const paidByTreatment = new Map<string, number>();
   const paidByPatient = new Map<string, number>();
   for (const p of payments) {
-    const k = keyOf(p.patientId, p.patientName);
-    paidByPatient.set(k, (paidByPatient.get(k) ?? 0) + p.total);
+    if (p.treatmentId) {
+      paidByTreatment.set(p.treatmentId, (paidByTreatment.get(p.treatmentId) ?? 0) + p.total);
+    } else {
+      const k = keyOf(p.patientId, p.patientName);
+      paidByPatient.set(k, (paidByPatient.get(k) ?? 0) + p.total);
+    }
   }
 
   const list: DebtRow[] = [];
@@ -60,8 +69,10 @@ export function computePatientDebts(
     let pool = paidByPatient.get(key) ?? 0;
     for (const t of sorted) {
       const amount = (t.amount ?? 0) + treatmentTechAmount(t, techSaleByName);
-      const applied = Math.min(pool, amount);
-      pool -= applied;
+      const targeted = Math.min(amount, paidByTreatment.get(t.id) ?? 0);
+      const fromPool = Math.min(pool, amount - targeted);
+      pool -= fromPool;
+      const applied = targeted + fromPool;
       const debt = amount - applied;
       if (debt <= 0) continue;
       list.push({
@@ -120,6 +131,7 @@ export function usePatientDebts(): DebtSummary {
               patientId: r.patientId ?? undefined,
               patientName: extra.patientName ?? '',
               total: Number(r.amount) || 0,
+              treatmentId: extra.treatmentId ?? undefined,
             };
           });
         setPayments(list);
