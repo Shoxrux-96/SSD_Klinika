@@ -299,30 +299,7 @@ export function usePrescriptions(): Prescription[] {
   useEffect(() => { hydrateRx(); }, []);
   return useSyncExternalStore(subRx, () => rxState, () => rxState);
 }
-export async function addPrescription(p: Omit<Prescription, 'id'>): Promise<Prescription> {
-  const created = await api<any>('/prescriptions', {
-    method: 'POST',
-    body: JSON.stringify(rxToApi({ ...p, id: `RX-${Date.now().toString(36).toUpperCase()}` as any })),
-  });
-  const row = rxFromApi(created);
-  rxState = [row, ...rxState];
-  emitRx();
-  return row;
-}
-export async function updatePrescription(id: string, patch: Partial<Prescription>): Promise<Prescription | null> {
-  const updated = await api<any>(`/prescriptions/${id}`, {
-    method: 'PATCH', body: JSON.stringify(rxToApi(patch)),
-  });
-  const row = rxFromApi(updated);
-  rxState = rxState.map((p) => (p.id === id ? row : p));
-  emitRx();
-  return row;
-}
-export async function removePrescription(id: string) {
-  await api(`/prescriptions/${id}`, { method: 'DELETE' });
-  rxState = rxState.filter((p) => p.id !== id);
-  emitRx();
-}
+// Retsept yozish funksiyalari olib tashlangan — /prescriptions endpointi yo'q (modul deprecated).
 
 /* ---------------- Lab tests (read-only here; writes happen in Laboratory page) ---------------- */
 export type LabTestRecord = {

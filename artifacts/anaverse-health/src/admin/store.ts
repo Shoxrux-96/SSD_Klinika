@@ -10,6 +10,7 @@ export type Appointment = {
   time: string;
   patient: string;        // display: bemor ismi
   patientId?: string;     // patients.id (UUID)
+  phone?: string;         // bemor telefon raqami (patients.phone, GET join bilan)
   doctor: string;         // display: shifokor ismi
   doctorId?: string;      // employees.id
   service: string;        // display: xizmat nomi

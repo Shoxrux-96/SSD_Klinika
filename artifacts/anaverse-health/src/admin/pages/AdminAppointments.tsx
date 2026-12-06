@@ -472,6 +472,7 @@ function DayView({
                   <div key={`${d}-${h}`} className={`appt-slot filled status-${statusCls(appt.status)}`}>
                     <StatusActions appt={appt} vertical />
                     <strong>{appt.patient}</strong>
+                    {appt.phone ? <small className="admin-cell-muted">{appt.phone}</small> : null}
                     {statusChip(appt.status)}
                   </div>
                 ) : (
@@ -534,6 +535,7 @@ function WeekView({
                       <div key={it.id} className={`appt-pill status-${statusCls(it.status)}`}>
                         <StatusActions appt={it} size={12} />
                         <strong>{it.patient}</strong>
+                        {it.phone ? <small>{it.phone}</small> : null}
                         <small>{it.doctor}</small>
                       </div>
                     ))}
@@ -622,6 +624,7 @@ function TableView({ items }: { items: Appointment[] }) {
               <th>Sana</th>
               <th>Vaqt</th>
               <th>Bemor</th>
+              <th>Telefon</th>
               <th>Shifokor</th>
               <th>Holat</th>
               <th className="admin-cell-right">Amallar</th>
@@ -629,13 +632,14 @@ function TableView({ items }: { items: Appointment[] }) {
           </thead>
           <tbody>
             {items.length === 0 && (
-              <tr><td colSpan={6} className="admin-cell-muted" style={{ textAlign: 'center', padding: 24 }}>Qabullar topilmadi</td></tr>
+              <tr><td colSpan={7} className="admin-cell-muted" style={{ textAlign: 'center', padding: 24 }}>Qabullar topilmadi</td></tr>
             )}
             {pg.pageRows.map((a) => (
               <tr key={a.id} className={`appt-row status-${statusCls(a.status)}`}>
                 <td>{a.date}</td>
                 <td className="admin-cell-time">{a.time}</td>
                 <td><strong>{a.patient}</strong></td>
+                <td className="admin-cell-muted">{a.phone ? <a href={`tel:${a.phone}`}>{a.phone}</a> : '—'}</td>
                 <td className="admin-cell-muted">{a.doctor}</td>
                 <td>{statusChip(a.status)}</td>
                 <td className="admin-cell-right">
