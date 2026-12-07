@@ -9,8 +9,6 @@ import { AdminStaff } from './admin/pages/AdminStaff';
 import { AdminPatients } from './admin/pages/AdminPatients';
 import { AdminPatientPage } from './admin/pages/AdminPatientPage';
 import { AdminNurseServices } from './admin/pages/AdminNurseServices';
-import { AdminTechWorks } from './admin/pages/AdminTechWorks';
-import { TechDashboard } from './admin/pages/TechDashboard';
 import { NurseWork } from './clinic/NurseWork';
 import { ReceptionMyEarnings } from './reception/ReceptionMyEarnings';
 import { AdminAppointments } from './admin/pages/AdminAppointments';
@@ -26,7 +24,6 @@ import { AdminSettings } from './admin/pages/AdminSettings';
 import { AdminQueue } from './admin/pages/AdminQueue';
 import { AdminTreatments } from './admin/pages/AdminTreatments';
 import { StationaryPage } from './admin/pages/StationaryPage';
-import { AdminTechProducts } from './admin/pages/AdminTechProducts';
 import { AdminLaboratory } from './admin/pages/AdminLaboratory';
 import { AdminAudit } from './admin/pages/AdminAudit';
 import { AdminPayroll } from './admin/pages/AdminPayroll';
@@ -153,12 +150,9 @@ createRoot(document.getElementById('root')!, {
             <Route path="reports" element={<AdminReports />} />
             <Route path="treatments" element={<AdminTreatments />} />
             <Route path="treatments/new" element={<NewTreatment basePath="/admin/treatments" selfDoctor={false} queueAutoPick={false} />} />
-            <Route path="tech-products" element={<AdminTechProducts />} />
             <Route path="laboratory" element={<AdminLaboratory />} />
             <Route path="audit" element={<AdminAudit />} />
             <Route path="nurse-services" element={<AdminNurseServices />} />
-            <Route path="tech-works" element={<AdminTechWorks />} />
-            <Route path="tech-dashboard" element={<TechDashboard />} />
             <Route path="my-earnings" element={<MyEarnings />} />
             <Route path="settings" element={<AdminSettings />} />
           </Route>

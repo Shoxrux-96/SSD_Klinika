@@ -1,11 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, Save, Search, X } from 'lucide-react';
 import { useQueue, usePatients, useServices, useServiceCategories, useEmployees, useAssignments } from '../store';
-import { addTreatment, updateTreatment, type AdmissionTests, type TechOrderItem, type TechStaffItem, type Treatment, type TreatmentStatus } from '../clinicalData';
-import { addTechOrder } from '../techOrdersStore';
-import { addTechWork } from '../techWorksStore';
-import { useTechProducts } from '../techStore';
-import { useTechJobs } from '../techJobsStore';
+import { addTreatment, updateTreatment, type AdmissionTests, type Treatment, type TreatmentStatus } from '../clinicalData';
 import { getTeethByDentition } from '../dental3d/dentalData';
 import type { CustomGlbRegistry } from '../dental3d/glbPipeline';
 import type { DentitionMode, FdiToothId, GingivaMode, JawVisibilityMode } from '../dental3d/types';
@@ -46,8 +42,6 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
   const categories = useServiceCategories();
   const employees = useEmployees();
   const assignments = useAssignments();
-  const techProducts = useTechProducts();
-  const techJobs = useTechJobs();
   const { user } = useAuth();
 
   type Step = 1 | 2 | 3 | 4 | 5 | 6;
@@ -287,10 +281,6 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
   const [treatmentPlan, setTreatmentPlan] = useState(existing?.treatmentPlan ?? '');
   const [advice, setAdvice] = useState(existing?.advice ?? '');
   const [doctorNote, setDoctorNote] = useState(existing?.doctorNote ?? '');
-  const [techEnabled, setTechEnabled] = useState(existing?.techOrderEnabled ?? false);
-  const [techItems, setTechItems] = useState<TechOrderItem[]>(existing?.techOrderItems ?? []);
-  const [techStaff, setTechStaff] = useState<TechStaffItem[]>(existing?.techStaffItems ?? []);
-  const [productQuery, setProductQuery] = useState('');
 
   // Step 5: 003 form extras
   const [admissionTime, setAdmissionTime] = useState(existing?.admissionTime ?? '');
@@ -332,60 +322,6 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
 
   const isLocked = existing?.status === 'yakunlandi';
 
-  function toggleTechItem(name: string) {
-    setTechItems((prev) => {
-      const found = prev.find((p) => p.name === name);
-      if (found) return prev.filter((p) => p.name !== name);
-      return [...prev, { name, qty: 1 }];
-    });
-  }
-  function updateTechItem(name: string, patch: Partial<TechOrderItem>) {
-    setTechItems((prev) => prev.map((p) => (p.name === name ? { ...p, ...patch } : p)));
-  }
-  const techProductPrice = useMemo(() => {
-    const m = new Map<string, number>();
-    techProducts.forEach((p) => m.set(p.name, p.salePrice));
-    return m;
-  }, [techProducts]);
-  const techOrderTotal = useMemo(
-    () => techItems.reduce((s, it) => s + it.qty * (techProductPrice.get(it.name) ?? 0), 0),
-    [techItems, techProductPrice],
-  );
-
-  // Mahsulot qidiruvi
-  const filteredProducts = useMemo(() => {
-    const q = productQuery.trim().toLowerCase();
-    return q ? techProducts.filter((p) => p.name.toLowerCase().includes(q)) : techProducts;
-  }, [techProducts, productQuery]);
-
-  // Texnik buyurtma: texnik xodimlar va ularning xizmatlari (tech_jobs dan)
-  const technicians = useMemo(
-    () => employees.filter((e) => !e.archived && (e.role === 'texnik' || e.position === 'Texnik xodim')),
-    [employees],
-  );
-  const servicesByTech = useMemo(() => {
-    const m = new Map<string, { service: string; amount: number }[]>();
-    for (const j of techJobs) {
-      const list = m.get(j.employeeId) ?? [];
-      if (!list.some((x) => x.service === j.serviceName)) list.push({ service: j.serviceName, amount: j.amount });
-      m.set(j.employeeId, list);
-    }
-    return m;
-  }, [techJobs]);
-  const [staffPick, setStaffPick] = useState('');
-  const pickedServices = staffPick ? (servicesByTech.get(staffPick) ?? []) : [];
-  const pickedTech = technicians.find((t) => t.id === staffPick);
-  function toggleTechStaff(employeeId: string, technician: string, service: string, amount: number) {
-    setTechStaff((prev) => {
-      const found = prev.find((x) => x.employeeId === employeeId && x.service === service);
-      if (found) return prev.filter((x) => !(x.employeeId === employeeId && x.service === service));
-      return [...prev, { employeeId, technician, service, amount }];
-    });
-  }
-  const techStaffTotal = useMemo(() => techStaff.reduce((s, x) => s + (x.amount || 0), 0), [techStaff]);
-  // Bemor to'laydigan jami = xizmatlar + texnik mahsulot + texnik buyurtma
-  const techTotal = techEnabled ? techOrderTotal + techStaffTotal : 0;
-  const grandTotal = totalAmount + techTotal;
 
   // Doctor list for the dropdown when queue doesn't provide one
   const doctorEmployees = useMemo(
@@ -472,9 +408,6 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
       examPlan,
       treatmentPlan,
       doctorNote,
-      techOrderEnabled: techEnabled,
-      techOrderItems: techEnabled ? techItems : [],
-      techStaffItems: techEnabled ? techStaff : [],
       doctor,
       date,
       admissionTime,
@@ -516,47 +449,7 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
     const savePromise = existing
       ? (isLocked ? Promise.resolve(undefined) : updateTreatment(existing.id, { ...payload, status }))
       : addTreatment({ ...payload, status });
-    // Texnik buyurtmalarni /api/tech-orders jadvaliga yozish — stomatolog "Yo'naltirgan buyurtmalar" sahifasida ko'rinadi.
-    void Promise.resolve(savePromise).then(async (saved: any) => {
-      if (!techEnabled) return;
-      const doc = employees.find((e) => e.fullName === doctor || e.id === doctor);
-      const doctorId = doc?.id ?? '';
-      if (!doctorId) return;
-      const treatmentId = existing?.id ?? saved?.id;
-      // 1) Texnik mahsulotlar (buyurtma summasi uchun)
-      for (const it of techItems) {
-        const unitPrice = techProductPrice.get(it.name) ?? 0;
-        if (!it.name || it.qty <= 0 || unitPrice <= 0) continue;
-        try {
-          await addTechOrder({
-            doctorId,
-            patientId: resolvedPatientId,
-            date,
-            productName: it.name,
-            qty: it.qty,
-            unitPrice,
-            note: treatmentId ? `treatmentId:${treatmentId}` : undefined,
-          });
-        } catch (e) { console.warn('tech-order yozishda xatolik', e); }
-      }
-      // 2) Texnik hodimga yo'naltirilgan ishlar — /api/tech-works. Texnik hodim o'z sahifasida ko'radi.
-      for (const x of techStaff) {
-        if (!x.employeeId || !x.service) continue;
-        try {
-          await addTechWork({
-            treatmentId,
-            patientId: resolvedPatientId,
-            patientName: patient,
-            doctorId,
-            doctorName: doctor,
-            employeeId: x.employeeId,
-            serviceName: x.service,
-            amount: Math.max(0, Math.round(Number(x.amount) || 0)),
-            date,
-          });
-        } catch (e) { console.warn('tech-work yozishda xatolik', e); }
-      }
-    });
+    void Promise.resolve(savePromise).catch(() => {});
     // Tish kartasiga yozish — davolash saqlangandan keyin (bloklamaydi).
     void saveTeethToDentalChart(resolvedPatientId, resolvedJshshir);
     onSaved?.({ patient, doctor, status });
@@ -993,92 +886,6 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
                   placeholder="Qisqa izoh..." />
               </label>
 
-              <div className="tw-card">
-                <div className="tw-card-head">
-                  <div>
-                    <strong>Texnik</strong>
-                    <small>Texnik mahsulot va texnik buyurtma (hodim xizmatlari)</small>
-                  </div>
-                  <label className="tw-switch">
-                    <input type="checkbox" checked={techEnabled} onChange={(e) => setTechEnabled(e.target.checked)} />
-                    <span />
-                  </label>
-                </div>
-                {techEnabled && (
-                  <div className="tw-tech-grid2">
-                    {/* --- Texnik mahsulot --- */}
-                    <div className="tw-tech-col">
-                      <div className="tw-tech-col-head"><strong>Texnik mahsulot</strong>{techItems.length > 0 && <span className="tw-tech-badge">{techItems.length}</span>}</div>
-                      <div className="tw-patient-search">
-                        <Search size={14} />
-                        <input type="text" placeholder="Mahsulotni qidirish..." value={productQuery} onChange={(e) => setProductQuery(e.target.value)} />
-                      </div>
-                      <div className="tw-tech-scroll">
-                        {filteredProducts.length === 0 ? (
-                          <div className="tw-empty">{techProducts.length === 0 ? "«Texnik ishlar → Texnik mahsulot» sahifasidan mahsulot qo'shing." : 'Mahsulot topilmadi.'}</div>
-                        ) : filteredProducts.map((p) => {
-                          const sel = techItems.find((t) => t.name === p.name);
-                          const lineTotal = sel ? sel.qty * p.salePrice : 0;
-                          return (
-                            <div key={p.id} className={'tw-tech-item tw-tech-item-wide' + (sel ? ' is-active' : '')}>
-                              <label className="tw-tech-check">
-                                <input type="checkbox" checked={!!sel} onChange={() => toggleTechItem(p.name)} />
-                                <span>{p.name}<small className="tw-tech-price"> — {formatSom(p.salePrice)}</small></span>
-                              </label>
-                              {sel && (
-                                <>
-                                  <input type="number" min={1} value={sel.qty} onChange={(e) => updateTechItem(p.name, { qty: Math.max(1, Number(e.target.value) || 1) })} className="tw-tech-qty" />
-                                  <div className="tw-tech-line-total">{formatSom(lineTotal)}</div>
-                                </>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                      {techItems.length > 0 && <div className="tw-selected-summary">Mahsulot jami: <strong>{formatSom(techOrderTotal)}</strong></div>}
-                    </div>
-
-                    {/* --- Texnik buyurtma (hodim xizmatlari) --- */}
-                    <div className="tw-tech-col">
-                      <div className="tw-tech-col-head"><strong>Texnik buyurtma</strong>{techStaff.length > 0 && <span className="tw-tech-badge">{techStaff.length}</span>}</div>
-                      <select className="tw-input" value={staffPick} onChange={(e) => setStaffPick(e.target.value)}>
-                        <option value="">Texnik hodimni tanlang...</option>
-                        {technicians.map((t) => <option key={t.id} value={t.id}>{t.fullName}</option>)}
-                      </select>
-                      <div className="tw-tech-scroll">
-                        {!staffPick ? (
-                          <div className="tw-empty">Avval texnik hodimni tanlang.</div>
-                        ) : pickedServices.length === 0 ? (
-                          <div className="tw-empty">Bu hodimda xizmat yo'q — «Texnik ishlar» sahifasidan qo'shing.</div>
-                        ) : pickedServices.map((sv) => {
-                          const on = techStaff.some((x) => x.employeeId === staffPick && x.service === sv.service);
-                          return (
-                            <div key={sv.service} className={'tw-tech-item tw-tech-item-wide' + (on ? ' is-active' : '')}>
-                              <label className="tw-tech-check">
-                                <input type="checkbox" checked={on} onChange={() => toggleTechStaff(staffPick, pickedTech?.fullName ?? '', sv.service, sv.amount)} />
-                                <span>{sv.service}<small className="tw-tech-price"> — {formatSom(sv.amount)}</small></span>
-                              </label>
-                            </div>
-                          );
-                        })}
-                      </div>
-                      {techStaff.length > 0 && (
-                        <>
-                          <div className="tw-tech-chosen">
-                            {techStaff.map((x) => (
-                              <span key={x.employeeId + x.service} className="tw-tech-chip">
-                                {x.technician}: {x.service} <button type="button" aria-label="Olib tashlash" onClick={() => toggleTechStaff(x.employeeId, x.technician, x.service, x.amount)}><X size={11} /></button>
-                              </span>
-                            ))}
-                          </div>
-                          <div className="tw-selected-summary">Buyurtma jami: <strong>{formatSom(techStaffTotal)}</strong></div>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-
             </div>
           )}
 
@@ -1131,49 +938,25 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
                     <div className="tw-empty">Xizmat tanlanmagan.</div>
                   ) : (
                     <ul>
-                      {selectedServices.map((s) => (
-                        <li key={s.id}>
-                          <span>{s.name}</span>
-                          <strong>{formatSom(s.somValue ?? s.price)}</strong>
-                        </li>
-                      ))}
+                      {selectedServices.map((s) => {
+                        const cnt = serviceCounts[s.id] ?? 1;
+                        const unit = s.somValue ?? s.price;
+                        return (
+                          <li key={s.id}>
+                            <span>{s.name}{cnt > 1 ? ` × ${cnt}` : ''}</span>
+                            <strong>{formatSom(unit * cnt)}</strong>
+                          </li>
+                        );
+                      })}
                     </ul>
                   )}
                 </div>
-                {techEnabled && techItems.length > 0 && (
-                  <div className="tw-summary-services">
-                    <small>Texnik mahsulot:</small>
-                    <ul>
-                      {techItems.map((it) => (
-                        <li key={it.name}>
-                          <span>{it.name} × {it.qty}</span>
-                          <strong>{formatSom(it.qty * (techProductPrice.get(it.name) ?? 0))}</strong>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-                {techEnabled && techStaff.length > 0 && (
-                  <div className="tw-summary-services">
-                    <small>Texnik buyurtma:</small>
-                    <ul>
-                      {techStaff.map((x) => (
-                        <li key={x.employeeId + x.service}>
-                          <span>{x.service}{x.technician ? ` — ${x.technician}` : ''}</span>
-                          <strong>{formatSom(x.amount)}</strong>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
                 <div className="tw-summary-breakdown">
-                  <div><span>Xizmatlar ({selectedServices.length})</span><strong>{formatSom(totalAmount)}</strong></div>
-                  {techEnabled && techOrderTotal > 0 && <div><span>Texnik mahsulot</span><strong>{formatSom(techOrderTotal)}</strong></div>}
-                  {techEnabled && techStaffTotal > 0 && <div><span>Texnik buyurtma</span><strong>{formatSom(techStaffTotal)}</strong></div>}
+                  <div><span>Xizmatlar ({selectedServices.length} tur · {totalCount} ta)</span><strong>{formatSom(totalAmount)}</strong></div>
                 </div>
                 <div className="tw-summary-total">
                   <span>Bemor to'laydigan jami</span>
-                  <strong>{formatSom(grandTotal)}</strong>
+                  <strong>{formatSom(totalAmount)}</strong>
                 </div>
               </div>
             </div>
