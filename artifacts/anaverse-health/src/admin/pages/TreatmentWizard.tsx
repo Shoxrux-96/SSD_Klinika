@@ -806,26 +806,34 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
                   const cnt = serviceCounts[s.id] ?? 0;
                   const active = cnt > 0;
                   const unit = s.somValue ?? s.price;
+                  const onAdd = () => incService(s.id);
                   return (
                     <div key={s.id} className={'std-service' + (active ? ' is-on' : '')}
-                      onClick={(e) => { if ((e.target as HTMLElement).closest('.tw-count-ctl')) return; incService(s.id); }}
-                      style={{ cursor: 'pointer', position: 'relative' }}>
-                      <span className="std-service-name">{s.name}</span>
-                      <span className="std-service-price">
-                        {active ? (
-                          <span className="tw-price-breakdown">
-                            <span className="tw-price-unit">{formatSom(unit)}</span>
-                            <span className="tw-price-sep">× {cnt} =</span>
-                            <strong>{formatSom(unit * cnt)}</strong>
-                          </span>
-                        ) : formatSom(unit)}
-                      </span>
-                      {active && (
-                        <span className="tw-count-badge" title="Sonini o'zgartirish">
-                          <button type="button" className="tw-count-ctl tw-count-dec" onClick={(e) => { e.stopPropagation(); decService(s.id); }} aria-label="Kamaytirish">−</button>
-                          <strong>{cnt}</strong>
-                          <button type="button" className="tw-count-ctl tw-count-inc" onClick={(e) => { e.stopPropagation(); incService(s.id); }} aria-label="Ko'paytirish">+</button>
+                      style={{ position: 'relative' }}>
+                      <button type="button" className="tw-card-face" onClick={onAdd}>
+                        <span className="std-service-name">{s.name}</span>
+                        <span className="std-service-price">
+                          {active ? (
+                            <span className="tw-price-breakdown">
+                              <span className="tw-price-unit">{formatSom(unit)}</span>
+                              <span className="tw-price-sep">× {cnt} =</span>
+                              <strong>{formatSom(unit * cnt)}</strong>
+                            </span>
+                          ) : formatSom(unit)}
                         </span>
+                      </button>
+                      {active && (
+                        <div className="tw-counter-bar" role="group" aria-label="Soni">
+                          <button type="button" className="tw-counter-btn tw-counter-minus"
+                            onPointerDown={(e) => { e.stopPropagation(); e.preventDefault(); }}
+                            onClick={(e) => { e.stopPropagation(); e.preventDefault(); decService(s.id); }}
+                            aria-label="Kamaytirish">−</button>
+                          <span className="tw-counter-value">{cnt}</span>
+                          <button type="button" className="tw-counter-btn tw-counter-plus"
+                            onPointerDown={(e) => { e.stopPropagation(); e.preventDefault(); }}
+                            onClick={(e) => { e.stopPropagation(); e.preventDefault(); incService(s.id); }}
+                            aria-label="Ko'paytirish">+</button>
+                        </div>
                       )}
                     </div>
                   );
@@ -866,33 +874,37 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
                         const cnt = serviceCounts[s.id] ?? 0;
                         const active = cnt > 0;
                         const unit = s.somValue ?? s.price;
+                        const onFaceClick = () => {
+                          if (!active && serviceQuery.trim()) { pickServiceAndNext(s.id); return; }
+                          incService(s.id);
+                        };
                         return (
-                          <div
-                            key={s.id}
-                            className={'tw-service-item' + (active ? ' is-active' : '')}
-                            style={{ cursor: 'pointer', position: 'relative' }}
-                            onClick={(e) => {
-                              if ((e.target as HTMLElement).closest('.tw-count-ctl')) return;
-                              if (!active && serviceQuery.trim()) { pickServiceAndNext(s.id); return; }
-                              incService(s.id);
-                            }}
-                          >
-                            <div className="tw-service-name">{s.name}</div>
-                            <div className="tw-service-price">
-                              {active ? (
-                                <span className="tw-price-breakdown">
-                                  <span className="tw-price-unit">{formatSom(unit)}</span>
-                                  <span className="tw-price-sep">× {cnt} =</span>
-                                  <strong>{formatSom(unit * cnt)}</strong>
-                                </span>
-                              ) : formatSom(unit)}
-                            </div>
+                          <div key={s.id} className={'tw-service-item' + (active ? ' is-active' : '')}
+                            style={{ position: 'relative' }}>
+                            <button type="button" className="tw-card-face" onClick={onFaceClick}>
+                              <div className="tw-service-name">{s.name}</div>
+                              <div className="tw-service-price">
+                                {active ? (
+                                  <span className="tw-price-breakdown">
+                                    <span className="tw-price-unit">{formatSom(unit)}</span>
+                                    <span className="tw-price-sep">× {cnt} =</span>
+                                    <strong>{formatSom(unit * cnt)}</strong>
+                                  </span>
+                                ) : formatSom(unit)}
+                              </div>
+                            </button>
                             {active && (
-                              <span className="tw-count-badge" title="Sonini o'zgartirish">
-                                <button type="button" className="tw-count-ctl tw-count-dec" onClick={(e) => { e.stopPropagation(); decService(s.id); }} aria-label="Kamaytirish">−</button>
-                                <strong>{cnt}</strong>
-                                <button type="button" className="tw-count-ctl tw-count-inc" onClick={(e) => { e.stopPropagation(); incService(s.id); }} aria-label="Ko'paytirish">+</button>
-                              </span>
+                              <div className="tw-counter-bar" role="group" aria-label="Soni">
+                                <button type="button" className="tw-counter-btn tw-counter-minus"
+                                  onPointerDown={(e) => { e.stopPropagation(); e.preventDefault(); }}
+                                  onClick={(e) => { e.stopPropagation(); e.preventDefault(); decService(s.id); }}
+                                  aria-label="Kamaytirish">−</button>
+                                <span className="tw-counter-value">{cnt}</span>
+                                <button type="button" className="tw-counter-btn tw-counter-plus"
+                                  onPointerDown={(e) => { e.stopPropagation(); e.preventDefault(); }}
+                                  onClick={(e) => { e.stopPropagation(); e.preventDefault(); incService(s.id); }}
+                                  aria-label="Ko'paytirish">+</button>
+                              </div>
                             )}
                           </div>
                         );

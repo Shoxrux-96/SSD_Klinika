@@ -6299,47 +6299,67 @@ label,
 .admin-btn-ghost:hover,
 .admin-btn-secondary:hover { border-color: #94a3b8; background: #f8fafc; }
 
-/* Xizmat soni badge va +/− tugmalari (TreatmentWizard) */
-.tw-count-badge {
-  position: absolute;
-  top: 6px;
-  right: 6px;
+/* TreatmentWizard: xizmat karta yuzasi (click = +1 qo'shadi) */
+.tw-card-face {
+  all: unset;
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  cursor: pointer;
+  text-align: left;
+  padding: 0;
+}
+.tw-card-face:focus-visible {
+  outline: 2px solid #0ea5e9;
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+/* Soni boshqaruv paneli: aniq ko'rinadigan − / son / + tugmalari */
+.tw-counter-bar {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 0;
+  margin-top: 8px;
+  background: #fff;
+  border: 1.5px solid #0ea5e9;
+  border-radius: 999px;
   padding: 2px;
+  box-shadow: 0 1px 3px rgba(14, 165, 233, .18);
+  user-select: none;
+  position: relative;
+  z-index: 2;
+}
+.tw-counter-btn {
+  all: unset;
+  box-sizing: border-box;
+  width: 28px; height: 28px;
+  border-radius: 999px;
   background: #0ea5e9;
   color: #fff;
-  border-radius: 14px;
-  font-size: 11px;
-  line-height: 1;
-  box-shadow: 0 1px 3px rgba(0,0,0,.15);
-}
-.tw-count-badge > strong {
-  color: #fff;
   font-weight: 700;
-  min-width: 18px;
-  text-align: center;
-  padding: 0 2px;
-  font-size: 12px;
-}
-.tw-count-ctl {
-  width: 18px; height: 18px;
-  border-radius: 50%;
-  background: rgba(255,255,255,.28);
-  color: #fff;
-  border: none;
-  font-size: 14px;
-  line-height: 16px;
+  font-size: 18px;
+  line-height: 1;
   cursor: pointer;
-  padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: background .12s;
+  transition: background .12s, transform .08s;
+  touch-action: manipulation;
 }
-.tw-count-ctl:hover { background: rgba(0,0,0,.28); }
-.tw-count-ctl:active { transform: scale(0.92); }
+.tw-counter-btn:hover { background: #0284c7; }
+.tw-counter-btn:active { transform: scale(0.90); background: #075985; }
+.tw-counter-btn:focus-visible { outline: 2px solid #0369a1; outline-offset: 2px; }
+.tw-counter-minus { font-size: 20px; }
+.tw-counter-plus  { font-size: 18px; }
+.tw-counter-value {
+  min-width: 28px;
+  text-align: center;
+  padding: 0 8px;
+  font-weight: 700;
+  color: #0f172a;
+  font-size: 14px;
+}
 
 /* Xizmat narxi: asl + × soni + jami */
 .tw-price-breakdown {
