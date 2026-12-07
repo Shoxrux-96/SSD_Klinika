@@ -48,7 +48,8 @@ export function createClinicalRenderer(
   renderer.toneMappingExposure = 0.92;
   renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
   renderer.shadowMap.enabled = !isSoftwareGl;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  // PCFSoftShadowMap r180+ da olib tashlangan; PCFShadowMap — to'g'ridan-to'g'ri o'rinbosar
+  renderer.shadowMap.type = THREE.PCFShadowMap;
 
   const width = Math.max(container.clientWidth, 1);
   const height = Math.max(container.clientHeight, 1);
@@ -76,20 +77,19 @@ export function createClinicalRenderer(
  * as a fallback when HDR environment textures cannot be loaded.
  */
 export function createStudioEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture {
-  // Create a simple 1x1 white texture for equirectangular mapping
-  const colorTex = new THREE.Texture();
+  // Three.js r137+ da RGBFormat olib tashlangan — WebGL2 bilan faqat sized
+  // internal format (RGBA8) ishlaydi. DataTexture (RGBA + UnsignedByteType)
+  // orqali to'g'ri kanallar yuboramiz. Equirectangular mapping — PMREM uchun.
+  const size = 1;
+  const data = new Uint8Array([255, 255, 255, 255]); // 1x1 oq piksel (RGBA)
+  const colorTex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat, THREE.UnsignedByteType);
+  colorTex.mapping = THREE.EquirectangularReflectionMapping;
+  colorTex.colorSpace = THREE.SRGBColorSpace;
   colorTex.needsUpdate = true;
-  colorTex.image = {
-    width: 1,
-    height: 1,
-    data: [1, 1, 1],
-    update: () => {}
-  };
-  colorTex.format = THREE.RGBFormat;
-  // Generate PMREM from the equirectangular texture
   const pmremGenerator = new THREE.PMREMGenerator(renderer);
   const envTex = pmremGenerator.fromEquirectangular(colorTex).texture;
   pmremGenerator.dispose();
+  colorTex.dispose();
   return envTex;
 }
 
