@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { CalendarDays, Wallet, Wrench, CheckCircle2, Clock, Package, TrendingUp } from 'lucide-react';
 import { useAuth } from '../../auth/AuthContext';
-import { useEmployees } from '../store';
+import { useEmployees, useServices, useAssignments, makeShareLookup } from '../store';
+import { useTreatments } from '../clinicalData';
 import { usePayroll } from './AdminPayroll';
 import { useAttendance, salaryInRange } from '../attendanceStore';
 import { useTechWorks, type TechWork } from '../techWorksStore';
@@ -43,6 +44,10 @@ export function TechEarnings() {
   const payroll = usePayroll();
   useAttendance(true); // davomat (oylik maosh salaryInRange uchun)
   const works = useTechWorks();
+  // Texnikga biriktirilgan xizmatlardan ulush (yangi flow: shifokor davolashiga qo'shilgan xizmat)
+  const services = useServices();
+  const assignments = useAssignments();
+  const treatments = useTreatments();
 
   const t = todayParts();
   const [period, setPeriod] = useState<Period>('monthly');
@@ -99,12 +104,40 @@ export function TechEarnings() {
       .sort((a, b) => earnedDate(b).localeCompare(earnedDate(a)))
       .map((w) => ({ work: w, earning: earn(w) }));
 
-    const total = s.net + worksIncome;
+    // 6) Xizmatlardan ulush (yangi): texnikga biriktirilgan xizmatlar davolashga qo'shilsa,
+    //    texnik o'sha xizmat narxidan assignment.doctorShare % oladi.
+    const shareFor = makeShareLookup(employees, services, assignments);
+    const serviceByName = new Map(services.map((sv) => [sv.name, sv]));
+    let shareIncome = 0;
+    const shareRows: { date: string; service: string; count: number; price: number; pct: number; amount: number; treatmentId: string }[] = [];
+    for (const t of treatments) {
+      if (!t.date || t.date < from || t.date > to) continue;
+      const svcList = t.services ?? (t.service ? [t.service] : []);
+      if (!svcList.length) continue;
+      // Count each service occurrence
+      const counts = new Map<string, number>();
+      for (const nm of svcList) counts.set(nm, (counts.get(nm) ?? 0) + 1);
+      for (const [nm, cnt] of counts) {
+        const sv = serviceByName.get(nm);
+        if (!sv) continue;
+        const pct = shareFor(me.fullName, nm);
+        if (!pct) continue;
+        const price = sv.somValue ?? sv.price ?? 0;
+        const amount = Math.round((price * cnt * pct) / 100);
+        if (!amount) continue;
+        shareIncome += amount;
+        shareRows.push({ date: t.date, service: nm, count: cnt, price, pct, amount, treatmentId: t.id });
+      }
+    }
+    shareRows.sort((a, b) => b.date.localeCompare(a.date));
+
+    const total = s.net + worksIncome + shareIncome;
     return {
       base, salary: s, worksIncome, pendingIncome, waitingCount, inProgressCount,
       doneCount: doneInRange.length, serviceRows, doneRows, total,
+      shareIncome, shareRows,
     };
-  }, [me, works, payroll, from, to]);
+  }, [me, works, payroll, from, to, services, assignments, treatments, employees]);
 
   if (!me) {
     return (
@@ -158,6 +191,12 @@ export function TechEarnings() {
           <div className="te-ic" style={{ background: '#fff7ed', color: '#ea580c' }}><Clock size={18} /></div>
           <div><small>Kutilayotgan daromad</small><strong>{som(d.pendingIncome)}</strong>
             <span><b>{d.waitingCount}</b> to'lov kutmoqda · <b>{d.inProgressCount}</b> jarayonda</span></div>
+        </div>
+        <div className="te-card">
+          <div><small>Xizmat ulushi (davolashdan)</small><strong>{som(d.shareIncome)}</strong>
+            <span className="te-trend">Biriktirilgan xizmatlar · {periodLabel}</span>
+          </div>
+          <TrendingUp size={18} />
         </div>
         <div className="te-card te-card-total">
           <div><small>Jami daromad</small><strong>{som(d.total)}</strong>

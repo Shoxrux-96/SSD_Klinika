@@ -124,31 +124,66 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
   const [complaints, setComplaints] = useState(existing?.complaints ?? '');
   const [diagnosis, setDiagnosis] = useState(existing?.diagnosis ?? '');
 
-  // Step 3: selected services (pre-select by name)
-  const [selectedServiceIds, setSelectedServiceIds] = useState<string[]>(() => {
-    if (!existing?.services?.length) return [];
-    const nameSet = new Set(existing.services);
-    return services.filter((s) => nameSet.has(s.name)).map((s) => s.id);
+  // Step 3: selected services with counts (xizmat bosilganda ko'paytirish, bir xil xizmatni ko'p marta tanlash mumkin)
+  const [serviceCounts, setServiceCounts] = useState<Record<string, number>>(() => {
+    if (!existing) return {};
+    const anyEx = existing as any;
+    // Yangi format: notes.serviceCounts bor
+    if (anyEx.serviceCounts && typeof anyEx.serviceCounts === 'object') {
+      return { ...anyEx.serviceCounts };
+    }
+    // Eski: services nomlar ro'yxati (takrorlar bilan)
+    if (existing.services?.length) {
+      const nameToId = new Map(services.map((s) => [s.name, s.id]));
+      const out: Record<string, number> = {};
+      for (const nm of existing.services) {
+        const id = nameToId.get(nm);
+        if (id) out[id] = (out[id] ?? 0) + 1;
+      }
+      return out;
+    }
+    return {};
   });
+  const selectedServiceIds = useMemo(
+    () => Object.entries(serviceCounts).filter(([, c]) => c > 0).map(([id]) => id),
+    [serviceCounts],
+  );
   const [serviceQuery, setServiceQuery] = useState('');
-  // Qidiruv paytida xizmatni bosish: tanlaydi va keyingi qadamga o'tadi
+  // Qidiruv paytida xizmatni bosish: 1 ta qo'shib, keyingi qadamga o'tadi
   function pickServiceAndNext(id: string) {
-    setSelectedServiceIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    setServiceCounts((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 }));
     setServiceQuery('');
     setStep(4);
   }
-  function toggleService(id: string) {
-    setSelectedServiceIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
-    );
+  // Har bir bosish — sonni 1 ga oshiradi (o'ng tugma yoki Shift+click — 1 ga kamaytiradi)
+  function incService(id: string) {
+    setServiceCounts((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 }));
   }
+  function decService(id: string) {
+    setServiceCounts((prev) => {
+      const cur = prev[id] ?? 0;
+      if (cur <= 1) {
+        const n = { ...prev };
+        delete n[id];
+        return n;
+      }
+      return { ...prev, [id]: cur - 1 };
+    });
+  }
+  // Eski nom moslashuvi: bosish — oshirish; o'chirishga — decService chaqirish kerak
+  function toggleService(id: string) { incService(id); }
   const selectedServices = useMemo(
-    () => services.filter((s) => selectedServiceIds.includes(s.id) && !s.archived),
-    [services, selectedServiceIds],
+    () => services.filter((s) => (serviceCounts[s.id] ?? 0) > 0 && !s.archived),
+    [services, serviceCounts],
   );
+  // Har bir xizmatning soni (count). Jami summa = xizmat narxi × soni ning yig'indisi.
   const totalAmount = useMemo(
-    () => selectedServices.reduce((sum, s) => sum + (s.somValue ?? s.price), 0),
-    [selectedServices],
+    () => selectedServices.reduce((sum, s) => sum + (s.somValue ?? s.price) * (serviceCounts[s.id] ?? 1), 0),
+    [selectedServices, serviceCounts],
+  );
+  const totalCount = useMemo(
+    () => selectedServices.reduce((sum, s) => sum + (serviceCounts[s.id] ?? 1), 0),
+    [selectedServices, serviceCounts],
   );
   const serviceCategoryMap = useMemo(() => {
     const m = new Map<string, string>();
@@ -406,7 +441,13 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
   }
 
   function handleSave() {
-    const serviceNames = selectedServices.map((s) => s.name);
+    // Takrorlar bilan (count marta) expand qilamiz, keyin backend'ga saqlaymiz
+    const expandedServices: typeof selectedServices = [];
+    for (const s of selectedServices) {
+      const cnt = Math.max(1, Math.floor(serviceCounts[s.id] ?? 1));
+      for (let i = 0; i < cnt; i += 1) expandedServices.push(s);
+    }
+    const serviceNames = expandedServices.map((s) => s.name);
     // Bemorni ismi bo'yicha topamiz — UUID va jshshir kartaga biriktiriladi
     const selectedPatient = patients.find((p) => p.fullName === patient);
     const normalizeJshshir = (v?: string) => (v ?? '').replace(/\s+/g, '').toUpperCase();
@@ -422,7 +463,8 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
       service: serviceNames[0],
       services: serviceNames,
       // Xizmat ID lari — laboratoriya bilan bog'lanish (nom emas, ID bo'yicha; ikki marta to'lovning oldini olish)
-      serviceIds: selectedServices.map((s) => s.id),
+      serviceIds: expandedServices.map((s) => s.id),
+      serviceCounts: { ...serviceCounts },
       amount: totalAmount,
       complaints,
       methods: treatmentPlan,
@@ -841,21 +883,27 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
                 {stomatologServiceList.length === 0 ? (
                   <div className="tw-empty">{serviceQuery.trim() ? 'Bunday xizmat topilmadi.' : "Xizmatlar ro'yxati bo'sh."}</div>
                 ) : stomatologServiceList.map((s) => {
-                  const active = selectedServiceIds.includes(s.id);
+                  const cnt = serviceCounts[s.id] ?? 0;
+                  const active = cnt > 0;
                   return (
-                    <button key={s.id} type="button"
-                      className={'std-service' + (active ? ' is-on' : '')}
-                      onClick={() => toggleService(s.id)}>
+                    <div key={s.id} className={'std-service' + (active ? ' is-on' : '')}
+                      onClick={(e) => { if ((e.target as HTMLElement).closest('.tw-count-dec')) return; (e.shiftKey ? decService(s.id) : incService(s.id)); }}
+                      style={{ cursor: 'pointer', position: 'relative' }}>
                       <span className="std-service-name">{s.name}</span>
-                      <span className="std-service-price">{formatSom(s.somValue ?? s.price)}</span>
-                      {active && <Check size={14} className="std-service-check" />}
-                    </button>
+                      <span className="std-service-price">{formatSom((s.somValue ?? s.price) * Math.max(1, cnt))}</span>
+                      {active && (
+                        <span className="tw-count-badge" title="Soni (Shift+Click yoki 'ni bosing — kamaytirish)">
+                          <button type="button" className="tw-count-dec" onClick={(e) => { e.stopPropagation(); decService(s.id); }} aria-label="Kamaytirish">−</button>
+                          <strong>{cnt}×</strong>
+                        </span>
+                      )}
+                    </div>
                   );
                 })}
               </div>
               {selectedServices.length > 0 && (
                 <div className="tw-selected-summary">
-                  Tanlangan: <strong>{selectedServices.length} ta xizmat</strong> · Kassaga: <strong>{formatSom(totalAmount)}</strong>
+                  Tanlangan: <strong>{selectedServices.length} tur · {totalCount} ta xizmat</strong> · Kassaga: <strong>{formatSom(totalAmount)}</strong>
                 </div>
               )}
             </div>
@@ -885,18 +933,28 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
                     <h4>{serviceCategoryMap.get(catId) ?? 'Umumiy'}</h4>
                     <div className="tw-service-grid">
                       {items.map((s) => {
-                        const active = selectedServiceIds.includes(s.id);
+                        const cnt = serviceCounts[s.id] ?? 0;
+                        const active = cnt > 0;
                         return (
-                          <button
+                          <div
                             key={s.id}
-                            type="button"
                             className={'tw-service-item' + (active ? ' is-active' : '')}
-                            onClick={() => (serviceQuery.trim() ? pickServiceAndNext(s.id) : toggleService(s.id))}
+                            style={{ cursor: 'pointer', position: 'relative' }}
+                            onClick={(e) => {
+                              if ((e.target as HTMLElement).closest('.tw-count-dec')) return;
+                              if (serviceQuery.trim()) { pickServiceAndNext(s.id); return; }
+                              if (e.shiftKey) decService(s.id); else incService(s.id);
+                            }}
                           >
                             <div className="tw-service-name">{s.name}</div>
-                            <div className="tw-service-price">{formatSom(s.somValue ?? s.price)}</div>
-                            {active && <Check size={14} className="tw-service-check" />}
-                          </button>
+                            <div className="tw-service-price">{formatSom((s.somValue ?? s.price) * Math.max(1, cnt))}</div>
+                            {active && (
+                              <span className="tw-count-badge" title="Shift+Click yoki '−' tugmasi — kamaytirish">
+                                <button type="button" className="tw-count-dec" onClick={(e) => { e.stopPropagation(); decService(s.id); }} aria-label="Kamaytirish">−</button>
+                                <strong>{cnt}×</strong>
+                              </span>
+                            )}
+                          </div>
                         );
                       })}
                     </div>
@@ -905,7 +963,7 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
               </div>
               {selectedServices.length > 0 && (
                 <div className="tw-selected-summary">
-                  Tanlangan: <strong>{selectedServices.length} ta xizmat</strong> · Jami: <strong>{formatSom(totalAmount)}</strong>
+                  Tanlangan: <strong>{selectedServices.length} tur · {totalCount} ta xizmat</strong> · Jami: <strong>{formatSom(totalAmount)}</strong>
                 </div>
               )}
             </div>

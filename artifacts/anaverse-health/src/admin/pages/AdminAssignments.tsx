@@ -12,8 +12,8 @@ import {
 import { typeKeyFor } from './EmployeeList';
 
 // Xizmat biriktiriladigan hodimlar: shifokor, stomatolog va laborant
-const ASSIGNABLE = ['shifokor', 'stomatolog', 'laborant'];
-const ROLE_LABEL: Record<string, string> = { shifokor: 'Shifokor', stomatolog: 'Stomatolog', laborant: 'Laborant' };
+const ASSIGNABLE = ['shifokor', 'stomatolog', 'laborant', 'texnik'];
+const ROLE_LABEL: Record<string, string> = { shifokor: 'Shifokor', stomatolog: 'Stomatolog', laborant: 'Laborant', texnik: 'Texnik hodim' };
 
 // Ulush maydoni: o'zgartirilganda saqlanadi, natija ko'rinadi, xato bo'lsa eski qiymatga qaytadi
 function ShareInput({ value, onSave }: { value: number; onSave: (v: number) => Promise<void> }) {
@@ -115,12 +115,12 @@ export function AdminAssignments() {
       <div className="admin-page-head">
         <div>
           <h1>Xizmat biriktirish</h1>
-          <p>Har bir shifokor, stomatolog va laborantga xizmat biriktiring. Har bir xizmat uchun o‘z ulushini (%) belgilang.</p>
+          <p>Har bir shifokor, stomatolog, laborant va texnik hodimga xizmat biriktiring. Bir xizmat bir nechta rolga biriktirilsa, har biri o'z ulushini oladi, qolgani korxonaga qoladi.</p>
         </div>
       </div>
 
       <div className="admin-stat-grid">
-        <div className="admin-stat-card"><div className="admin-stat-icon"><Users size={18} /></div><div className="admin-stat-copy"><small>Shifokor, stomatolog va laborantlar</small><strong>{activeEmployees.length}</strong><span className="admin-stat-trend trend-flat">faol</span></div></div>
+        <div className="admin-stat-card"><div className="admin-stat-icon"><Users size={18} /></div><div className="admin-stat-copy"><small>Shifokor, stomatolog, laborant va texnik</small><strong>{activeEmployees.length}</strong><span className="admin-stat-trend trend-flat">faol</span></div></div>
         <div className="admin-stat-card"><div className="admin-stat-icon"><Link2 size={18} /></div><div className="admin-stat-copy"><small>Jami biriktirishlar</small><strong>{assignments.length}</strong><span className="admin-stat-trend trend-up">yozuv</span></div></div>
         <div className="admin-stat-card"><div className="admin-stat-icon"><Check size={18} /></div><div className="admin-stat-copy"><small>Xizmatlar</small><strong>{activeServices.length}</strong><span className="admin-stat-trend trend-flat">faol</span></div></div>
         <div className="admin-stat-card"><div className="admin-stat-icon"><UserCog size={18} /></div><div className="admin-stat-copy"><small>Biriktirilmagan</small><strong>{activeEmployees.filter((e) => assignedCount(e.id) === 0).length}</strong><span className="admin-stat-trend trend-flat">shifokor</span></div></div>
@@ -130,7 +130,7 @@ export function AdminAssignments() {
         {/* Left: employees list */}
         <section className="admin-card assign-emp">
           <div className="admin-card-head">
-            <div><h2>Shifokor va laborantlar</h2><small>{filteredEmployees.length} ta ko‘rsatilmoqda</small></div>
+            <div><h2>Hodimlar</h2><small>{filteredEmployees.length} ta ko‘rsatilmoqda</small></div>
           </div>
           <div className="patients-search assign-search">
             <Search size={14} />

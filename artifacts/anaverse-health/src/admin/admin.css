@@ -6298,3 +6298,36 @@ label,
 }
 .admin-btn-ghost:hover,
 .admin-btn-secondary:hover { border-color: #94a3b8; background: #f8fafc; }
+
+/* Xizmat soni badge (TreatmentWizard: click = +1, Shift+click yoki − = -1) */
+.tw-count-badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px 2px 2px;
+  background: #0ea5e9;
+  color: #fff;
+  border-radius: 12px;
+  font-size: 11px;
+  line-height: 1;
+  box-shadow: 0 1px 3px rgba(0,0,0,.15);
+}
+.tw-count-badge strong { color: #fff; font-weight: 700; }
+.tw-count-dec {
+  width: 16px; height: 16px;
+  border-radius: 50%;
+  background: rgba(255,255,255,.3);
+  color: #fff;
+  border: none;
+  font-size: 13px;
+  line-height: 14px;
+  cursor: pointer;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.tw-count-dec:hover { background: rgba(0,0,0,.25); }
