@@ -808,7 +808,7 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
                   const unit = s.somValue ?? s.price;
                   return (
                     <div key={s.id} className={'std-service' + (active ? ' is-on' : '')}
-                      onClick={(e) => { if ((e.target as HTMLElement).closest('.tw-count-ctl')) return; (e.shiftKey ? decService(s.id) : incService(s.id)); }}
+                      onClick={(e) => { if ((e.target as HTMLElement).closest('.tw-count-ctl')) return; incService(s.id); }}
                       style={{ cursor: 'pointer', position: 'relative' }}>
                       <span className="std-service-name">{s.name}</span>
                       <span className="std-service-price">
@@ -874,7 +874,7 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
                             onClick={(e) => {
                               if ((e.target as HTMLElement).closest('.tw-count-ctl')) return;
                               if (!active && serviceQuery.trim()) { pickServiceAndNext(s.id); return; }
-                              if (e.shiftKey) decService(s.id); else incService(s.id);
+                              incService(s.id);
                             }}
                           >
                             <div className="tw-service-name">{s.name}</div>
