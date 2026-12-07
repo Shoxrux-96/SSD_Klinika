@@ -36,6 +36,32 @@ function todayISO(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+// Fuzzy qidiruv: so'z boshi + har bir token bor-yo'qligi + char-subsequence fallback.
+// 3 dan kam harf — boshqa sahifalardagidek substring (kichik qidiruvni buzmaslik uchun).
+function normalize(s: string): string {
+  return s.toLowerCase()
+    .replace(/[\u2018\u2019\u02BC\u2032'\u02B9`\u200B]/g, '')
+    .replace(/[^a-z0-9\u0400-\u04FF\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+function fuzzyMatch(query: string, name: string): boolean {
+  const q = normalize(query);
+  if (!q) return true;
+  const n = normalize(name);
+  if (n.includes(q)) return true;
+  if (q.length < 3) return false;
+  // Har bir so'z (token) alohida tekshiriladi — hamma tokenlar nom ichida bo'lishi kerak
+  const tokens = q.split(' ').filter(Boolean);
+  if (tokens.length > 1 && tokens.every((t) => n.includes(t))) return true;
+  // Subsequence fallback: query harflari nom ichida tartib bilan uchrasa — mos deb hisoblaymiz
+  let i = 0;
+  for (let j = 0; j < n.length && i < q.length; j += 1) {
+    if (n[j] === q[i]) i += 1;
+  }
+  return i === q.length;
+}
+
 export function TreatmentWizard({ onClose, existing, initialPatient, initialDoctor, asPage, onSaved }: Props) {
   const queue = useQueue();
   const patients = usePatients();
@@ -187,8 +213,8 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
   }, [categories]);
   const servicesByCategory = useMemo(() => {
     const groups = new Map<string, typeof services>();
-    const q = serviceQuery.trim().toLowerCase();
-    services.filter((s) => !s.archived && (!q || s.name.toLowerCase().includes(q))).forEach((s) => {
+    const q = serviceQuery.trim();
+    services.filter((s) => !s.archived && (!q || fuzzyMatch(q, s.name))).forEach((s) => {
       const key = s.categoryId;
       if (!groups.has(key)) groups.set(key, [] as typeof services);
       groups.get(key)!.push(s);
@@ -269,12 +295,12 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
     return out;
   }, [employees, assignments]);
   const stomatologServiceList = useMemo(() => {
-    const q = serviceQuery.trim().toLowerCase();
+    const q = serviceQuery.trim();
     // Agar stomatologga biriktirilgan xizmat bo'lmasa — barcha xizmatlarni ko'rsatamiz (yiqilib qolmaslik uchun).
     const pool = stomatologServiceIds.size > 0
       ? services.filter((s) => stomatologServiceIds.has(s.id))
       : services;
-    return pool.filter((s) => !s.archived && (!q || s.name.toLowerCase().includes(q)));
+    return pool.filter((s) => !s.archived && (!q || fuzzyMatch(q, s.name)));
   }, [services, serviceQuery, stomatologServiceIds]);
 
   // Step 4: plans + advice + tech order
@@ -779,16 +805,26 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
                 ) : stomatologServiceList.map((s) => {
                   const cnt = serviceCounts[s.id] ?? 0;
                   const active = cnt > 0;
+                  const unit = s.somValue ?? s.price;
                   return (
                     <div key={s.id} className={'std-service' + (active ? ' is-on' : '')}
-                      onClick={(e) => { if ((e.target as HTMLElement).closest('.tw-count-dec')) return; (e.shiftKey ? decService(s.id) : incService(s.id)); }}
+                      onClick={(e) => { if ((e.target as HTMLElement).closest('.tw-count-ctl')) return; (e.shiftKey ? decService(s.id) : incService(s.id)); }}
                       style={{ cursor: 'pointer', position: 'relative' }}>
                       <span className="std-service-name">{s.name}</span>
-                      <span className="std-service-price">{formatSom((s.somValue ?? s.price) * Math.max(1, cnt))}</span>
+                      <span className="std-service-price">
+                        {active ? (
+                          <span className="tw-price-breakdown">
+                            <span className="tw-price-unit">{formatSom(unit)}</span>
+                            <span className="tw-price-sep">× {cnt} =</span>
+                            <strong>{formatSom(unit * cnt)}</strong>
+                          </span>
+                        ) : formatSom(unit)}
+                      </span>
                       {active && (
-                        <span className="tw-count-badge" title="Soni (Shift+Click yoki 'ni bosing — kamaytirish)">
-                          <button type="button" className="tw-count-dec" onClick={(e) => { e.stopPropagation(); decService(s.id); }} aria-label="Kamaytirish">−</button>
-                          <strong>{cnt}×</strong>
+                        <span className="tw-count-badge" title="Sonini o'zgartirish">
+                          <button type="button" className="tw-count-ctl tw-count-dec" onClick={(e) => { e.stopPropagation(); decService(s.id); }} aria-label="Kamaytirish">−</button>
+                          <strong>{cnt}</strong>
+                          <button type="button" className="tw-count-ctl tw-count-inc" onClick={(e) => { e.stopPropagation(); incService(s.id); }} aria-label="Ko'paytirish">+</button>
                         </span>
                       )}
                     </div>
@@ -829,23 +865,33 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
                       {items.map((s) => {
                         const cnt = serviceCounts[s.id] ?? 0;
                         const active = cnt > 0;
+                        const unit = s.somValue ?? s.price;
                         return (
                           <div
                             key={s.id}
                             className={'tw-service-item' + (active ? ' is-active' : '')}
                             style={{ cursor: 'pointer', position: 'relative' }}
                             onClick={(e) => {
-                              if ((e.target as HTMLElement).closest('.tw-count-dec')) return;
-                              if (serviceQuery.trim()) { pickServiceAndNext(s.id); return; }
+                              if ((e.target as HTMLElement).closest('.tw-count-ctl')) return;
+                              if (!active && serviceQuery.trim()) { pickServiceAndNext(s.id); return; }
                               if (e.shiftKey) decService(s.id); else incService(s.id);
                             }}
                           >
                             <div className="tw-service-name">{s.name}</div>
-                            <div className="tw-service-price">{formatSom((s.somValue ?? s.price) * Math.max(1, cnt))}</div>
+                            <div className="tw-service-price">
+                              {active ? (
+                                <span className="tw-price-breakdown">
+                                  <span className="tw-price-unit">{formatSom(unit)}</span>
+                                  <span className="tw-price-sep">× {cnt} =</span>
+                                  <strong>{formatSom(unit * cnt)}</strong>
+                                </span>
+                              ) : formatSom(unit)}
+                            </div>
                             {active && (
-                              <span className="tw-count-badge" title="Shift+Click yoki '−' tugmasi — kamaytirish">
-                                <button type="button" className="tw-count-dec" onClick={(e) => { e.stopPropagation(); decService(s.id); }} aria-label="Kamaytirish">−</button>
-                                <strong>{cnt}×</strong>
+                              <span className="tw-count-badge" title="Sonini o'zgartirish">
+                                <button type="button" className="tw-count-ctl tw-count-dec" onClick={(e) => { e.stopPropagation(); decService(s.id); }} aria-label="Kamaytirish">−</button>
+                                <strong>{cnt}</strong>
+                                <button type="button" className="tw-count-ctl tw-count-inc" onClick={(e) => { e.stopPropagation(); incService(s.id); }} aria-label="Ko'paytirish">+</button>
                               </span>
                             )}
                           </div>

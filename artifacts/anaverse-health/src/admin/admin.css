@@ -6299,7 +6299,7 @@ label,
 .admin-btn-ghost:hover,
 .admin-btn-secondary:hover { border-color: #94a3b8; background: #f8fafc; }
 
-/* Xizmat soni badge (TreatmentWizard: click = +1, Shift+click yoki − = -1) */
+/* Xizmat soni badge va +/− tugmalari (TreatmentWizard) */
 .tw-count-badge {
   position: absolute;
   top: 6px;
@@ -6307,27 +6307,49 @@ label,
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 6px 2px 2px;
+  padding: 2px;
   background: #0ea5e9;
   color: #fff;
-  border-radius: 12px;
+  border-radius: 14px;
   font-size: 11px;
   line-height: 1;
   box-shadow: 0 1px 3px rgba(0,0,0,.15);
 }
-.tw-count-badge strong { color: #fff; font-weight: 700; }
-.tw-count-dec {
-  width: 16px; height: 16px;
+.tw-count-badge > strong {
+  color: #fff;
+  font-weight: 700;
+  min-width: 18px;
+  text-align: center;
+  padding: 0 2px;
+  font-size: 12px;
+}
+.tw-count-ctl {
+  width: 18px; height: 18px;
   border-radius: 50%;
-  background: rgba(255,255,255,.3);
+  background: rgba(255,255,255,.28);
   color: #fff;
   border: none;
-  font-size: 13px;
-  line-height: 14px;
+  font-size: 14px;
+  line-height: 16px;
   cursor: pointer;
   padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  transition: background .12s;
 }
-.tw-count-dec:hover { background: rgba(0,0,0,.25); }
+.tw-count-ctl:hover { background: rgba(0,0,0,.28); }
+.tw-count-ctl:active { transform: scale(0.92); }
+
+/* Xizmat narxi: asl + × soni + jami */
+.tw-price-breakdown {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 12px;
+}
+.tw-price-unit { color: #64748b; text-decoration: line-through; }
+.tw-price-sep { color: #64748b; }
+.tw-price-breakdown strong { color: #0f172a; font-weight: 700; font-size: 13px; }
+
