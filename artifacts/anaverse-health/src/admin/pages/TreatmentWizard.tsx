@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
+import { lazyRetry } from '../../lib/lazyRetry';
 import { Check, ChevronLeft, ChevronRight, Save, Search, X } from 'lucide-react';
 import { useQueue, usePatients, useServices, useServiceCategories, useEmployees, useAssignments } from '../store';
 import { addTreatment, updateTreatment, type AdmissionTests, type Treatment, type TreatmentStatus } from '../clinicalData';
@@ -9,9 +10,9 @@ import { useAuth, getAuthToken } from '../../auth/AuthContext';
 import { CalendarField } from '../../components/ui/CalendarField';
 
 // 3D tish maketi — og'ir three.js modullari faqat tish kartasi qadami ochilganda yuklanadi.
-const DentalArchViewport = lazy(() => import('../dental3d/components/DentalArchViewport').then((m) => ({ default: m.DentalArchViewport })));
-const FdiToothChart = lazy(() => import('../dental3d/components/FdiToothChart').then((m) => ({ default: m.FdiToothChart })));
-const ToothInspectorViewport = lazy(() => import('../dental3d/components/ToothInspectorViewport').then((m) => ({ default: m.ToothInspectorViewport })));
+const DentalArchViewport = lazyRetry(() => import('../dental3d/components/DentalArchViewport').then((m) => ({ default: m.DentalArchViewport })));
+const FdiToothChart = lazyRetry(() => import('../dental3d/components/FdiToothChart').then((m) => ({ default: m.FdiToothChart })));
+const ToothInspectorViewport = lazyRetry(() => import('../dental3d/components/ToothInspectorViewport').then((m) => ({ default: m.ToothInspectorViewport })));
 
 function ViewerFallback({ label, height }: { label: string; height: string }) {
   return <div className="tw-3d-fallback" style={{ height }}>{label}</div>;

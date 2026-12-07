@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { lazyRetry } from './lib/lazyRetry';
 import {
   ArrowDown,
   ArrowRight,
@@ -31,7 +32,8 @@ import { useNavigate } from 'react-router-dom';
 import { Facebook, Globe, Youtube } from 'lucide-react';
 import { useAuth } from './auth/AuthContext';
 import { ClinicMap } from './ClinicMap';
-const LazySkeletonModel = lazy(() => import('./SkeletonModel').then((m) => ({ default: m.SkeletonModel })));
+// lazyRetry: stale-chunk reload holati uchun
+const LazySkeletonModel = lazyRetry(() => import('./SkeletonModel').then((m) => ({ default: m.SkeletonModel })));
 
 function SkeletonLazy() {
   return (
