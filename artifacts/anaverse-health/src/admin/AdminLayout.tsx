@@ -23,6 +23,7 @@ import {
   PhoneCall,
   Pill,
   Settings,
+  Package,
   Receipt,
   Shield,
   Stethoscope,
@@ -52,6 +53,8 @@ const topItems: NavItem[] = [
   { to: '/admin/patients', icon: Users, label: 'Bemorlar', roles: ALL },
   { to: '/admin/treatments', icon: ClipboardList, label: 'Davolash tarixi', roles: DOCTORS },
   { to: '/admin/laboratory', icon: FlaskConical, label: 'Laboratoriya', roles: LAB },
+  { to: '/admin/tech-dashboard', icon: LayoutDashboard, label: 'Texnik dashboard', roles: ['texnik'], adminHidden: true },
+  { to: '/admin/tech-works', icon: Package, label: 'Texnik ishlar', roles: ['admin', 'texnik'] },
   { to: '/admin/my-earnings', icon: Wallet, label: 'Mening daromadim', roles: ['texnik'], adminHidden: true },
   { to: '/admin/staff', icon: UserCog, label: 'Hodimlar', roles: ALL },
   { to: '/admin/services', icon: Briefcase, label: 'Xizmatlar', roles: ALL },
@@ -88,10 +91,9 @@ export function AdminLayout() {
   const visibleTopItems = topItems.filter((it) => canSee(it, role));
   // Texnik xodim faqat o'z daromadi va davomat sahifasini ko'radi
   const path = location.pathname.replace(/^\/+/, '/');
-  if (role === 'texnik'
-      && !path.startsWith('/admin/my-earnings')
-      && !path.startsWith('/admin/attendance')) {
-    return <Navigate to="/admin/my-earnings" replace />;
+  const TEXNIK_PATHS = ['/admin/tech-dashboard', '/admin/tech-works', '/admin/my-earnings', '/admin/attendance'];
+  if (role === 'texnik' && !TEXNIK_PATHS.some((pfx) => path.startsWith(pfx))) {
+    return <Navigate to="/admin/tech-dashboard" replace />;
   }
   return (
     <div className={`admin-shell${sidebarOpen ? ' is-mobile-open' : ''}`}>

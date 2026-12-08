@@ -6,6 +6,8 @@ import { useAuth, getAuthToken } from '../auth/AuthContext';
 import { useEmployees, useServices, useAssignments, makeShareLookup } from '../admin/store';
 import { useTreatments, useLabTests, labTestDate } from '../admin/clinicalData';
 import { useTechOrders } from '../admin/techOrdersStore';
+import { usePaymentRows } from '../admin/paymentsStore';
+import { treatShareFromPayments, labReferralBonus } from '../admin/earnings';
 import { useStationaryEarnings, attributeStationaryEarnings, type StationaryEarningRow } from '../admin/stationaryStore';
 import { useAttendance, salaryInRange, INCOME_TAX } from '../admin/attendanceStore';
 import { usePagination, TablePagination } from '../admin/components/TablePagination';
@@ -99,6 +101,7 @@ export function DoctorIncome() {
   const techOrders = useTechOrders();
   const labTests = useLabTests(true);
   const statEarnRows = useStationaryEarnings();
+  const payments = usePaymentRows();
   useAttendance(true);
 
   const t = todayParts();
@@ -138,19 +141,12 @@ export function DoctorIncome() {
   // Umumiy KPI hisoblash
   const kpi = useMemo(() => {
     if (!me) return null;
-    // 1) Davolash (treatments) — stomatolog asosiy daromadi
-    const myTreatments = treatments.filter(
-      (tr) => (tr.doctor === me.fullName || tr.doctor === me.id) && tr.date >= from && tr.date <= to && tr.status === 'yakunlandi',
-    );
-    let treatRevenue = 0;
-    let treatShare = 0;
-    for (const tr of myTreatments) {
-      const svcName = tr.service ?? tr.services?.[0] ?? '';
-      const price = Number(tr.amount) || 0;
-      const pct = shareFor(me.fullName, svcName);
-      treatRevenue += price;
-      treatShare += (price * pct) / 100;
-    }
+    // 1) Davolash ulushi — KASSA TO'LOVI asosida (admin/earnings.ts, yagona formula).
+    // Statsionar to'lovlari chiqariladi — ular 2-bandda alohida hisoblanadi.
+    const statIds = new Set(statEarnRows.map((r) => r.id));
+    const treat = treatShareFromPayments(payments, from, to, me.id, me.fullName, shareFor, statIds);
+    const treatRevenue = treat.revenue;
+    const treatShare = treat.total;
     // 2) Statsionar (yotib davolanish) — olib boruvchi VA yo'naltirgan rollari.
     // API (/stationary/earnings) kassaga to'langan ulush asosida hisoblaydi.
     const stat = attributeStationaryEarnings(statEarnRows, from, to, me.id, me.fullName);
@@ -162,13 +158,9 @@ export function DoctorIncome() {
     const myTech = techOrders.filter((o) => o.doctorId === me.id && o.date >= from && o.date <= to);
     const techTotal = myTech.reduce((s, o) => s + (Number(o.totalAmount) || 0), 0);
     // 4) Laboratoriyaga yo'naltirishlar (bonus)
-    const myLabRefs = labTests.filter((l) => {
-      const ref = l.labDoctor;
-      if (!ref || (ref !== me.id && ref !== me.fullName)) return false;
-      const d = labTestDate(l);
-      return !!d && d >= from && d <= to;
-    });
-    const labBonus = myLabRefs.length * labBonusPer;
+    const labRef = labReferralBonus(labTests, from, to, me.id, me.fullName, labBonusPer);
+    const myLabRefs = labRef.rows;
+    const labBonus = labRef.total;
     // 5) Oylik maosh — davomat asosida (MyEarnings va AdminPayroll bilan bir xil formula).
     const isMedical = me.category === 'medical';
     const s = salaryInRange(me.id, baseSalary, from, to);
@@ -176,14 +168,14 @@ export function DoctorIncome() {
     // Texnik buyurtma mijozdan yig'iladi → shifokor daromadi emas (hajm sifatida ko'rsatiladi).
     const total = salaryNet + treatShare + statEarnings + labBonus;
     return {
-      treatCount: myTreatments.length, treatRevenue, treatShare,
+      treatCount: treat.count, treatRevenue, treatShare,
       statEarnings, statRevenue, statAttendCount,
       techCount: myTech.length, techTotal,
       labRefCount: myLabRefs.length, labBonus,
       salaryNet, salaryGross, salaryTax, workedDays, isMedical,
       total,
     };
-  }, [me, treatments, statEarnRows, techOrders, labTests, from, to, months, baseSalary, labBonusPer, shareFor]);
+  }, [me, payments, statEarnRows, techOrders, labTests, from, to, months, baseSalary, labBonusPer, shareFor]);
 
   if (!me) {
     return (
@@ -233,7 +225,7 @@ export function DoctorIncome() {
         <div className="si-card">
           <div className="si-ic" style={{ background: '#ecfdf5', color: '#16a34a' }}><Stethoscope size={18} /></div>
           <div><small>Davolash ulushi</small><strong>{som(k.treatShare)}</strong>
-            <span><b>{k.treatCount}</b> ta davolash · {som(k.treatRevenue)}</span></div>
+            <span><b>{k.treatCount}</b> ta to'langan xizmat · {som(k.treatRevenue)}</span></div>
         </div>
         <div className="si-card">
           <div className="si-ic" style={{ background: '#fdf2f8', color: '#db2777' }}><BedDouble size={18} /></div>

@@ -7,6 +7,8 @@ import { useAuth, getAuthToken } from '../auth/AuthContext';
 import { useEmployees, useServices, useAssignments, makeShareLookup, Service } from '../admin/store';
 import { useTreatments } from '../admin/clinicalData';
 import { useStationaryEarnings, attributeStationaryEarnings } from '../admin/stationaryStore';
+import { usePaymentRows } from '../admin/paymentsStore';
+import { treatShareFromPayments } from '../admin/earnings';
 import { useTechOrders } from '../admin/techOrdersStore';
 import { CalendarField } from '../components/ui/CalendarField';
 
@@ -128,37 +130,27 @@ export function ShifokorDashboard() {
   const anchor = period === 'daily' ? dAnchor : period === 'monthly' ? mAnchor : yAnchor;
   const { from, to, months } = useMemo(() => periodRange(period, anchor), [period, anchor]);
 
-  // --- 1) Davolashlar bo'yicha hisoblash ---
+  // --- 2) Statsionar davolash ---
+  // Olib boruvchi va yo'naltirgan rollari — API (/stationary/earnings) kassaga
+  // to'langan ulush asosida hisoblaydi. Davr — joriy [from..to].
+  const statEarnRows = useStationaryEarnings();
+
+  // --- 1) Davolash ulushi — KASSA TO'LOVI asosida (admin/earnings.ts).
+  // DoctorIncome / AdminPayroll / Kassa bilan AYNI formula.
+  const payments = usePaymentRows();
+  const treat = useMemo(() => {
+    const statIds = new Set(statEarnRows.map((r) => r.id));
+    return treatShareFromPayments(payments, from, to, me.id, me.fullName, shareFor, statIds);
+  }, [payments, statEarnRows, from, to, me, shareFor]);
+  const treatRevenue = treat.revenue;
+  const treatShare = treat.total;
+
+  // Davolash yozuvlari — xizmat turlari bo'yicha ko'rinish uchun (daromad emas).
   const myTreatments = useMemo(() => {
     return treatments.filter(
       (tr) => (tr.doctor === me.fullName || tr.doctor === me.id) && tr.date >= from && tr.date <= to && tr.status === 'yakunlandi',
     );
   }, [me, treatments, from, to]);
-
-  const treatRevenue = useMemo(() => {
-    let rev = 0;
-    for (const tr of myTreatments) {
-      const price = Number(tr.amount) || 0;
-      rev += price;
-    }
-    return rev;
-  }, [myTreatments]);
-
-  const treatShare = useMemo(() => {
-    let share = 0;
-    for (const tr of myTreatments) {
-      const svcName = tr.service ?? tr.services?.[0] ?? '';
-      const price = Number(tr.amount) || 0;
-      const pct = shareFor(me.fullName, svcName);
-      share += (price * pct) / 100;
-    }
-    return share;
-  }, [myTreatments, shareFor]);
-
-  // --- 2) Statsionar davolash ---
-  // Olib boruvchi va yo'naltirgan rollari — API (/stationary/earnings) kassaga
-  // to'langan ulush asosida hisoblaydi. Davr — joriy [from..to].
-  const statEarnRows = useStationaryEarnings();
 
   const statEarnings = useMemo(() => {
     const stat = attributeStationaryEarnings(statEarnRows, from, to, me.id, me.fullName);
@@ -201,9 +193,10 @@ export function ShifokorDashboard() {
     );
 
     services.forEach((svc) => {
-      const sharePct = shareFor(me.fullName, svc.name);
-      const assigned = doctorAssignments.find((a) => a.serviceId === svc.id);
-      const docShare = assigned ? (assigned.doctorShare ?? sharePct) : sharePct;
+      // shareFor — yagona manba: biriktirma 0 bo'lsa xizmat default'iga qaytadi.
+      // (Oldin assigned.doctorShare ?? sharePct yozilgani uchun 0% biriktirma
+      //  KPI bilan jadval orasida farq keltirardi.)
+      const docShare = shareFor(me.fullName, svc.name);
 
       const svcTreatments = myTreatments.filter((tr) => {
         const trSvc = tr.service ?? tr.services?.[0] ?? '';

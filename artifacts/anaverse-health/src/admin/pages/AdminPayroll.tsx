@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { CalendarField } from '../../components/ui/CalendarField';
 import { registerRefetcher } from '../realtime';
-import { useAppointments, useAssignments, useEmployees, useServices, makeShareLookup } from '../store';
+import { useAssignments, useEmployees, useServices, makeShareLookup } from '../store';
 import {
   useAttendance, salaryInRange, dailyRateFor, INCOME_TAX,
 } from '../attendanceStore';
@@ -13,6 +13,11 @@ import { useTreatments, useLabTests, labTestDate } from '../clinicalData';
 import { useTechProducts } from '../techStore';
 import { useStationaryEarnings, attributeStationaryEarnings } from '../stationaryStore';
 import { useNurseJobs } from '../nurseStore';
+import { useTechWorks } from '../techWorksStore';
+import { usePaymentRows } from '../paymentsStore';
+import {
+  treatShareFromPayments, techWorkEarnings, labWorkEarnings, nurseEarnings, labReferralBonus,
+} from '../earnings';
 
 type Period = 'daily' | 'monthly' | 'yearly';
 
@@ -155,7 +160,6 @@ export function AdminPayroll({
 }: { title?: string; subtitle?: string; allStaff?: boolean } = {}) {
   const employees = useEmployees().filter((e) => !e.archived);
   const services = useServices();
-  const appointments = useAppointments();
   const payroll = usePayroll();
   const attendance = useAttendance();
   const treatments = useTreatments();
@@ -163,6 +167,8 @@ export function AdminPayroll({
   const statEarnRows = useStationaryEarnings();
   const labTests = useLabTests();
   const nurseJobs = useNurseJobs();
+  const techWorks = useTechWorks();
+  const payments = usePaymentRows();
 
   const today = new Date();
   const [period, setPeriod] = useState<Period>('monthly');
@@ -190,11 +196,14 @@ export function AdminPayroll({
     return m;
   }, [techProducts]);
 
+  // Statsionar to'lovlari /transactions da doctorId bilan yoziladi — davolash
+  // ulushidan chiqarilmasa statsionar ikki marta hisoblanadi.
+  const stationaryIds = useMemo(() => new Set(statEarnRows.map((r) => r.id)), [statEarnRows]);
+
   const medicalRows = useMemo(() => {
     const q = query.trim().toLowerCase();
     return employees
-      // allStaff: tizimdagi BARCHA hodim (shifokor + boshqa hodimlar) bitta ro'yxatda —
-      // har biriga maosh (baza netto) va ulush birgalikda hisoblanadi.
+      // allStaff: tizimdagi BARCHA hodim bitta ro'yxatda — har biriga maosh va ulush birgalikda.
       .filter((e) => allStaff || e.category === 'medical')
       .filter((e) => !q || e.fullName.toLowerCase().includes(q) || e.position.toLowerCase().includes(q))
       .map((e) => {
@@ -202,31 +211,27 @@ export function AdminPayroll({
         const base = entry?.baseSalary ?? 0;
         const cur = entry?.currency ?? 'som';
 
-        // Qabullar — faqat tashrif soni uchun (daromad/ulush emas). Billable birlik = davolash.
-        const appts = appointments.filter((a) =>
-          a.doctor === e.fullName && a.status === 'keldi' && a.date >= from && a.date <= to,
-        );
-        let revenue = 0;
-        let shareAmount = 0;
+        // ---- Barcha daromad qismlari ../earnings.ts dagi YAGONA formulalardan ----
+        // Davolash ulushi — KASSA TO'LOVI asosida (real tushgan pul).
+        const treat = treatShareFromPayments(payments, from, to, e.id, e.fullName, shareFor, stationaryIds);
+        const revenue = treat.revenue;
+        const shareAmount = treat.total;
+        // Xizmat soni — pul bilan BIR MANBADAN (oldin qabullar soni ko'rsatilardi).
+        const serviceCount = treat.count;
+
+        // Xizmat bo'yicha va kun bo'yicha taqsimot — ayni to'lov qatorlaridan.
         const breakdown: Record<string, { count: number; revenue: number; share: number }> = {};
-        // Yakunlangan davolashlar — xizmat ulushi va daromadining YAGONA manbai
-        // (DoctorIncome/MyEarnings/kassa bilan bir xil — qabul ulushi qo'shilmaydi).
-        const docTreatmentsForShare = treatments.filter(
-          (t) => (t.doctor === e.fullName || t.doctor === e.id) && t.date >= from && t.date <= to && t.status === 'yakunlandi',
-        );
-        for (const t of docTreatmentsForShare) {
-          const svcName = t.service ?? t.services?.[0] ?? '';
-          const price = Number(t.amount) || 0;
-          const pct = shareFor(e.fullName, svcName);
-          const sh = (price * pct) / 100;
-          revenue += price;
-          shareAmount += sh;
-          const b = breakdown[svcName] ?? { count: 0, revenue: 0, share: 0 };
-          b.count += 1; b.revenue += price; b.share += sh;
-          breakdown[svcName] = b;
+        const byDate: Record<string, { count: number; services: string[]; revenue: number; share: number }> = {};
+        for (const r of treat.rows) {
+          const b = breakdown[r.serviceName] ?? { count: 0, revenue: 0, share: 0 };
+          b.count += 1; b.revenue += r.paid; b.share += r.share;
+          breakdown[r.serviceName] = b;
+          const d = byDate[r.date] ?? { count: 0, services: [], revenue: 0, share: 0 };
+          d.count += 1; d.services.push(r.serviceName); d.revenue += r.paid; d.share += r.share;
+          byDate[r.date] = d;
         }
 
-        // Shifokor tomonidan tavsiya etilgan texnik buyurtmalar — davolash yozuvlaridan to'planadi.
+        // Shifokor tavsiya etgan texnik buyurtmalar — hajm ko'rsatkichi (daromad emas).
         const docTreatments = treatments.filter(
           (t) => t.doctor === e.fullName
             && t.date >= from && t.date <= to
@@ -240,10 +245,7 @@ export function AdminPayroll({
           for (const it of (t.techOrderItems ?? [])) {
             const price = techPriceByName.get(it.name) ?? 0;
             const total = it.qty * price;
-            orderList.push({
-              date: t.date, productName: it.name, qty: it.qty,
-              unitPrice: price, totalAmount: total, patient: t.patient,
-            });
+            orderList.push({ date: t.date, productName: it.name, qty: it.qty, unitPrice: price, totalAmount: total, patient: t.patient });
             orderQty += it.qty;
             orderAmount += total;
             const agg = orderByProduct[it.name] ?? { qty: 0, amount: 0 };
@@ -253,98 +255,46 @@ export function AdminPayroll({
         }
         const orders = { count: orderQty, amount: orderAmount, list: orderList, byProduct: orderByProduct };
 
-        // Statsionar daromadi (olib boruvchi + yo'naltirgan) — API hisoblagan, kassaga to'langan ulush bo'yicha.
+        // Statsionar — API, kassaga to'langan ulush asosida.
         const stat = attributeStationaryEarnings(statEarnRows, from, to, e.id, e.fullName);
-        // Laboratoriyaga yo'naltirish bonusi
-        const labBonusPer = entry?.labBonus ?? 0;
-        let labRefCount = 0;
-        if (labBonusPer > 0) {
-          for (const l of labTests) {
-            const ref = l.labDoctor;
-            if (!ref || (ref !== e.id && ref !== e.fullName)) continue;
-            const d = labTestDate(l);
-            if (!d || d < from || d > to) continue;
-            labRefCount++;
-          }
-        }
-        const labBonus = labRefCount * labBonusPer;
+        // Laboratoriyaga yo'naltirish bonusi.
+        const labRef = labReferralBonus(labTests, from, to, e.id, e.fullName, entry?.labBonus ?? 0);
+        const labBonus = labRef.total, labRefCount = labRef.count;
+        // Laborant — o'zi bajargan lab tahlillari.
+        const lab = labWorkEarnings(labTests, serviceByName, shareFor, from, to, e.id, e.fullName);
+        const labWork = lab.total, labWorkCount = lab.count;
+        // Hamshira — nurse_jobs.
+        const nurse = nurseEarnings(nurseJobs, from, to, e.id);
+        const nurseAmount = nurse.total;
+        // Texnik — tech_works: yakunlangan VA to'langan ishlar.
+        const tech = techWorkEarnings(techWorks, from, to, e.id);
+        const techShare = tech.total, techWorkCount = tech.count;
 
-        // Laborant daromadi — o'zi BAJARGAN lab xizmatlari: narx × ulush% (shifokor xizmatidek)
-        let labWork = 0, labWorkCount = 0;
-        for (const l of labTests) {
-          if (l.laborant !== e.fullName && l.laborant !== e.id) continue;
-          const d = labTestDate(l);
-          if (!d || d < from || d > to) continue;
-          const svc = serviceByName.get(l.testType);
-          const price = svc ? (svc.currency === 'som' ? svc.price : (svc.somValue ?? svc.price)) : 0;
-          labWork += price * (shareFor(e.fullName, l.testType) / 100);
-          labWorkCount++;
-        }
-
-        // Hamshira ishlari (nurse_jobs) — hamshira uchun oylik ustiga bonus.
-        // MyEarnings bilan bir xil manba. Doktor uchun 0 (nurse job yo'q).
-        let nurseAmount = 0;
-        for (const j of nurseJobs) {
-          if (j.employeeId !== e.id) continue;
-          if (j.date < from || j.date > to) continue;
-          nurseAmount += Number(j.amount) || 0;
-        }
-
-        // Texnik daromadi — davolashlardagi texnik ulushi (TechEarnings sahifasi bilan BIR XIL).
-        let techShare = 0;
-        if (e.role === 'texnik' || e.position === 'Texnik xodim') {
-          for (const tr of treatments) {
-            if (!tr.date || tr.date < from || tr.date > to) continue;
-            const svcList = tr.services ?? (tr.service ? [tr.service] : []);
-            if (!svcList.length) continue;
-            const counts = new Map<string, number>();
-            for (const nm of svcList) counts.set(nm, (counts.get(nm) ?? 0) + 1);
-            for (const [nm, cnt] of counts) {
-              const sv = serviceByName.get(nm);
-              if (!sv) continue;
-              const pct = shareFor(e.fullName, nm);
-              if (!pct) continue;
-              const price = sv.somValue ?? sv.price ?? 0;
-              techShare += Math.round((price * cnt * pct) / 100);
-            }
-          }
-        }
-
-        // Davomat asosida hisoblash: medical xodim ham davomat kiritishi kerak.
-        // Boshqa sahifalar bilan bir xil formula (salaryInRange — [ssd-attendance-weighted]).
+        // Maosh — davomat asosida (barcha sahifalarda bir xil).
         const sal = salaryInRange(e.id, base, from, to);
         const baseGross = sal.gross;
         const baseTax = sal.tax;
         const baseProrated = sal.net;
         const total = baseProrated + shareAmount + stat.total + labBonus + labWork + nurseAmount + techShare;
 
-        // group appts by date for daily breakdown
-        const byDate: Record<string, { count: number; services: string[]; revenue: number; share: number }> = {};
-        for (const a of appts) {
-          const svc = serviceByName.get(a.service);
-          const price = svc ? (svc.currency === 'som' ? svc.price : (svc.somValue ?? svc.price)) : 0;
-          const sh = svc ? price * (shareFor(e.fullName, a.service) / 100) : 0;
-          const d = byDate[a.date] ?? { count: 0, services: [], revenue: 0, share: 0 };
-          d.count += 1; d.services.push(a.service); d.revenue += price; d.share += sh;
-          byDate[a.date] = d;
-        }
-
         return {
           employee: e, entry, base, cur,
-          appointmentsCount: appts.length,
+          serviceCount,
           revenue, shareAmount,
           stat,
           labBonus, labRefCount,
           labWork, labWorkCount,
           nurseAmount,
-          techShare,
+          techShare, techWorkCount,
           baseGross, baseTax, baseProrated, total,
           orders,
           breakdown, byDate,
           stationaryRecords: stat.records,
+          treatRows: treat.rows,
+          techRows: tech.rows,
         };
       });
-  }, [employees, appointments, serviceByName, shareFor, payroll, from, to, period, query, treatments, techPriceByName, statEarnRows, labTests, nurseJobs, allStaff]);
+  }, [employees, payments, stationaryIds, serviceByName, shareFor, payroll, from, to, period, query, treatments, techPriceByName, statEarnRows, labTests, nurseJobs, techWorks, allStaff]);
 
   const serviceRows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -361,43 +311,13 @@ export function AdminPayroll({
         const rate = dailyRateFor(gross, monthRef);
         const s = salaryInRange(e.id, gross, from, to);
 
-        // Laborant — o'zi bajargan lab tahlillari ulushi (narx × ulush%).
-        let labWork = 0, labWorkCount = 0;
-        for (const l of labTests) {
-          if (l.laborant !== e.fullName && l.laborant !== e.id) continue;
-          const dd = labTestDate(l);
-          if (!dd || dd < from || dd > to) continue;
-          const svc = serviceByName.get(l.testType);
-          const price = svc ? (svc.currency === 'som' ? svc.price : (svc.somValue ?? svc.price)) : 0;
-          labWork += price * (shareFor(e.fullName, l.testType) / 100);
-          labWorkCount++;
-        }
-        // Hamshira — nurse_jobs bonusi.
-        let nurseAmount = 0;
-        for (const j of nurseJobs) {
-          if (j.employeeId !== e.id) continue;
-          if (j.date < from || j.date > to) continue;
-          nurseAmount += Number(j.amount) || 0;
-        }
-        // Texnik daromadi — davolashlardagi texnik ulushi (TechEarnings sahifasi bilan BIR XIL).
-        let techShare = 0;
-        if (e.role === 'texnik' || e.position === 'Texnik xodim') {
-          for (const tr of treatments) {
-            if (!tr.date || tr.date < from || tr.date > to) continue;
-            const svcList = tr.services ?? (tr.service ? [tr.service] : []);
-            if (!svcList.length) continue;
-            const counts = new Map<string, number>();
-            for (const nm of svcList) counts.set(nm, (counts.get(nm) ?? 0) + 1);
-            for (const [nm, cnt] of counts) {
-              const sv = serviceByName.get(nm);
-              if (!sv) continue;
-              const pct = shareFor(e.fullName, nm);
-              if (!pct) continue;
-              const price = sv.somValue ?? sv.price ?? 0;
-              techShare += Math.round((price * cnt * pct) / 100);
-            }
-          }
-        }
+        // ../earnings.ts — medicalRows bilan AYNI formulalar.
+        const lab = labWorkEarnings(labTests, serviceByName, shareFor, from, to, e.id, e.fullName);
+        const nurse = nurseEarnings(nurseJobs, from, to, e.id);
+        const tech = techWorkEarnings(techWorks, from, to, e.id);
+        const labWork = lab.total, labWorkCount = lab.count;
+        const nurseAmount = nurse.total;
+        const techShare = tech.total, techWorkCount = tech.count;
         const extra = labWork + nurseAmount + techShare;
         return {
           employee: e, entry, gross, cur, rate,
@@ -405,11 +325,11 @@ export function AdminPayroll({
           workedDays: s.worked,
           tax: s.tax,
           net: s.net,
-          labWork, labWorkCount, nurseAmount, techShare, extra,
+          labWork, labWorkCount, nurseAmount, techShare, techWorkCount, extra,
           payTotal: s.net + extra,
         };
       });
-  }, [employees, payroll, attendance, from, to, query, period, anchor, labTests, serviceByName, shareFor, nurseJobs, treatments]);
+  }, [employees, payroll, attendance, from, to, query, period, anchor, labTests, serviceByName, shareFor, nurseJobs, techWorks]);
 
   const medTotals = useMemo(() => medicalRows.reduce((a, r) => ({
     base: a.base + r.baseProrated,
@@ -420,7 +340,7 @@ export function AdminPayroll({
     orders: a.orders + r.orders.amount,
     ordersCount: a.ordersCount + r.orders.count,
     total: a.total + r.total,
-    count: a.count + r.appointmentsCount,
+    count: a.count + r.serviceCount,
     staff: a.staff + 1,
   }), { base: 0, baseGross: 0, baseTax: 0, revenue: 0, share: 0, orders: 0, ordersCount: 0, total: 0, count: 0, staff: 0 }),
   [medicalRows]);
@@ -587,7 +507,7 @@ export function AdminPayroll({
                           </div>
                         </td>
                         <td style={{ textAlign: 'center' }}>
-                          <span className="admin-chip">{r.appointmentsCount}</span>
+                          <span className="admin-chip">{r.serviceCount}</span>
                         </td>
                         <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
                           {r.revenue > 0 ? fmtMoney(r.revenue) : <span style={{ color: '#94a3b8' }}>—</span>}

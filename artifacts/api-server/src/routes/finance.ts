@@ -16,6 +16,23 @@ router.use((req, res, next) => {
   next();
 });
 
+// Har bir xodim O'ZIGA tegishli kassa to'lovlarini ko'ra oladi.
+// /transactions (to'liq ro'yxat) faqat moliya + qabulxona rollariga ochiq, ammo
+// shifokor / stomatolog / laborant o'z daromadini kassa to'lovidan hisoblaydi.
+// Shu sababli faqat employeeId = o'zi bo'lgan 'income' yozuvlari qaytariladi.
+// crudRouter /transactions/:id dan OLDIN turishi shart.
+router.get("/transactions/mine", async (req, res) => {
+  const authUser = (req as any).authUser as { sub?: string } | undefined;
+  const meId = authUser?.sub;
+  if (!meId) return res.json([]);
+  const rows = await db
+    .select()
+    .from(transactionsTable)
+    .where(eq(transactionsTable.employeeId, meId))
+    .orderBy(transactionsTable.createdAt);
+  res.json((rows as any[]).filter((r) => r.type === "income"));
+});
+
 router.use(crudRouter({
   path: "/transactions",
   table: transactionsTable,

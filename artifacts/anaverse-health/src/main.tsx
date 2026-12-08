@@ -42,6 +42,8 @@ const AdminAudit = lazyRetry(() => import('./admin/pages/AdminAudit').then((m) =
 const AdminPayroll = lazyRetry(() => import('./admin/pages/AdminPayroll').then((m) => ({ default: m.AdminPayroll })));
 const AdminAttendance = lazyRetry(() => import('./admin/pages/AdminAttendance').then((m) => ({ default: m.AdminAttendance })));
 const MyEarnings = lazyRetry(() => import('./admin/pages/MyEarnings').then((m) => ({ default: m.MyEarnings })));
+const AdminTechWorks = lazyRetry(() => import('./admin/pages/AdminTechWorks').then((m) => ({ default: m.AdminTechWorks })));
+const TechDashboard = lazyRetry(() => import('./admin/pages/TechDashboard').then((m) => ({ default: m.TechDashboard })));
 
 const ClinicLayout = lazyRetry(() => import('./clinic/ClinicLayout').then((m) => ({ default: m.ClinicLayout })));
 const ClinicOverview = lazyRetry(() => import('./clinic/ClinicOverview').then((m) => ({ default: m.ClinicOverview })));
@@ -181,6 +183,9 @@ createRoot(document.getElementById('root')!, {
             <Route path="audit" element={<AdminAudit />} />
             <Route path="nurse-services" element={<AdminNurseServices />} />
             <Route path="my-earnings" element={<MyEarnings />} />
+            {/* Texnik ish oqimi: shifokor topshiradi -> kassa to'lov -> texnik bajaradi */}
+            <Route path="tech-works" element={<AdminTechWorks />} />
+            <Route path="tech-dashboard" element={<TechDashboard />} />
             <Route path="settings" element={<AdminSettings />} />
           </Route>
 

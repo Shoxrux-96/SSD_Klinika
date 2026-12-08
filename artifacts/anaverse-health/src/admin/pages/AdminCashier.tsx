@@ -19,28 +19,15 @@ import { useContactSettings } from '../../contactSettings';
 import { LabPaymentsCard } from './LabPaymentsCard';
 import { useNurseJobs } from '../nurseStore';
 import { useNurseAssignments } from '../nurseAssignmentsStore';
+import { type Payment, paymentFromRow } from '../paymentsStore';
+import {
+  treatShareFromPayments, techWorkEarnings, labWorkEarnings, nurseEarnings,
+} from '../earnings';
 
 /* ---------------- Types & API glue ---------------- */
 type Method = 'naqd' | 'plastik' | 'bank';
 
-type Payment = {
-  id: string;
-  date: number;
-  patientId: string;
-  patientName: string;
-  serviceId: string;
-  serviceName: string;
-  doctorId?: string;
-  doctorName?: string;
-  amount: number;
-  discount: number;
-  total: number;
-  method: Method;
-  note?: string;
-  usedPromoCode?: string;
-  usedPromoAmount?: number;
-  treatmentId?: string;
-};
+// Payment turi va /transactions mapping'i ../paymentsStore da (yagona manba).
 
 async function payApi<T = any>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api${path}`, {
@@ -54,27 +41,7 @@ async function payApi<T = any>(path: string, init?: RequestInit): Promise<T> {
 const METHOD_MAP: Record<Method, string> = { naqd: 'naqd', plastik: 'karta', bank: 'transfer' };
 const METHOD_FROM: Record<string, Method> = { naqd: 'naqd', karta: 'plastik', transfer: 'bank' };
 
-function payFromRow(row: any): Payment {
-  const extra = row.description ? (() => { try { return JSON.parse(row.description); } catch { return {}; } })() : {};
-  return {
-    id: row.id,
-    date: Number(row.createdAt) || Date.now(),
-    patientId: row.patientId ?? '',
-    patientName: extra.patientName ?? row.patientId ?? '',
-    serviceId: row.serviceId ?? '',
-    serviceName: extra.serviceName ?? '',
-    doctorId: row.employeeId ?? undefined,
-    doctorName: extra.doctorName,
-    amount: extra.amount ?? row.amount,
-    discount: extra.discount ?? 0,
-    total: row.amount,
-    method: METHOD_FROM[row.method] ?? 'naqd',
-    note: extra.note,
-    usedPromoCode: extra.usedPromoCode,
-    usedPromoAmount: extra.usedPromoAmount,
-    treatmentId: extra.treatmentId,
-  };
-}
+// paymentFromRow -> paymentFromRow (../paymentsStore)
 function payToBody(p: Omit<Payment, 'id' | 'date'>) {
   return {
     type: 'income',
@@ -104,7 +71,7 @@ async function hydratePayments() {
   paymentsHydrated = true;
   try {
     const rows = await payApi<any[]>('/transactions');
-    paymentsState = rows.filter((r) => r.type === 'income').map(payFromRow).sort((a, b) => b.date - a.date);
+    paymentsState = rows.filter((r) => r.type === 'income').map(paymentFromRow).sort((a, b) => b.date - a.date);
     emitPayments();
   } catch (e) { console.error('transactions hydrate failed', e); }
 }
@@ -128,7 +95,7 @@ async function addPayment(p: Omit<Payment, 'id' | 'date'> & { treatmentId?: stri
     } catch { /* already string */ }
   }
   const row = await payApi<any>('/transactions', { method: 'POST', body: JSON.stringify(body) });
-  const created = payFromRow(row);
+  const created = paymentFromRow(row);
   paymentsState = [created, ...paymentsState];
   emitPayments();
 
@@ -685,49 +652,29 @@ function HisoblashishPanel({
   };
   const ROLE_ORDER = ['shifokor', 'stomatolog', 'laborant', 'hamshira', 'texnik'];
 
+  // Statsionar to'lovlari ham /transactions ga income sifatida tushadi va
+  // doctorId bilan yoziladi. Ularni davolash ulushidan chiqarib tashlamasak
+  // statsionar IKKI MARTA hisoblanadi (bu yerda + /stationary/earnings da).
+  const stationaryIds = useMemo(() => new Set(statEarnRows.map((r) => r.id)), [statEarnRows]);
+
   const staffEarnings = useMemo(() => {
     const q = query.trim().toLowerCase();
     const rows = allEmployees.map((e) => {
-      // 1) Davolash ulushi — kassaga to'langan to'lovlardan (collected), ulush % xizmatdan.
-      let treat = 0;
-      for (const pmt of payments) {
-        if (pmt.doctorId !== e.id) continue;
-        const d = ymd(pmt.date);
-        if (d < from || d > to) continue;
-        treat += pmt.total * (shareFor(e.fullName, pmt.serviceName) / 100);
-      }
-      // 2) Statsionar — API (kassaga to'langan ulush asosida), olib boruvchi + yo'naltirgan.
-      const stat = attributeStationaryEarnings(statEarnRows, from, to, e.id, e.fullName).total;
-      // 3) Laboratoriya ishi — o'zi bajargan lab xizmatlari (narx × ulush%).
-      let lab = 0;
-      for (const l of labTests) {
-        if (l.laborant !== e.fullName && l.laborant !== e.id) continue;
-        const d = labTestDate(l);
-        if (!d || d < from || d > to) continue;
-        const svc = serviceByName.get(l.testType);
-        const price = svc ? (svc.currency === 'som' ? svc.price : (svc.somValue ?? svc.price)) : 0;
-        lab += price * (shareFor(e.fullName, l.testType) / 100);
-      }
-      // 4) Hamshira xizmatlari — bajarilgan nurse_jobs ulushi.
-      let nurse = 0;
-      for (const j of nurseJobs) {
-        if (j.employeeId !== e.id) continue;
-        if (j.date < from || j.date > to) continue;
-        nurse += Number(j.amount) || 0;
-      }
-      // 5) Texnik ishlar — yakunlangan va to'langan ishlar summasi.
-      let tech = 0;
-      for (const w of techWorks) {
-        if (w.employeeId !== e.id) continue;
-        if ((w.date || '') < from || (w.date || '') > to) continue;
-        if (w.status !== 'yakunlandi' || w.paymentStatus !== 'paid') continue;
-        tech += Number(w.amount) || 0;
-      }
-      const total = Math.round(treat + stat + lab + nurse + tech);
+      // Barcha hisoblar ../earnings.ts dagi YAGONA formulalardan.
+      const treat = treatShareFromPayments(payments, from, to, e.id, e.fullName, shareFor, stationaryIds);
+      const stat = attributeStationaryEarnings(statEarnRows, from, to, e.id, e.fullName);
+      const lab = labWorkEarnings(labTests, serviceByName, shareFor, from, to, e.id, e.fullName);
+      const nurse = nurseEarnings(nurseJobs, from, to, e.id);
+      const tech = techWorkEarnings(techWorks, from, to, e.id);
+      const total = Math.round(treat.total + stat.total + lab.total + nurse.total + tech.total);
       return {
         id: e.id, name: e.fullName, role: e.role ?? 'hodim',
-        treat: Math.round(treat), stat: Math.round(stat), lab: Math.round(lab),
-        nurse: Math.round(nurse), tech: Math.round(tech), total,
+        treat: Math.round(treat.total), treatCount: treat.count,
+        stat: Math.round(stat.total),
+        lab: Math.round(lab.total), labCount: lab.count,
+        nurse: Math.round(nurse.total), nurseCount: nurse.count,
+        tech: Math.round(tech.total), techCount: tech.count,
+        total,
       };
     }).filter((r) => r.total > 0 && (!q || r.name.toLowerCase().includes(q) || (ROLE_LABEL[r.role] ?? r.role).toLowerCase().includes(q)));
     rows.sort((a, b) => {
@@ -741,7 +688,7 @@ function HisoblashishPanel({
       nurse: acc.nurse + r.nurse, tech: acc.tech + r.tech, total: acc.total + r.total,
     }), { treat: 0, stat: 0, lab: 0, nurse: 0, tech: 0, total: 0 });
     return { rows, grand };
-  }, [allEmployees, payments, statEarnRows, labTests, nurseJobs, techWorks, serviceByName, shareFor, from, to, query]);
+  }, [allEmployees, payments, statEarnRows, stationaryIds, labTests, nurseJobs, techWorks, serviceByName, shareFor, from, to, query]);
 
 
   // "Shifokorlar ulushi" to'lovlar tarixidan quriladi.

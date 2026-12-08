@@ -105,6 +105,8 @@ const RULES: Rule[] = [
 
   // --- Moliya (kassir — yagona to'liq moliya roli; registrator kassada ishlaydi) ---
   // To'lov tarixini shifokor ham o'qiydi (bemor sahifasidagi "To'lovlar" tabi uchun) — faqat GET.
+  // O'z to'lovlari (daromad hisobi uchun) — barcha xodimlar; findRule eng uzun prefiksni tanlaydi.
+  { path: "/transactions/mine", methods: ["GET"], roles: [...ALL_STAFF, "stomatolog", "texnik"] },
   { path: "/transactions", methods: ["GET"], roles: FINANCE_PLUS_REG },
   { path: "/transactions", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: FINANCE_PLUS_REG },
   // Har bir xodim o'z oyligini ko'ra oladi (crud'dan oldin, aniqroq prefiks).

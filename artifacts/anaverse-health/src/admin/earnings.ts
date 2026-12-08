@@ -1,0 +1,239 @@
+// ===========================================================================
+// XODIM DAROMADI — YAGONA HISOBLASH MANBASI
+// ===========================================================================
+// Oldin har bir sahifa daromadni o'zicha hisoblardi va natijalar bir-biriga
+// mos kelmasdi (bir shifokor ikki sahifada turli summa ko'rardi). Shu modul
+// barcha formulalarni bitta joyga yig'adi. YANGI daromad sahifasi yozilsa
+// ham hisoblash shu yerdan olinishi kerak — formulani ko'chirib yozmaslik.
+//
+// Qabul qilingan qoidalar:
+//   * Davolash ulushi  -> KASSA TO'LOVI asosida (real tushgan pul).
+//   * Statsionar        -> /stationary/earnings (to'lovga mutanosib),
+//                          attributeStationaryEarnings() orqali.
+//   * Texnik            -> tech_works: yakunlangan VA to'langan ishlar.
+//   * Laborant lab ishi -> xizmat katalogi narxi x ulush %.
+//   * Hamshira          -> nurse_jobs summasi.
+//   * Maosh             -> salaryInRange() (davomatga bog'langan).
+// ===========================================================================
+import type { Payment } from './paymentsStore';
+import { paymentYmd } from './paymentsStore';
+import { labTestDate, type LabTestRecord } from './clinicalData';
+import type { TechWork } from './techWorksStore';
+
+export type ShareFn = (name: string | null | undefined, serviceName: string) => number;
+
+/** Xizmat narxini so'mda beradi (valyuta maydonlarini hisobga olib). */
+export function servicePriceSom(svc: { currency?: string; price?: number; somValue?: number } | undefined): number {
+  if (!svc) return 0;
+  return svc.currency === 'som' ? (svc.price ?? 0) : (svc.somValue ?? svc.price ?? 0);
+}
+
+function inRange(d: string | null | undefined, from: string, to: string): boolean {
+  return !!d && d >= from && d <= to;
+}
+
+function isMe(id: string | null | undefined, name: string | null | undefined, empId: string, empName: string): boolean {
+  if (empId && id && id === empId) return true;
+  if (empName && name && name === empName) return true;
+  return false;
+}
+
+/* ------------------------------------------------------------------ */
+/* 1) DAVOLASH ULUSHI — kassa to'lovlaridan                            */
+/* ------------------------------------------------------------------ */
+
+export type TreatShareRow = {
+  paymentId: string;
+  date: string;
+  patientName: string;
+  serviceName: string;
+  paid: number;
+  pct: number;
+  share: number;
+};
+
+/**
+ * Xodimning davolash ulushi — FAQAT kassaga tushgan to'lovlardan.
+ *
+ * `excludeTreatmentIds` — statsionar yozuvlari id'lari. Statsionar to'lovlari
+ * ham /transactions ga income sifatida tushadi va doctorId bilan yoziladi,
+ * shuning uchun ularni chiqarib tashlamasak statsionar IKKI MARTA hisoblanadi
+ * (bir marta shu yerda, bir marta /stationary/earnings da). Hamshira guruh
+ * to'lovlari ('nj:' prefiksi) ham shu sababdan chiqariladi — ular nurse_jobs
+ * orqali hisoblanadi.
+ */
+export function treatShareFromPayments(
+  payments: Payment[],
+  from: string,
+  to: string,
+  empId: string,
+  empName: string,
+  shareFor: ShareFn,
+  excludeTreatmentIds?: Set<string>,
+): { total: number; revenue: number; count: number; rows: TreatShareRow[] } {
+  let total = 0, revenue = 0;
+  const rows: TreatShareRow[] = [];
+  for (const p of payments) {
+    if (!isMe(p.doctorId, p.doctorName, empId, empName)) continue;
+    const d = paymentYmd(p.date);
+    if (!inRange(d, from, to)) continue;
+    const tid = p.treatmentId ?? '';
+    if (tid.startsWith('nj:')) continue;
+    if (tid && excludeTreatmentIds?.has(tid)) continue;
+    const paid = Number(p.total) || 0;
+    const pct = shareFor(empName, p.serviceName);
+    const share = (paid * pct) / 100;
+    revenue += paid;
+    total += share;
+    rows.push({
+      paymentId: p.id, date: d, patientName: p.patientName,
+      serviceName: p.serviceName, paid, pct, share,
+    });
+  }
+  rows.sort((a, b) => b.date.localeCompare(a.date));
+  return { total, revenue, count: rows.length, rows };
+}
+
+/* ------------------------------------------------------------------ */
+/* 2) TEXNIK — tech_works (yakunlangan + to'langan)                    */
+/* ------------------------------------------------------------------ */
+
+export type TechWorkRow = { id: string; date: string; serviceName: string; patientName: string; amount: number };
+
+/** Texnik xodim daromadi: faqat yakunlangan VA kassada to'langan ishlar. */
+export function techWorkEarnings(
+  works: TechWork[], from: string, to: string, empId: string,
+): { total: number; count: number; rows: TechWorkRow[] } {
+  let total = 0;
+  const rows: TechWorkRow[] = [];
+  for (const w of works) {
+    if (w.employeeId !== empId) continue;
+    if (!inRange(w.date, from, to)) continue;
+    if (w.status !== 'yakunlandi' || w.paymentStatus !== 'paid') continue;
+    const amount = Number(w.amount) || 0;
+    total += amount;
+    rows.push({
+      id: w.id, date: w.date, serviceName: w.serviceName,
+      patientName: w.patientName ?? '', amount,
+    });
+  }
+  rows.sort((a, b) => b.date.localeCompare(a.date));
+  return { total, count: rows.length, rows };
+}
+
+/* ------------------------------------------------------------------ */
+/* 3) LABORANT — o'zi bajargan lab tahlillari                          */
+/* ------------------------------------------------------------------ */
+
+export type LabWorkRow = {
+  id: string; date: string; patientName: string; testType: string;
+  status: string; price: number; pct: number; share: number;
+};
+
+/** Laborant daromadi: xizmat katalogi narxi x biriktirilgan ulush %. */
+export function labWorkEarnings(
+  labTests: LabTestRecord[],
+  serviceByName: Map<string, any>,
+  shareFor: ShareFn,
+  from: string, to: string, empId: string, empName: string,
+): { total: number; revenue: number; count: number; rows: LabWorkRow[] } {
+  let total = 0, revenue = 0;
+  const rows: LabWorkRow[] = [];
+  for (const l of labTests as any[]) {
+    if (l.laborant !== empName && l.laborant !== empId) continue;
+    const d = labTestDate(l);
+    if (!inRange(d, from, to)) continue;
+    const price = servicePriceSom(serviceByName.get(l.testType));
+    const pct = shareFor(empName, l.testType);
+    const share = (price * pct) / 100;
+    revenue += price;
+    total += share;
+    rows.push({
+      id: l.id, date: d as string, patientName: l.patientName ?? '',
+      testType: l.testType, status: l.status, price, pct, share,
+    });
+  }
+  rows.sort((a, b) => b.date.localeCompare(a.date));
+  return { total, revenue, count: rows.length, rows };
+}
+
+/* ------------------------------------------------------------------ */
+/* 4) LAB YO'NALTIRISH BONUSI (shifokor uchun)                         */
+/* ------------------------------------------------------------------ */
+
+export type LabRefRow = { id: string; date: string; patientName: string; testType: string; status: string; laborant?: string };
+
+/** Shifokorning laboratoriyaga yo'naltirishlari: soni x admin belgilagan bonus. */
+export function labReferralBonus(
+  labTests: LabTestRecord[], from: string, to: string, empId: string, empName: string, bonusPer: number,
+): { total: number; count: number; rows: LabRefRow[] } {
+  const rows: LabRefRow[] = [];
+  for (const l of labTests as any[]) {
+    const ref = l.labDoctor;
+    if (!ref || (ref !== empId && ref !== empName)) continue;
+    const d = labTestDate(l);
+    if (!inRange(d, from, to)) continue;
+    rows.push({
+      id: l.id, date: d as string, patientName: l.patientName ?? '',
+      testType: l.testType, status: l.status, laborant: l.laborant,
+    });
+  }
+  rows.sort((a, b) => b.date.localeCompare(a.date));
+  return { total: rows.length * (Number(bonusPer) || 0), count: rows.length, rows };
+}
+
+/* ------------------------------------------------------------------ */
+/* 5) HAMSHIRA — nurse_jobs                                            */
+/* ------------------------------------------------------------------ */
+
+export type NurseRow = { id: string; date: string; serviceName: string; patientName: string; amount: number };
+
+/** Hamshira daromadi: bajargan nurse_jobs summalari. */
+export function nurseEarnings(
+  nurseJobs: any[], from: string, to: string, empId: string,
+): { total: number; count: number; rows: NurseRow[] } {
+  let total = 0;
+  const rows: NurseRow[] = [];
+  for (const j of nurseJobs) {
+    if (j.employeeId !== empId) continue;
+    if (!inRange(j.date, from, to)) continue;
+    const amount = Number(j.amount) || 0;
+    total += amount;
+    rows.push({
+      id: j.id, date: j.date, serviceName: j.serviceName ?? '',
+      patientName: j.patientName ?? '', amount,
+    });
+  }
+  rows.sort((a, b) => b.date.localeCompare(a.date));
+  return { total, count: rows.length, rows };
+}
+
+/* ------------------------------------------------------------------ */
+/* 6) DAVR ORALIG'I — kunlik / oylik / yillik                          */
+/* ------------------------------------------------------------------ */
+
+export type Period = 'daily' | 'monthly' | 'yearly';
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+/**
+ * Davr oralig'i — barcha sahifalar uchun YAGONA.
+ * anchor: daily -> YYYY-MM-DD, monthly -> YYYY-MM, yearly -> YYYY
+ */
+export function periodRange(period: Period, anchor: string): { from: string; to: string; label: string; months: number } {
+  if (period === 'daily') return { from: anchor, to: anchor, label: anchor, months: 1 / 30 };
+  if (period === 'monthly') {
+    const [y, m] = anchor.split('-').map(Number);
+    const last = new Date(y, m, 0).getDate();
+    return { from: `${y}-${pad2(m)}-01`, to: `${y}-${pad2(m)}-${pad2(last)}`, label: anchor, months: 1 };
+  }
+  const y = Number(anchor);
+  return { from: `${y}-01-01`, to: `${y}-12-31`, label: anchor, months: 12 };
+}
+
+/** Bugungi kun uchun anchor qiymatlari. */
+export function todayAnchors(): { ymd: string; ym: string; y: string } {
+  const d = new Date();
+  const ymd = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  return { ymd, ym: ymd.slice(0, 7), y: String(d.getFullYear()) };
+}

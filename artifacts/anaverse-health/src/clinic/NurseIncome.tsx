@@ -4,6 +4,7 @@ import { useAuth, getAuthToken } from '../auth/AuthContext';
 import { useEmployees } from '../admin/store';
 import { useNurseJobs } from '../admin/nurseStore';
 import { useAttendance, salaryInRange, INCOME_TAX } from '../admin/attendanceStore';
+import { nurseEarnings } from '../admin/earnings';
 import { usePagination, TablePagination } from '../admin/components/TablePagination';
 import { CalendarField } from '../components/ui/CalendarField';
 
@@ -69,8 +70,11 @@ export function NurseIncome() {
 
   const data = useMemo(() => {
     if (!me) return null;
-    const mine = nurseJobs.filter((j) => j.employeeId === me.id && j.date >= from && j.date <= to);
-    const total = mine.reduce((s, j) => s + (Number(j.amount) || 0), 0);
+    // ../admin/earnings.ts — admin (Hodimlar daromadi), Kassa va Davomat
+    // sahifalari bilan AYNI formula.
+    const ne = nurseEarnings(nurseJobs, from, to, me.id);
+    const mine = ne.rows;
+    const total = ne.total;
     // Xizmat bo'yicha guruhlash — har bir xizmat necha marta va umumiy summa
     type Agg = { name: string; count: number; amount: number };
     const byService = new Map<string, Agg>();

@@ -1,3 +1,8 @@
+// ESLATMA: statsionar daromadi FAQAT /stationary/earnings API orqali hisoblanadi
+// (useStationaryEarnings + attributeStationaryEarnings). Avval shu faylda to'lovga
+// bog'lanmagan lokal hisoblagichlar ham bor edi — ular ba'zi sahifalarda to'lanmagan
+// ulushni to'liq ko'rsatib, summalar sahifalar orasida farq qilishiga olib kelgan.
+// Yangi lokal hisob qo'shmang — API ni ishlating.
 import { useEffect, useSyncExternalStore , useState} from 'react';
 import { registerRefetcher } from './realtime';
 
@@ -84,22 +89,6 @@ export function stationaryTotals(rows: StationaryTreatment[], from: string, to: 
 // Bitta shifokorning davr ichidagi statsionar daromadi:
 //  - olib boruvchi sifatida: ulushdan yo'naltirganga berilgani chegirilgan qism (doctorNet)
 //  - yo'naltirgan sifatida: belgilangan summa (referrerPay)
-export function stationaryDoctorEarnings(
-  rows: StationaryTreatment[], from: string, to: string, empId: string, empName: string,
-) {
-  let attendingNet = 0, referrerPay = 0;
-  const records: StationaryTreatment[] = [];
-  for (const s of stationaryInRange(rows, from, to)) {
-    const c = computeStationary(s);
-    const isAttending = (!!empId && s.doctorId === empId) || (!!s.doctorName && s.doctorName === empName);
-    const isReferrer = (!!empId && s.referrerId === empId) || (!!s.referrerName && s.referrerName === empName);
-    if (isAttending) attendingNet += c.doctorNet;
-    if (isReferrer) referrerPay += c.referrerPay;
-    if (isAttending || isReferrer) records.push(s);
-  }
-  return { attendingNet, referrerPay, total: attendingNet + referrerPay, records };
-}
-
 function fromApi(r: any): StationaryTreatment {
   const days = Number(r.days) || 0;
   const dailyPrice = Number(r.dailyPrice) || 0;
@@ -198,77 +187,6 @@ export async function removeStationary(id: string) {
   await api(`/stationary/${id}`, { method: 'DELETE' });
   state = state.filter((s) => s.id !== id);
   emit();
-}
-
-// === To'lov asosidagi hisob-kitob ====================================================
-// Olib boruvchi va yo'naltirgan shifokorlarning statsionar daromadi — faqat
-// kassaga to'lov qilingan ulushgа mutanosib ravishda. Statsionar bo'yicha paid/total
-// nisbati qancha bo'lsa, shifokor ulushidan shuncha ulushi hisoblanadi.
-export function stationarySharesEarned(
-  s: Pick<StationaryTreatment, 'days' | 'dailyPrice' | 'doctorSharePercent' | 'referrerAmount'>,
-  paid: number,
-): { doctorEarned: number; referrerEarned: number; ratio: number; paid: number; total: number } {
-  const c = computeStationary(s);
-  if (c.total <= 0) return { doctorEarned: 0, referrerEarned: 0, ratio: 0, paid: 0, total: 0 };
-  const p = Math.max(0, Math.min(c.total, Math.round(paid)));
-  const ratio = p / c.total;
-  return {
-    doctorEarned: Math.round(c.doctorNet * ratio),
-    referrerEarned: Math.round(c.referrerPay * ratio),
-    ratio, paid: p, total: c.total,
-  };
-}
-
-// Bitta shifokor uchun davr ichidagi to'lov asosidagi daromad.
-// paidByStat — statsionar id → o'sha statsionar uchun qabul qilingan kassa summasi.
-export function stationaryDoctorEarningsPaid(
-  rows: StationaryTreatment[], from: string, to: string, empId: string, empName: string,
-  paidByStat: Map<string, number>,
-) {
-  let attendingNet = 0, referrerPay = 0;
-  const records: Array<StationaryTreatment & { paid: number; earnedAttending: number; earnedReferrer: number }> = [];
-  for (const s of stationaryInRange(rows, from, to)) {
-    const paid = paidByStat.get(s.id) ?? 0;
-    const sh = stationarySharesEarned(s, paid);
-    const isAttending = (!!empId && s.doctorId === empId) || (!!s.doctorName && s.doctorName === empName);
-    const isReferrer  = (!!empId && s.referrerId === empId) || (!!s.referrerName && s.referrerName === empName);
-    const earnedA = isAttending ? sh.doctorEarned : 0;
-    const earnedR = isReferrer  ? sh.referrerEarned : 0;
-    if (isAttending) attendingNet += earnedA;
-    if (isReferrer)  referrerPay  += earnedR;
-    if (isAttending || isReferrer) records.push({ ...s, paid, earnedAttending: earnedA, earnedReferrer: earnedR });
-  }
-  return { attendingNet, referrerPay, total: attendingNet + referrerPay, records };
-}
-
-// /transactions dan statsionar bo'yicha to'langan summani Map qilib qaytaradi.
-// description.treatmentId === statsionar.id bo'lgan income yozuvlari jamlanadi.
-export function useStationaryPaidMap(): Map<string, number> {
-  const [map, setMap] = useState<Map<string, number>>(() => new Map());
-  useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      try {
-        const res = await fetch('/api/transactions');
-        if (!res.ok) return;
-        const rows = await res.json();
-        const m = new Map<string, number>();
-        for (const r of rows) {
-          if (r.type !== 'income') continue;
-          let tid: string | undefined;
-          try { tid = r.description ? JSON.parse(r.description).treatmentId : undefined; } catch { /* ignore */ }
-          if (!tid) continue;
-          m.set(tid, (m.get(tid) ?? 0) + Number(r.amount || 0));
-        }
-        if (!cancelled) setMap(m);
-      } catch { /* ignore */ }
-    };
-    load();
-    const onChange = () => load();
-    window.addEventListener('ssd:data-changed', onChange);
-    return () => { cancelled = true; window.removeEventListener('ssd:data-changed', onChange); };
-  }, []);
-  return map;
 }
 
 // === API orqali statsionar daromadi (/stationary/earnings) ============================

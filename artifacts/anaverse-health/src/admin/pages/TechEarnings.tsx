@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
 import { CalendarDays, Wallet, Package, TrendingUp } from 'lucide-react';
 import { useAuth } from '../../auth/AuthContext';
-import { useEmployees, useServices, useAssignments, makeShareLookup } from '../store';
-import { useTreatments } from '../clinicalData';
+import { useEmployees } from '../store';
+import { useTechWorks } from '../techWorksStore';
+import { techWorkEarnings } from '../earnings';
 import { usePayroll } from './AdminPayroll';
 import { useAttendance, salaryInRange } from '../attendanceStore';
 import { usePagination, TablePagination } from '../components/TablePagination';
@@ -33,16 +34,14 @@ function periodRange(period: Period, anchor: string): { from: string; to: string
   return { from: `${y}-01-01`, to: `${y}-12-31` };
 }
 
-type ShareRow = { date: string; service: string; count: number; price: number; pct: number; amount: number; treatmentId: string };
+type ShareRow = { id: string; date: string; service: string; patient: string; amount: number };
 
 export function TechEarnings() {
   const { user } = useAuth();
   const employees = useEmployees();
   const payroll = usePayroll();
   useAttendance(true); // oylik maosh (salaryInRange)
-  const services = useServices();
-  const assignments = useAssignments();
-  const treatments = useTreatments();
+  const techWorks = useTechWorks();
 
   const t = todayParts();
   const [period, setPeriod] = useState<Period>('monthly');
@@ -62,38 +61,19 @@ export function TechEarnings() {
     const base = payroll[me.id]?.baseSalary ?? 0;
     const s = salaryInRange(me.id, base, from, to);
 
-    // Yangi daromad flow: texnikga biriktirilgan xizmatlar — davolash paytida
-    // shifokor xizmatni tanlasa, texnik o'sha xizmat narxidan assignment foizini oladi.
-    const shareFor = makeShareLookup(employees, services, assignments);
-    const serviceByName = new Map(services.map((sv) => [sv.name, sv]));
+    // Texnik daromadi — tech_works: FAQAT yakunlangan VA kassada to'langan ishlar.
+    // Formula ../earnings.ts da yagona: admin (Hodimlar daromadi), Kassa
+    // (Hisoblashish) va Davomat sahifalari ayni shu hisobdan foydalanadi.
+    const tech = techWorkEarnings(techWorks, from, to, me.id);
+    const shareIncome = tech.total;
+    const shareRows: ShareRow[] = tech.rows.map((r) => ({
+      id: r.id, date: r.date, service: r.serviceName, patient: r.patientName, amount: r.amount,
+    }));
 
-    let shareIncome = 0;
-    const shareRows: ShareRow[] = [];
-    for (const tr of treatments) {
-      if (!tr.date || tr.date < from || tr.date > to) continue;
-      const svcList = tr.services ?? (tr.service ? [tr.service] : []);
-      if (!svcList.length) continue;
-      const counts = new Map<string, number>();
-      for (const nm of svcList) counts.set(nm, (counts.get(nm) ?? 0) + 1);
-      for (const [nm, cnt] of counts) {
-        const sv = serviceByName.get(nm);
-        if (!sv) continue;
-        const pct = shareFor(me.fullName, nm);
-        if (!pct) continue;
-        const price = sv.somValue ?? sv.price ?? 0;
-        const amount = Math.round((price * cnt * pct) / 100);
-        if (!amount) continue;
-        shareIncome += amount;
-        shareRows.push({ date: tr.date, service: nm, count: cnt, price, pct, amount, treatmentId: tr.id });
-      }
-    }
-    shareRows.sort((a, b) => b.date.localeCompare(a.date));
-
-    // Xizmat bo'yicha jamlama (table — xizmat × ta × daromad)
-    const byService = new Map<string, { count: number; total: number; pct: number; unit: number }>();
+    const byService = new Map<string, { count: number; total: number }>();
     for (const r of shareRows) {
-      const cur = byService.get(r.service) ?? { count: 0, total: 0, pct: r.pct, unit: r.price };
-      cur.count += r.count;
+      const cur = byService.get(r.service) ?? { count: 0, total: 0 };
+      cur.count += 1;
       cur.total += r.amount;
       byService.set(r.service, cur);
     }
@@ -102,8 +82,8 @@ export function TechEarnings() {
       .sort((a, b) => b.total - a.total);
 
     const total = s.net + shareIncome;
-    return { base, salary: s, shareIncome, shareRows, serviceRows, total };
-  }, [me, payroll, from, to, services, assignments, treatments, employees]);
+    return { base, salary: s, shareIncome, shareRows, serviceRows, total, workCount: tech.count };
+  }, [me, payroll, from, to, techWorks]);
 
   if (!me) {
     return (
@@ -149,8 +129,8 @@ export function TechEarnings() {
         </div>
         <div className="te-card">
           <div className="te-ic" style={{ background: '#f0fdfa', color: '#0d9488' }}><TrendingUp size={18} /></div>
-          <div><small>Xizmat ulushi (davolashdan)</small><strong>{som(d.shareIncome)}</strong>
-            <span><b>{d.serviceRows.length}</b> tur xizmat · {periodLabel}</span></div>
+          <div><small>Bajarilgan ishlar (to'langan)</small><strong>{som(d.shareIncome)}</strong>
+            <span><b>{d.workCount}</b> ta ish · {periodLabel}</span></div>
         </div>
         <div className="te-card te-card-total">
           <div><small>Jami daromad</small><strong>{som(d.total)}</strong>
@@ -165,22 +145,20 @@ export function TechEarnings() {
         </div>
         <div className="admin-table-wrap">
           <table className="admin-table">
-            <thead><tr><th>Xizmat</th><th className="admin-cell-right">Narx</th><th className="admin-cell-right">Soni</th><th className="admin-cell-right">Ulush %</th><th className="admin-cell-right">Daromad</th></tr></thead>
+            <thead><tr><th>Xizmat</th><th className="admin-cell-right">Soni</th><th className="admin-cell-right">Daromad</th></tr></thead>
             <tbody>
               {d.serviceRows.length === 0 ? (
-                <tr><td colSpan={5} className="admin-cell-muted" style={{ textAlign: 'center', padding: 20 }}>Bu davrda biriktirilgan xizmat davolashda ishlatilmagan</td></tr>
+                <tr><td colSpan={3} className="admin-cell-muted" style={{ textAlign: 'center', padding: 20 }}>Bu davrda yakunlangan va to'langan texnik ish yo'q</td></tr>
               ) : d.serviceRows.map((r) => (
                 <tr key={r.service}>
                   <td><strong>{r.service}</strong></td>
-                  <td className="admin-cell-right">{som(r.unit)}</td>
                   <td className="admin-cell-right">{r.count} ta</td>
-                  <td className="admin-cell-right">{r.pct}%</td>
                   <td className="admin-cell-right"><strong>{som(r.total)}</strong></td>
                 </tr>
               ))}
             </tbody>
             {d.serviceRows.length > 0 && (
-              <tfoot><tr className="te-total-row"><td colSpan={4}><strong>Jami</strong></td><td className="admin-cell-right"><strong>{som(d.shareIncome)}</strong></td></tr></tfoot>
+              <tfoot><tr className="te-total-row"><td colSpan={2}><strong>Jami</strong></td><td className="admin-cell-right"><strong>{som(d.shareIncome)}</strong></td></tr></tfoot>
             )}
           </table>
         </div>
@@ -196,22 +174,20 @@ function ShareRowsTable({ rows, periodLabel }: { rows: ShareRow[]; periodLabel: 
   return (
     <section className="admin-card">
       <div className="admin-card-head">
-        <div><h2><Package size={16} className="te-h-ic" /> Davolashlar (xizmat ulushi)</h2>
-          <small>{rows.length} ta yozuv · {som(rows.reduce((s, r) => s + r.amount, 0))} ({periodLabel})</small></div>
+        <div><h2><Package size={16} className="te-h-ic" /> Bajarilgan ishlar (yakunlangan va to'langan)</h2>
+          <small>{rows.length} ta ish · {som(rows.reduce((s, r) => s + r.amount, 0))} ({periodLabel})</small></div>
       </div>
       <div className="admin-table-wrap">
         <table className="admin-table">
-          <thead><tr><th>Sana</th><th>Xizmat</th><th className="admin-cell-right">Narx</th><th className="admin-cell-right">Soni</th><th className="admin-cell-right">Ulush %</th><th className="admin-cell-right">Daromad</th></tr></thead>
+          <thead><tr><th>Sana</th><th>Xizmat</th><th>Bemor</th><th className="admin-cell-right">Daromad</th></tr></thead>
           <tbody>
             {rows.length === 0 ? (
-              <tr><td colSpan={6} className="admin-cell-muted" style={{ textAlign: 'center', padding: 20 }}>Bu davrda yozuv yo'q</td></tr>
+              <tr><td colSpan={4} className="admin-cell-muted" style={{ textAlign: 'center', padding: 20 }}>Bu davrda yozuv yo'q</td></tr>
             ) : pg.pageRows.map((r) => (
-              <tr key={r.treatmentId + r.service}>
+              <tr key={r.id}>
                 <td>{r.date}</td>
                 <td>{r.service}</td>
-                <td className="admin-cell-right">{som(r.price)}</td>
-                <td className="admin-cell-right">{r.count} ta</td>
-                <td className="admin-cell-right">{r.pct}%</td>
+                <td className="admin-cell-muted">{r.patient || '—'}</td>
                 <td className="admin-cell-right"><strong>{som(r.amount)}</strong></td>
               </tr>
             ))}
