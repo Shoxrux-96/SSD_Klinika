@@ -6,6 +6,7 @@ import {
   Phone, Pill, Plus, Printer, Save, Search, Stethoscope, Trash2, UserCircle2, Users, X,
 } from 'lucide-react';
 import { CalendarField } from '../../components/ui/CalendarField';
+import { PatientCardA4 } from './PatientCardA4';
 import {
   labTestDate, useLabTests, usePrescriptions, useTreatments,
   type LabTestRecord, type Prescription, type Treatment,
@@ -1128,6 +1129,7 @@ export function MedicalCardModal({ patient, onClose }: { patient: Patient; onClo
   });
 
   const [openDate, setOpenDate] = useState<string | null>(bundles[0]?.date ?? null);
+  const [a4Open, setA4Open] = useState(false);
 
   const initials = patient.fullName.split(' ').map((n) => n[0]).slice(0, 2).join('').toUpperCase();
   const age = patient.birthDate ? calcAge(patient.birthDate) : null;
@@ -1165,6 +1167,9 @@ export function MedicalCardModal({ patient, onClose }: { patient: Patient; onClo
           <div className="med-card-toolbar-right">
             <button type="button" className="admin-btn admin-btn-ghost" onClick={print}>
               <Printer size={14} /> Chop etish
+            </button>
+            <button type="button" className="admin-btn admin-btn-primary" onClick={() => setA4Open(true)}>
+              <FileText size={14} /> A4 PDF karta
             </button>
           </div>
         </div>
@@ -1237,6 +1242,7 @@ export function MedicalCardModal({ patient, onClose }: { patient: Patient; onClo
           <button type="button" className="admin-btn admin-btn-ghost" onClick={onClose}>Yopish</button>
         </div>
       </div>
+      {a4Open && <PatientCardA4 patient={patient} onClose={() => setA4Open(false)} />}
     </div>
   );
 }

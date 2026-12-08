@@ -6,6 +6,7 @@ import {
   Activity, CalendarCheck, Stethoscope, Users, TrendingUp, TrendingDown,
   FlaskConical, Wallet, PhoneCall, Package, FileBarChart, AlertCircle,
   Download, UserRound, ClipboardList, Pill, Receipt, Award,
+  Building2, Crown, Microscope, HeartPulse, Wrench, Layers,
 } from 'lucide-react';
 import { useAppointments, usePatients, useQueue, useEmployees, useServices } from '../store';
 import { useTreatments, usePrescriptions, useLabTests } from '../clinicalData';
@@ -14,12 +15,17 @@ import { exportCsv, todayStamp } from '../lib/exportCsv';
 import { usePagination, TablePagination } from '../components/TablePagination';
 import {
   BarChart, LineChart, DonutChart, TopList, bucketize, dashboardCss,
-  fmtSom, type Period as ChartPeriod, type TopRow,
+  fmtSom, fmtNumber, type Period as ChartPeriod, type TopRow,
 } from '../components/DashboardCharts';
+import {
+  useStatsDeps, computeStaffStats, computeServiceStats, computeDirectionStats,
+  roleStats, topStaff, topServicesBy, monthlyCompanyStats, yearlyCompanyStats, sumPoints,
+  type StaffStat, type CompanyPoint,
+} from '../analytics';
 
 type Tab =
   | 'overview' | 'patients' | 'appointments' | 'clinical' | 'laboratory'
-  | 'finance' | 'staff' | 'callcenter' | 'inventory';
+  | 'finance' | 'staff' | 'tops' | 'company' | 'callcenter' | 'inventory';
 
 type Txn = {
   id: string;
@@ -142,6 +148,8 @@ export function AdminReports() {
           ['laboratory',  'Laboratoriya', FlaskConical],
           ['finance',     'Moliya',       Wallet],
           ['staff',       'Hodimlar',     Users],
+          ['tops',        'Reytinglar',   Crown],
+          ['company',     'Korxona',      Building2],
           ['callcenter',  'Call-markaz',  PhoneCall],
           ['inventory',   'Inventar',     Package],
         ] as [Tab, string, typeof FileBarChart][]).map(([k, label, Icon]) => (
@@ -164,6 +172,8 @@ export function AdminReports() {
       {tab === 'laboratory' && <LaboratoryReport labs={labs} fromMs={fromMs} chartP={chartP} />}
       {tab === 'finance' && <FinanceReport txns={txns} debts={debtSummary} fromMs={fromMs} chartP={chartP} period={period} />}
       {tab === 'staff' && <StaffReport employees={employees} treatments={treatments} from={from} />}
+      {tab === 'tops' && <TopsReport from={from} to={TODAY_YMD()} periodLabel={PERIOD_LABEL[period]} />}
+      {tab === 'company' && <CompanyReport txns={txns} />}
       {tab === 'callcenter' && <CallCenterReport tasks={callTasks} fromMs={fromMs} chartP={chartP} />}
       {tab === 'inventory' && <InventoryReport techProducts={techProducts} techOrders={techOrders} fromMs={fromMs} chartP={chartP} />}
     </div>
@@ -818,6 +828,387 @@ function InventoryReport({ techProducts, techOrders, fromMs, chartP }: any) {
           </div>
         </section>
       )}
+    </>
+  );
+}
+
+
+/* ========== REYTINGLAR (TOP KO'RSATKICHLAR) ========== */
+function TODAY_YMD() { return new Date().toISOString().slice(0, 10); }
+
+function TopsReport({ from, to, periodLabel }: { from: string; to: string; periodLabel: string }) {
+  const deps = useStatsDeps();
+  const staff = useMemo(() => computeStaffStats(deps, from, to), [deps, from, to]);
+  const svcStats = useMemo(() => computeServiceStats(deps, from, to), [deps, from, to]);
+  const roles = useMemo(() => roleStats(staff), [staff]);
+
+  const topSvcCount = useMemo(() => topServicesBy(svcStats, 'count'), [svcStats]);
+  const topSvcRevenue = useMemo(() => topServicesBy(svcStats, 'revenue'), [svcStats]);
+
+  const topDoctors = useMemo(() => topStaff(staff, ['shifokor'], 'share'), [staff]);
+  const topDentists = useMemo(() => topStaff(staff, ['stomatolog'], 'share'), [staff]);
+  const topLaborants = useMemo(() => topStaff(staff, ['laborant'], 'share'), [staff]);
+  const topNurses = useMemo(() => topStaff(staff, ['hamshira'], 'share'), [staff]);
+  const topTechs = useMemo(() => topStaff(staff, ['texnik'], 'share'), [staff]);
+  const topEarners = useMemo(() => topStaff(staff, null, 'total'), [staff]);
+  const topByCount = useMemo(() => topStaff(staff, null, 'count'), [staff]);
+
+  const roleDonut = useMemo<TopRow[]>(
+    () => roles.filter((r) => r.total > 0).map((r) => ({ label: r.label, value: Math.round(r.total) })),
+    [roles],
+  );
+
+  const totals = useMemo(() => staff.reduce(
+    (a, r) => ({
+      work: a.work + r.workCount, revenue: a.revenue + r.revenue,
+      share: a.share + r.share, salary: a.salary + r.salary, total: a.total + r.total,
+    }),
+    { work: 0, revenue: 0, share: 0, salary: 0, total: 0 },
+  ), [staff]);
+
+  const staffRows = useMemo(
+    () => [...staff].filter((r) => r.workCount > 0 || r.total > 0).sort((a, b) => b.total - a.total),
+    [staff],
+  );
+  const pg = usePagination(staffRows, [from, to]);
+  const svcPg = usePagination(svcStats, [from, to]);
+
+  return (
+    <>
+      <div className="rep-mini-grid">
+        <div className="rep-mini"><small>Bajarilgan xizmatlar</small><strong>{fmtNumber(totals.work)}</strong></div>
+        <div className="rep-mini"><small>Tushum</small><strong>{fmtSom(totals.revenue)}</strong></div>
+        <div className="rep-mini"><small>Xodim ulushlari</small><strong>{fmtSom(totals.share)}</strong></div>
+        <div className="rep-mini"><small>Maoshlar (sof)</small><strong>{fmtSom(totals.salary)}</strong></div>
+        <div className="rep-mini"><small>Xodimlarga jami</small><strong>{fmtSom(totals.total)}</strong></div>
+      </div>
+
+      <div className="rep-chart-grid">
+        <ChartCard title="Eng ko'p ko'rsatilgan xizmatlar" sum={`${fmtNumber(topSvcCount.reduce((s, r) => s + r.value, 0))} marta`}>
+          <TopList rows={topSvcCount} color="#4f46e5" format={(v) => `${v} marta`} />
+        </ChartCard>
+        <ChartCard title="Eng daromadli xizmatlar" sum={fmtSom(topSvcRevenue.reduce((s, r) => s + r.value, 0))}>
+          <TopList rows={topSvcRevenue} color="#7c3aed" format={fmtSom} />
+        </ChartCard>
+        <ChartCard title="Top shifokorlar (ulush)" sum={fmtSom(topDoctors.reduce((s, r) => s + r.value, 0))}>
+          <TopList rows={topDoctors} color="#059669" format={fmtSom} />
+        </ChartCard>
+        <ChartCard title="Top stomatologlar (ulush)" sum={fmtSom(topDentists.reduce((s, r) => s + r.value, 0))}>
+          <TopList rows={topDentists} color="#0d9488" format={fmtSom} />
+        </ChartCard>
+        <ChartCard title="Top laborantlar (ulush)" sum={fmtSom(topLaborants.reduce((s, r) => s + r.value, 0))}>
+          <TopList rows={topLaborants} color="#9333ea" format={fmtSom} />
+        </ChartCard>
+        <ChartCard title="Top hamshiralar (ulush)" sum={fmtSom(topNurses.reduce((s, r) => s + r.value, 0))}>
+          <TopList rows={topNurses} color="#db2777" format={fmtSom} />
+        </ChartCard>
+        <ChartCard title="Top texnik xodimlar (ulush)" sum={fmtSom(topTechs.reduce((s, r) => s + r.value, 0))}>
+          <TopList rows={topTechs} color="#ea580c" format={fmtSom} />
+        </ChartCard>
+        <ChartCard title="Eng ko'p xizmat bajarganlar" sum={`${fmtNumber(topByCount.reduce((s, r) => s + r.value, 0))} ta`}>
+          <TopList rows={topByCount} color="#0891b2" format={(v) => `${v} ta`} />
+        </ChartCard>
+        <ChartCard title="Top daromadli xodimlar (ulush + maosh)" sum={fmtSom(topEarners.reduce((s, r) => s + r.value, 0))} wide>
+          <TopList rows={topEarners} color="#10b981" format={fmtSom} />
+        </ChartCard>
+        <ChartCard title="Rollar bo'yicha daromad ulushi" sum={fmtSom(roleDonut.reduce((s, r) => s + r.value, 0))} wide>
+          <DonutChart rows={roleDonut} format={fmtSom} />
+        </ChartCard>
+      </div>
+
+      <section className="admin-card">
+        <div className="rep-section-head">
+          <h2><Users size={16} /> Rollar bo'yicha hisobot — {periodLabel}</h2>
+        </div>
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead><tr>
+              <th>Rol</th><th className="admin-cell-right">Xodim</th><th className="admin-cell-right">Xizmat soni</th>
+              <th className="admin-cell-right">Tushum</th><th className="admin-cell-right">Ulush</th>
+              <th className="admin-cell-right">Maosh</th><th className="admin-cell-right">Jami</th>
+            </tr></thead>
+            <tbody>
+              {roles.map((r) => (
+                <tr key={r.role}>
+                  <td><strong>{r.label}</strong></td>
+                  <td className="admin-cell-right">{r.people}</td>
+                  <td className="admin-cell-right">{fmtNumber(r.workCount)}</td>
+                  <td className="admin-cell-right">{fmtSom(r.revenue)}</td>
+                  <td className="admin-cell-right">{fmtSom(r.share)}</td>
+                  <td className="admin-cell-right">{fmtSom(r.salary)}</td>
+                  <td className="admin-cell-right"><strong>{fmtSom(r.total)}</strong></td>
+                </tr>
+              ))}
+              {roles.length === 0 && <tr><td colSpan={7} className="admin-empty">Ma'lumot yo'q</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="admin-card">
+        <div className="rep-section-head">
+          <h2><Crown size={16} /> Xodimlar reytingi — {periodLabel}</h2>
+          <button className="admin-btn admin-btn-ghost" onClick={() =>
+            exportCsv(`xodim-reyting-${todayStamp()}`, staffRows, [
+              { header: 'F.I.Sh.', get: (r: StaffStat) => r.name },
+              { header: 'Rol', get: (r: StaffStat) => r.roleLabel },
+              { header: 'Lavozim', get: (r: StaffStat) => r.position },
+              { header: 'Xizmat soni', get: (r: StaffStat) => r.workCount },
+              { header: 'Tushum', get: (r: StaffStat) => Math.round(r.revenue) },
+              { header: 'Ulush', get: (r: StaffStat) => Math.round(r.share) },
+              { header: 'Maosh', get: (r: StaffStat) => Math.round(r.salary) },
+              { header: 'Jami', get: (r: StaffStat) => Math.round(r.total) },
+            ])
+          }><Download size={14} /> CSV</button>
+        </div>
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead><tr>
+              <th>#</th><th>F.I.Sh.</th><th>Rol</th><th className="admin-cell-right">Xizmat soni</th>
+              <th className="admin-cell-right">Tushum</th><th className="admin-cell-right">Ulush</th>
+              <th className="admin-cell-right">Maosh</th><th className="admin-cell-right">Jami</th>
+            </tr></thead>
+            <tbody>
+              {pg.pageRows.map((r: StaffStat, i: number) => (
+                <tr key={r.id}>
+                  <td>{pg.start + i + 1}</td>
+                  <td><strong>{r.name}</strong><br /><small style={{ color: '#64748b' }}>{r.position}</small></td>
+                  <td>{r.roleLabel}</td>
+                  <td className="admin-cell-right">{fmtNumber(r.workCount)}</td>
+                  <td className="admin-cell-right">{fmtSom(r.revenue)}</td>
+                  <td className="admin-cell-right">{fmtSom(r.share)}</td>
+                  <td className="admin-cell-right">{fmtSom(r.salary)}</td>
+                  <td className="admin-cell-right"><strong>{fmtSom(r.total)}</strong></td>
+                </tr>
+              ))}
+              {staffRows.length === 0 && <tr><td colSpan={8} className="admin-empty">Davrda ko'rsatkich yo'q</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        <TablePagination {...pg} />
+      </section>
+
+      <section className="admin-card">
+        <div className="rep-section-head">
+          <h2><Receipt size={16} /> Xizmatlar bo'yicha hisobot — {periodLabel}</h2>
+          <button className="admin-btn admin-btn-ghost" onClick={() =>
+            exportCsv(`xizmat-reyting-${todayStamp()}`, svcStats, [
+              { header: 'Xizmat', get: (r: any) => r.name },
+              { header: "Yo'nalish", get: (r: any) => r.category },
+              { header: 'Soni', get: (r: any) => r.count },
+              { header: 'Tushum', get: (r: any) => Math.round(r.revenue) },
+              { header: 'Ulush', get: (r: any) => Math.round(r.share) },
+            ])
+          }><Download size={14} /> CSV</button>
+        </div>
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead><tr>
+              <th>#</th><th>Xizmat</th><th>Yo'nalish</th><th className="admin-cell-right">Soni</th>
+              <th className="admin-cell-right">Tushum</th><th className="admin-cell-right">Ulush</th>
+              <th className="admin-cell-right">Klinikada</th>
+            </tr></thead>
+            <tbody>
+              {svcPg.pageRows.map((r: any, i: number) => (
+                <tr key={r.name}>
+                  <td>{svcPg.start + i + 1}</td>
+                  <td><strong>{r.name}</strong></td>
+                  <td>{r.category}</td>
+                  <td className="admin-cell-right">{fmtNumber(r.count)}</td>
+                  <td className="admin-cell-right">{fmtSom(r.revenue)}</td>
+                  <td className="admin-cell-right">{fmtSom(r.share)}</td>
+                  <td className="admin-cell-right">{fmtSom(r.revenue - r.share)}</td>
+                </tr>
+              ))}
+              {svcStats.length === 0 && <tr><td colSpan={7} className="admin-empty">Davrda to'lov yo'q</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        <TablePagination {...svcPg} />
+      </section>
+    </>
+  );
+}
+
+/* ========== KORXONA UMUMIY STATISTIKASI ========== */
+function CompanyReport({ txns }: { txns: Txn[] }) {
+  const deps = useStatsDeps();
+  const thisYear = new Date().getFullYear();
+  const [year, setYear] = useState(thisYear);
+
+  const months = useMemo(() => monthlyCompanyStats(deps, txns as any, year), [deps, txns, year]);
+  const years = useMemo(() => yearlyCompanyStats(deps, txns as any, thisYear, 5), [deps, txns, thisYear]);
+  const yearTotal = useMemo(() => sumPoints(months), [months]);
+
+  const yFrom = `${year}-01-01`;
+  const yTo = `${year}-12-31`;
+  const directions = useMemo(() => computeDirectionStats(deps, yFrom, yTo), [deps, yFrom, yTo]);
+
+  const incomeSeries = useMemo(() => months.map((m) => ({ label: m.label.slice(0, 3), value: m.income })), [months]);
+  const payoutSeries = useMemo(() => months.map((m) => ({ label: m.label.slice(0, 3), value: m.payout })), [months]);
+  const profitSeries = useMemo(() => months.map((m) => ({ label: m.label.slice(0, 3), value: m.profit })), [months]);
+  const dirDonut = useMemo<TopRow[]>(() => directions.map((d) => ({ label: d.name, value: Math.round(d.revenue) })), [directions]);
+
+  const yearOptions = useMemo(() => {
+    const out: number[] = [];
+    for (let y = thisYear; y >= thisYear - 4; y--) out.push(y);
+    return out;
+  }, [thisYear]);
+
+  return (
+    <>
+      <div className="rep-section-head">
+        <h2><Building2 size={16} /> Korxona statistik hisoboti</h2>
+        <select className="rep-period-select" value={year} onChange={(e) => setYear(Number(e.target.value))}>
+          {yearOptions.map((y) => <option key={y} value={y}>{y} yil</option>)}
+        </select>
+      </div>
+
+      <div className="rep-mini-grid">
+        <div className="rep-mini"><small>{year} — tushum</small><strong>{fmtSom(yearTotal.income)}</strong></div>
+        <div className="rep-mini"><small>Xarajat</small><strong>{fmtSom(yearTotal.expense)}</strong></div>
+        <div className="rep-mini"><small>Berilgan maoshlar</small><strong>{fmtSom(yearTotal.salary)}</strong></div>
+        <div className="rep-mini"><small>Xodim ulushlari</small><strong>{fmtSom(yearTotal.share)}</strong></div>
+        <div className="rep-mini"><small>Sof foyda</small><strong>{fmtSom(yearTotal.profit)}</strong></div>
+        <div className="rep-mini"><small>Bajarilgan xizmat</small><strong>{fmtNumber(yearTotal.workCount)}</strong></div>
+      </div>
+
+      <div className="rep-chart-grid">
+        <ChartCard title={`${year} — oylik tushum`} sum={fmtSom(yearTotal.income)}>
+          <BarChart data={incomeSeries} color="#10b981" format={fmtSom} />
+        </ChartCard>
+        <ChartCard title={`${year} — xodimlarga to'lov (maosh + ulush)`} sum={fmtSom(yearTotal.payout)}>
+          <BarChart data={payoutSeries} color="#4f46e5" format={fmtSom} />
+        </ChartCard>
+        <ChartCard title={`${year} — sof foyda`} sum={fmtSom(yearTotal.profit)}>
+          <LineChart data={profitSeries} color="#d97706" format={fmtSom} />
+        </ChartCard>
+        <ChartCard title="Yo'nalishlar bo'yicha tushum" sum={fmtSom(dirDonut.reduce((s, r) => s + r.value, 0))}>
+          <DonutChart rows={dirDonut} format={fmtSom} />
+        </ChartCard>
+      </div>
+
+      <section className="admin-card">
+        <div className="rep-section-head">
+          <h2><Receipt size={16} /> {year} — oylik hisobot</h2>
+          <button className="admin-btn admin-btn-ghost" onClick={() =>
+            exportCsv(`korxona-oylik-${year}`, months, [
+              { header: 'Oy', get: (r: CompanyPoint) => r.label },
+              { header: 'Tushum', get: (r: CompanyPoint) => Math.round(r.income) },
+              { header: 'Xarajat', get: (r: CompanyPoint) => Math.round(r.expense) },
+              { header: 'Maosh', get: (r: CompanyPoint) => Math.round(r.salary) },
+              { header: 'Ulush', get: (r: CompanyPoint) => Math.round(r.share) },
+              { header: 'Sof foyda', get: (r: CompanyPoint) => Math.round(r.profit) },
+              { header: 'Xizmat soni', get: (r: CompanyPoint) => r.workCount },
+            ])
+          }><Download size={14} /> CSV</button>
+        </div>
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead><tr>
+              <th>Oy</th><th className="admin-cell-right">Tushum</th><th className="admin-cell-right">Xarajat</th>
+              <th className="admin-cell-right">Maosh</th><th className="admin-cell-right">Ulush</th>
+              <th className="admin-cell-right">Xizmat soni</th><th className="admin-cell-right">Sof foyda</th>
+            </tr></thead>
+            <tbody>
+              {months.map((m) => (
+                <tr key={m.key}>
+                  <td><strong>{m.label}</strong></td>
+                  <td className="admin-cell-right">{fmtSom(m.income)}</td>
+                  <td className="admin-cell-right">{fmtSom(m.expense)}</td>
+                  <td className="admin-cell-right">{fmtSom(m.salary)}</td>
+                  <td className="admin-cell-right">{fmtSom(m.share)}</td>
+                  <td className="admin-cell-right">{fmtNumber(m.workCount)}</td>
+                  <td className="admin-cell-right" style={{ color: m.profit >= 0 ? '#047857' : '#be123c' }}>
+                    <strong>{fmtSom(m.profit)}</strong>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot><tr>
+              <th>Jami</th>
+              <th className="admin-cell-right">{fmtSom(yearTotal.income)}</th>
+              <th className="admin-cell-right">{fmtSom(yearTotal.expense)}</th>
+              <th className="admin-cell-right">{fmtSom(yearTotal.salary)}</th>
+              <th className="admin-cell-right">{fmtSom(yearTotal.share)}</th>
+              <th className="admin-cell-right">{fmtNumber(yearTotal.workCount)}</th>
+              <th className="admin-cell-right">{fmtSom(yearTotal.profit)}</th>
+            </tr></tfoot>
+          </table>
+        </div>
+      </section>
+
+      <section className="admin-card">
+        <div className="rep-section-head">
+          <h2><TrendingUp size={16} /> Yillik hisobot (oxirgi 5 yil)</h2>
+        </div>
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead><tr>
+              <th>Yil</th><th className="admin-cell-right">Tushum</th><th className="admin-cell-right">Xarajat</th>
+              <th className="admin-cell-right">Maosh</th><th className="admin-cell-right">Ulush</th>
+              <th className="admin-cell-right">Xizmat soni</th><th className="admin-cell-right">Sof foyda</th>
+            </tr></thead>
+            <tbody>
+              {years.map((y) => (
+                <tr key={y.key}>
+                  <td><strong>{y.label}</strong></td>
+                  <td className="admin-cell-right">{fmtSom(y.income)}</td>
+                  <td className="admin-cell-right">{fmtSom(y.expense)}</td>
+                  <td className="admin-cell-right">{fmtSom(y.salary)}</td>
+                  <td className="admin-cell-right">{fmtSom(y.share)}</td>
+                  <td className="admin-cell-right">{fmtNumber(y.workCount)}</td>
+                  <td className="admin-cell-right" style={{ color: y.profit >= 0 ? '#047857' : '#be123c' }}>
+                    <strong>{fmtSom(y.profit)}</strong>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="admin-card">
+        <div className="rep-section-head">
+          <h2><Layers size={16} /> {year} — yo'nalishlar bo'yicha hisobot</h2>
+          <button className="admin-btn admin-btn-ghost" onClick={() =>
+            exportCsv(`yonalish-${year}`, directions, [
+              { header: "Yo'nalish", get: (r: any) => r.name },
+              { header: 'Xizmat turlari', get: (r: any) => r.serviceCount },
+              { header: 'Soni', get: (r: any) => r.count },
+              { header: 'Tushum', get: (r: any) => Math.round(r.revenue) },
+              { header: 'Ulush', get: (r: any) => Math.round(r.share) },
+              { header: 'Klinikada', get: (r: any) => Math.round(r.net) },
+            ])
+          }><Download size={14} /> CSV</button>
+        </div>
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead><tr>
+              <th>Yo'nalish</th><th className="admin-cell-right">Xizmat turi</th><th className="admin-cell-right">Soni</th>
+              <th className="admin-cell-right">Tushum</th><th className="admin-cell-right">Ulush</th>
+              <th className="admin-cell-right">Klinikada</th><th className="admin-cell-right">Ulushi %</th>
+            </tr></thead>
+            <tbody>
+              {directions.map((d) => {
+                const totalRev = directions.reduce((s, x) => s + x.revenue, 0);
+                return (
+                  <tr key={d.name}>
+                    <td><strong>{d.name}</strong></td>
+                    <td className="admin-cell-right">{d.serviceCount}</td>
+                    <td className="admin-cell-right">{fmtNumber(d.count)}</td>
+                    <td className="admin-cell-right">{fmtSom(d.revenue)}</td>
+                    <td className="admin-cell-right">{fmtSom(d.share)}</td>
+                    <td className="admin-cell-right">{fmtSom(d.net)}</td>
+                    <td className="admin-cell-right">{totalRev > 0 ? `${(d.revenue / totalRev * 100).toFixed(1)}%` : '—'}</td>
+                  </tr>
+                );
+              })}
+              {directions.length === 0 && <tr><td colSpan={7} className="admin-empty">Davrda to'lov yo'q</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </section>
     </>
   );
 }
