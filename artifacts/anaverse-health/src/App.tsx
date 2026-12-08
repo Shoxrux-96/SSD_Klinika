@@ -31,9 +31,10 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { Facebook, Globe, Youtube } from 'lucide-react';
 import { useAuth } from './auth/AuthContext';
-import { ClinicMap } from './ClinicMap';
+// ClinicMap leaflet'ni tortadi (~152 KB) — lazy, birinchi yuklanishdan chiqarildi
 // lazyRetry: stale-chunk reload holati uchun
 const LazySkeletonModel = lazyRetry(() => import('./SkeletonModel').then((m) => ({ default: m.SkeletonModel })));
+const ClinicMap = lazyRetry(() => import('./ClinicMap').then((m) => ({ default: m.ClinicMap })));
 
 function SkeletonLazy() {
   return (
@@ -820,7 +821,9 @@ function ContactSection() {
             );
           })}
         </div>
-        <ClinicMap />
+        <Suspense fallback={<div style={{ minHeight: 320, width: '100%', borderRadius: 12, background: '#eef2f6' }} aria-hidden />}>
+          <ClinicMap />
+        </Suspense>
       </div>
     </section>
   );

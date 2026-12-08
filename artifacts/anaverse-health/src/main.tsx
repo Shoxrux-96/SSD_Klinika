@@ -1,53 +1,62 @@
+import { Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 
 import { initRealtime } from './admin/realtime';
 import App from './App';
-import { AdminLayout } from './admin/AdminLayout';
-import { AdminOverview } from './admin/pages/AdminOverview';
-import { AdminStaff } from './admin/pages/AdminStaff';
-import { AdminPatients } from './admin/pages/AdminPatients';
-import { AdminPatientPage } from './admin/pages/AdminPatientPage';
-import { AdminNurseServices } from './admin/pages/AdminNurseServices';
-import { NurseWork } from './clinic/NurseWork';
-import { ReceptionMyEarnings } from './reception/ReceptionMyEarnings';
-import { AdminAppointments } from './admin/pages/AdminAppointments';
-import { AdminServices } from './admin/pages/AdminServices';
-import { AdminAssignments } from './admin/pages/AdminAssignments';
-import { AdminWorkers } from './admin/pages/AdminWorkers';
-import { AdminRoles } from './admin/pages/AdminRoles';
-import { AdminFinance } from './admin/pages/AdminFinance';
-import { AdminCashier } from './admin/pages/AdminCashier';
-import { AdminCallCenter } from './admin/pages/AdminCallCenter';
-import { AdminReports } from './admin/pages/AdminReports';
-import { AdminSettings } from './admin/pages/AdminSettings';
-import { AdminQueue } from './admin/pages/AdminQueue';
-import { AdminTreatments } from './admin/pages/AdminTreatments';
-import { StationaryPage } from './admin/pages/StationaryPage';
-import { AdminLaboratory } from './admin/pages/AdminLaboratory';
-import { AdminAudit } from './admin/pages/AdminAudit';
-import { AdminPayroll } from './admin/pages/AdminPayroll';
-import { AdminAttendance } from './admin/pages/AdminAttendance';
 import { ErrorBoundary } from '@/components/error-boundary';
-
 import { AuthProvider } from './auth/AuthContext';
 import { RoleRoute } from './auth/RoleRoute';
 import { NoAccess } from './auth/NoAccess';
+import { lazyRetry } from './lib/lazyRetry';
 
-import { ClinicLayout } from './clinic/ClinicLayout';
-import { ClinicOverview } from './clinic/ClinicOverview';
-import { DoctorQueue } from './clinic/DoctorQueue';
-import { DoctorReferrals } from './clinic/DoctorReferrals';
-import { DoctorPayroll } from './clinic/DoctorPayroll';
-import { DoctorTreatments } from './clinic/DoctorTreatments';
-import { NewTreatment } from './clinic/NewTreatment';
+// ---------------------------------------------------------------------------
+// Route-level code splitting — har bir sahifa alohida chunk.
+// Birinchi yuklanishda faqat login (App) + router keladi; admin / clinic /
+// reception / cashier sahifalari faqat ochilganda yuklab olinadi.
+// lazyRetry: yangi deploydan keyin eski chunk 404 bersa bir marta reload qiladi.
+// ---------------------------------------------------------------------------
+const AdminLayout = lazyRetry(() => import('./admin/AdminLayout').then((m) => ({ default: m.AdminLayout })));
+const AdminOverview = lazyRetry(() => import('./admin/pages/AdminOverview').then((m) => ({ default: m.AdminOverview })));
+const AdminStaff = lazyRetry(() => import('./admin/pages/AdminStaff').then((m) => ({ default: m.AdminStaff })));
+const AdminPatients = lazyRetry(() => import('./admin/pages/AdminPatients').then((m) => ({ default: m.AdminPatients })));
+const AdminPatientPage = lazyRetry(() => import('./admin/pages/AdminPatientPage').then((m) => ({ default: m.AdminPatientPage })));
+const AdminNurseServices = lazyRetry(() => import('./admin/pages/AdminNurseServices').then((m) => ({ default: m.AdminNurseServices })));
+const NurseWork = lazyRetry(() => import('./clinic/NurseWork').then((m) => ({ default: m.NurseWork })));
+const ReceptionMyEarnings = lazyRetry(() => import('./reception/ReceptionMyEarnings').then((m) => ({ default: m.ReceptionMyEarnings })));
+const AdminAppointments = lazyRetry(() => import('./admin/pages/AdminAppointments').then((m) => ({ default: m.AdminAppointments })));
+const AdminServices = lazyRetry(() => import('./admin/pages/AdminServices').then((m) => ({ default: m.AdminServices })));
+const AdminAssignments = lazyRetry(() => import('./admin/pages/AdminAssignments').then((m) => ({ default: m.AdminAssignments })));
+const AdminWorkers = lazyRetry(() => import('./admin/pages/AdminWorkers').then((m) => ({ default: m.AdminWorkers })));
+const AdminRoles = lazyRetry(() => import('./admin/pages/AdminRoles').then((m) => ({ default: m.AdminRoles })));
+const AdminFinance = lazyRetry(() => import('./admin/pages/AdminFinance').then((m) => ({ default: m.AdminFinance })));
+const AdminCashier = lazyRetry(() => import('./admin/pages/AdminCashier').then((m) => ({ default: m.AdminCashier })));
+const AdminCallCenter = lazyRetry(() => import('./admin/pages/AdminCallCenter').then((m) => ({ default: m.AdminCallCenter })));
+const AdminReports = lazyRetry(() => import('./admin/pages/AdminReports').then((m) => ({ default: m.AdminReports })));
+const AdminSettings = lazyRetry(() => import('./admin/pages/AdminSettings').then((m) => ({ default: m.AdminSettings })));
+const AdminQueue = lazyRetry(() => import('./admin/pages/AdminQueue').then((m) => ({ default: m.AdminQueue })));
+const AdminTreatments = lazyRetry(() => import('./admin/pages/AdminTreatments').then((m) => ({ default: m.AdminTreatments })));
+const StationaryPage = lazyRetry(() => import('./admin/pages/StationaryPage').then((m) => ({ default: m.StationaryPage })));
+const AdminLaboratory = lazyRetry(() => import('./admin/pages/AdminLaboratory').then((m) => ({ default: m.AdminLaboratory })));
+const AdminAudit = lazyRetry(() => import('./admin/pages/AdminAudit').then((m) => ({ default: m.AdminAudit })));
+const AdminPayroll = lazyRetry(() => import('./admin/pages/AdminPayroll').then((m) => ({ default: m.AdminPayroll })));
+const AdminAttendance = lazyRetry(() => import('./admin/pages/AdminAttendance').then((m) => ({ default: m.AdminAttendance })));
+const MyEarnings = lazyRetry(() => import('./admin/pages/MyEarnings').then((m) => ({ default: m.MyEarnings })));
+
+const ClinicLayout = lazyRetry(() => import('./clinic/ClinicLayout').then((m) => ({ default: m.ClinicLayout })));
+const ClinicOverview = lazyRetry(() => import('./clinic/ClinicOverview').then((m) => ({ default: m.ClinicOverview })));
+const DoctorQueue = lazyRetry(() => import('./clinic/DoctorQueue').then((m) => ({ default: m.DoctorQueue })));
+const DoctorReferrals = lazyRetry(() => import('./clinic/DoctorReferrals').then((m) => ({ default: m.DoctorReferrals })));
+const DoctorPayroll = lazyRetry(() => import('./clinic/DoctorPayroll').then((m) => ({ default: m.DoctorPayroll })));
+const DoctorTreatments = lazyRetry(() => import('./clinic/DoctorTreatments').then((m) => ({ default: m.DoctorTreatments })));
+const NewTreatment = lazyRetry(() => import('./clinic/NewTreatment').then((m) => ({ default: m.NewTreatment })));
 // Laboratoriya sahifasi — admin va laborant bir xil manba (lab_results jadvali)
-import { AdminLaboratory as LaborantLab } from './admin/pages/AdminLaboratory';
-import { ReceptionLayout } from './reception/ReceptionLayout';
-import { ReceptionOverview } from './reception/ReceptionOverview';
-import { CashierLayout } from './cashier/CashierLayout';
-import { CashierOverview } from './cashier/CashierOverview';
-import { MyEarnings } from './admin/pages/MyEarnings';
+const LaborantLab = AdminLaboratory;
+
+const ReceptionLayout = lazyRetry(() => import('./reception/ReceptionLayout').then((m) => ({ default: m.ReceptionLayout })));
+const ReceptionOverview = lazyRetry(() => import('./reception/ReceptionOverview').then((m) => ({ default: m.ReceptionOverview })));
+const CashierLayout = lazyRetry(() => import('./cashier/CashierLayout').then((m) => ({ default: m.CashierLayout })));
+const CashierOverview = lazyRetry(() => import('./cashier/CashierOverview').then((m) => ({ default: m.CashierOverview })));
 
 import './index.css';
 import './admin/admin.css';
@@ -114,6 +123,23 @@ import './admin/admin.css';
 // Real-time sinxronizatsiya — WebSocket ulanishini ishga tushiramiz (barcha rollar uchun).
 initRealtime();
 
+// Sahifa chunk'i yuklanayotganda ko'rsatiladigan yengil fallback.
+function RouteFallback() {
+  return (
+    <div style={{
+      display: 'flex', alignItems: 'center', justifyContent: 'center',
+      minHeight: '60vh', width: '100%', color: '#0ea5a3',
+    }}>
+      <div style={{
+        width: 36, height: 36, borderRadius: '50%',
+        border: '3px solid #cbd5e1', borderTopColor: '#0ea5a3',
+        animation: 'ssd-spin .7s linear infinite',
+      }} />
+      <style>{'@keyframes ssd-spin{to{transform:rotate(360deg)}}'}</style>
+    </div>
+  );
+}
+
 createRoot(document.getElementById('root')!, {
   onCaughtError: (error, errorInfo) => {
     console.error(error, errorInfo.componentStack);
@@ -122,6 +148,7 @@ createRoot(document.getElementById('root')!, {
   <ErrorBoundary>
     <BrowserRouter>
       <AuthProvider>
+        <Suspense fallback={<RouteFallback />}>
         <Routes>
           <Route path="/" element={<App />} />
           <Route path="/login" element={<Navigate to="/" replace />} />
@@ -217,6 +244,7 @@ createRoot(document.getElementById('root')!, {
             <Route path="*" element={<Navigate to="/cashier" replace />} />
           </Route>
         </Routes>
+        </Suspense>
       </AuthProvider>
     </BrowserRouter>
   </ErrorBoundary>,
