@@ -82,7 +82,8 @@ export const nurseServicesTable = pgTable(
   {
     id: text("id").primaryKey(),
     name: text("name").notNull(),
-    price: integer("price").notNull().default(0),
+    price: integer("price").notNull().default(0),           // bemor to'laydigan to'liq narx
+    nurseShare: integer("nurse_share").notNull().default(60), // hamshira ulushi (%, qolgani klinikaga)
     active: integer("active").notNull().default(1), // 1=faol, 0=arxiv
     note: text("note"),
     addedAt: bigint("added_at", { mode: "number" }).notNull(),
@@ -102,7 +103,9 @@ export const nurseJobsTable = pgTable(
     employeeId: text("employee_id").notNull(),        // hamshira
     serviceId: text("service_id"),                     // katalogdan (ixtiyoriy)
     serviceName: text("service_name").notNull(),       // bajarilgan xizmat nomi
-    amount: integer("amount").notNull().default(0),    // summa
+    servicePrice: integer("service_price").notNull().default(0), // bemor to'lagan to'liq narx (ulush hisobi uchun)
+    nurseShare: integer("nurse_share").notNull().default(60),    // hamshira ulushi (%)
+    amount: integer("amount").notNull().default(0),    // hamshiraga tegadigan summa = servicePrice*share/100
     patientId: text("patient_id"),                     // statsionar bemor (ixtiyoriy)
     patientName: text("patient_name"),                 // bemor ismi (ixtiyoriy)
     date: text("date").notNull(),                      // YYYY-MM-DD

@@ -5,7 +5,8 @@ import { registerRefetcher } from './realtime';
 export type NurseService = {
   id: string;
   name: string;
-  price: number;
+  price: number;         // bemor to'laydigan to'liq narx
+  nurseShare: number;    // hamshira ulushi (foiz)
   active: boolean;
   note: string;
   addedAt: number;
@@ -17,7 +18,9 @@ export type NurseJob = {
   employeeId: string;
   serviceId: string | null;
   serviceName: string;
-  amount: number;
+  servicePrice: number;  // bemor to'lagan to'liq narx (kassa uchun)
+  nurseShare: number;    // hamshira ulushi (foiz)
+  amount: number;        // hamshiraga tegadigan summa (servicePrice*share/100)
   patientId: string | null;
   patientName: string;
   date: string; // YYYY-MM-DD
@@ -42,6 +45,7 @@ function svcFromApi(r: any): NurseService {
     id: r.id,
     name: r.name,
     price: Number(r.price) || 0,
+    nurseShare: Number(r.nurseShare ?? r.nurse_share ?? 60) || 60,
     active: r.active === 1 || r.active === true,
     note: r.note ?? '',
     addedAt: Number(r.addedAt) || Date.now(),
@@ -69,19 +73,20 @@ export function useNurseServices() {
   return useSyncExternalStore(svcSubscribe, () => svcState, () => svcState);
 }
 
-export async function addNurseService(s: { name: string; price: number; active?: boolean; note?: string }) {
+export async function addNurseService(s: { name: string; price: number; nurseShare?: number; active?: boolean; note?: string }) {
   const row = await api<any>('/nurse-services', {
     method: 'POST',
-    body: JSON.stringify({ name: s.name, price: s.price, active: s.active === false ? 0 : 1, note: s.note ?? '' }),
+    body: JSON.stringify({ name: s.name, price: s.price, nurseShare: s.nurseShare ?? 60, active: s.active === false ? 0 : 1, note: s.note ?? '' }),
   });
   svcState = [...svcState, svcFromApi(row)].sort((a, b) => a.name.localeCompare(b.name));
   svcEmit();
 }
 
-export async function updateNurseService(id: string, patch: { name?: string; price?: number; active?: boolean; note?: string }) {
+export async function updateNurseService(id: string, patch: { name?: string; price?: number; nurseShare?: number; active?: boolean; note?: string }) {
   const body: Record<string, unknown> = {};
   if (patch.name !== undefined) body.name = patch.name;
   if (patch.price !== undefined) body.price = patch.price;
+  if (patch.nurseShare !== undefined) body.nurseShare = patch.nurseShare;
   if (patch.active !== undefined) body.active = patch.active ? 1 : 0;
   if (patch.note !== undefined) body.note = patch.note;
   const row = await api<any>(`/nurse-services/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
@@ -102,6 +107,8 @@ function jobFromApi(r: any): NurseJob {
     employeeId: r.employeeId,
     serviceId: r.serviceId ?? null,
     serviceName: r.serviceName,
+    servicePrice: Number(r.servicePrice ?? r.service_price ?? 0) || 0,
+    nurseShare: Number(r.nurseShare ?? r.nurse_share ?? 60) || 60,
     amount: Number(r.amount) || 0,
     patientId: r.patientId ?? null,
     patientName: r.patientName ?? '',

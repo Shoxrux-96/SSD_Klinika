@@ -16,6 +16,7 @@ import {
 } from '../../promoSettings';
 import { useContactSettings } from '../../contactSettings';
 import { LabPaymentsCard } from './LabPaymentsCard';
+import { useNurseJobs } from '../nurseStore';
 
 /* ---------------- Types & API glue ---------------- */
 type Method = 'naqd' | 'plastik' | 'bank';
@@ -193,6 +194,16 @@ export function AdminCashier() {
   const todayStr = ymd(new Date());
   const [from, setFrom] = useState<string>(todayStr);
   const [to, setTo] = useState<string>(todayStr);
+
+  // Hamshira xizmatlari — ulush asosida kirim/chiqim hisobi (yoqilgan davr: from..to)
+  const nurseJobs = useNurseJobs();
+  const nurseInRange = useMemo(() => {
+    const rows = nurseJobs.filter((j) => j.date >= from && j.date <= to && (j.servicePrice || 0) > 0);
+    const total = rows.reduce((s, j) => s + (j.servicePrice || 0), 0);
+    const nurse = rows.reduce((s, j) => s + (j.amount || 0), 0);
+    const clinic = Math.max(0, total - nurse);
+    return { rows, total, nurse, clinic, count: rows.length };
+  }, [nurseJobs, from, to]);
   const [tab, setTab] = useState<Tab>('tolanmagan');
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
@@ -445,6 +456,37 @@ export function AdminCashier() {
           </div>
         </div>
       </div>
+
+      {/* Hamshira xizmatlari — ulush asosida kirim/chiqim */}
+      {nurseInRange.count > 0 && (
+        <div className="cash-nurse-card">
+          <div className="cash-nurse-head">
+            <strong>Hamshira xizmatlari (ulush asosida)</strong>
+            <small>{from} — {to} · {nurseInRange.count} ta yozuv</small>
+          </div>
+          <div className="cash-nurse-row">
+            <div><small>Kassaga tushgan jami</small><strong>{fmtSum(nurseInRange.total)}</strong></div>
+            <div><small>Hamshiralarga</small><strong style={{ color: '#047857' }}>{fmtSum(nurseInRange.nurse)}</strong></div>
+            <div><small>Klinikaga qoladi</small><strong style={{ color: '#1d4ed8' }}>{fmtSum(nurseInRange.clinic)}</strong></div>
+          </div>
+          <details className="cash-nurse-details">
+            <summary>Tafsilot ({nurseInRange.count} ta)</summary>
+            <div className="cash-nurse-list">
+              {nurseInRange.rows.map((j) => (
+                <div key={j.id} className="cash-nurse-item">
+                  <span className="cn-svc">{j.serviceName}</span>
+                  <span className="cn-date">{j.date}</span>
+                  <span className="cn-pt">{j.patientName || '—'}</span>
+                  <span>{fmtSum(j.servicePrice || 0)}</span>
+                  <span>{j.nurseShare}%</span>
+                  <span style={{ color: '#047857' }}>{fmtSum(j.amount)}</span>
+                  <span style={{ color: '#1d4ed8' }}>{fmtSum(Math.max(0, (j.servicePrice || 0) - j.amount))}</span>
+                </div>
+              ))}
+            </div>
+          </details>
+        </div>
+      )}
 
       {/* Tabs row */}
       <div className="cash-tabs-wrap">

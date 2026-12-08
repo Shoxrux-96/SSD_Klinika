@@ -23,6 +23,7 @@ type FormState = {
   serviceId: string;      // katalog id yoki CUSTOM
   serviceName: string;
   amount: string;
+  share: string;
   patientName: string;
   date: string;
   note: string;
@@ -74,6 +75,7 @@ export function NurseWork() {
       serviceId: first ? first.id : CUSTOM,
       serviceName: first ? first.name : '',
       amount: first ? String(first.price) : '',
+      share: first ? String(first.nurseShare ?? 60) : '60',
       patientName: '',
       date: todayIso(),
       note: '',
@@ -85,7 +87,8 @@ export function NurseWork() {
       id: j.id,
       serviceId: j.serviceId ?? CUSTOM,
       serviceName: j.serviceName,
-      amount: String(j.amount),
+      amount: String(j.servicePrice || j.amount),
+      share: String(j.nurseShare ?? 60),
       patientName: j.patientName,
       date: j.date,
       note: j.note,
@@ -97,18 +100,23 @@ export function NurseWork() {
     if (!modal) return;
     if (id === CUSTOM) { setModal({ ...modal, serviceId: CUSTOM }); return; }
     const svc = services.find((s) => s.id === id);
-    if (svc) setModal({ ...modal, serviceId: id, serviceName: svc.name, amount: String(svc.price) });
+    if (svc) setModal({ ...modal, serviceId: id, serviceName: svc.name, amount: String(svc.price), share: String(svc.nurseShare ?? 60) });
   }
 
   const valid = !!modal && !!modal.serviceName.trim() && modal.amount !== '' && Number(modal.amount) >= 0 && !!modal.date;
 
   async function save() {
     if (!modal || !valid || !empId) return;
+    const fullPrice = Math.max(0, Math.round(Number(modal.amount) || 0));
+    const share = Math.min(100, Math.max(0, Math.round(Number(modal.share) || 0)));
+    const nurseAmount = Math.round(fullPrice * share / 100);
     const payload = {
       employeeId: empId,
       serviceId: modal.serviceId === CUSTOM ? null : modal.serviceId,
       serviceName: modal.serviceName.trim(),
-      amount: Math.max(0, Math.round(Number(modal.amount) || 0)),
+      servicePrice: fullPrice,
+      nurseShare: share,
+      amount: nurseAmount,
       patientId: null as string | null,
       patientName: modal.patientName.trim(),
       date: modal.date,
@@ -240,6 +248,21 @@ export function NurseWork() {
                   <span>Summa (so'm)</span>
                   <input type="number" min={0} value={modal.amount} onChange={(e) => setModal({ ...modal, amount: e.target.value })} placeholder="0" />
                 </label>
+                <label className="tw-label">
+                  <span>Hamshira ulushi (%)</span>
+                  <input type="number" min={0} max={100} value={modal.share} onChange={(e) => setModal({ ...modal, share: e.target.value })} placeholder="60" />
+                </label>
+                {(() => {
+                  const fp = Math.max(0, Math.round(Number(modal.amount) || 0));
+                  const sh = Math.min(100, Math.max(0, Math.round(Number(modal.share) || 0)));
+                  const na = Math.round(fp * sh / 100);
+                  return (
+                    <div style={{ background: '#f8fafc', border: '1px solid #e5e7eb', borderRadius: 8, padding: 8, fontSize: 12, display: 'flex', justifyContent: 'space-between', gap: 10 }}>
+                      <span>Sizga: <strong style={{ color: '#047857' }}>{som(na)}</strong></span>
+                      <span>Klinikaga: <strong style={{ color: '#1d4ed8' }}>{som(Math.max(0, fp - na))}</strong></span>
+                    </div>
+                  );
+                })()}
                 <label className="tw-label">
                   <span>Sana</span>
                   <CalendarField value={modal.date} onChange={(v) => setModal({ ...modal, date: v })} />
