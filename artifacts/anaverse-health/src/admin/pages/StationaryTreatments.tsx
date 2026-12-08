@@ -87,8 +87,13 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
   const employees = useEmployees();
   const treatments = useTreatments();
   const [cardPatientId, setCardPatientId] = useState<string | null>(null);
+  // Shifokor + stomatolog — ikkalasi ham olib boruvchi yoki yo'naltirgan bo'la oladi.
   const doctors = useMemo(
-    () => employees.filter((e) => !e.archived && e.category === 'medical').map((e) => e.fullName).sort(),
+    () => employees
+      .filter((e) => !e.archived && (e.category === 'medical' || e.role === 'shifokor' || e.role === 'stomatolog'))
+      .filter((e) => e.role === 'shifokor' || e.role === 'stomatolog')
+      .map((e) => e.fullName)
+      .sort(),
     [employees],
   );
 
