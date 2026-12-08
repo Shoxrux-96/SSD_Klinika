@@ -6,7 +6,7 @@ import {
 import { useAuth, getAuthToken } from '../auth/AuthContext';
 import { useEmployees, useServices, useAssignments, makeShareLookup, Service } from '../admin/store';
 import { useTreatments } from '../admin/clinicalData';
-import { useStationary, computeStationary, stationarySharesEarned, useStationaryPaidMap } from '../admin/stationaryStore';
+import { useStationaryEarnings, attributeStationaryEarnings } from '../admin/stationaryStore';
 import { useTechOrders } from '../admin/techOrdersStore';
 import { CalendarField } from '../components/ui/CalendarField';
 
@@ -156,24 +156,14 @@ export function ShifokorDashboard() {
   }, [myTreatments, shareFor]);
 
   // --- 2) Statsionar davolash ---
-  // Olib boruvchi va yo'naltirgan rollari — har ikkalasi ham hisoblanadi.
-  // Daromad faqat kassaga to'langan ulushga mutanosib ravishda qo'shiladi.
-  const stationary = useStationary(true);
-  const paidByStat = useStationaryPaidMap();
+  // Olib boruvchi va yo'naltirgan rollari — API (/stationary/earnings) kassaga
+  // to'langan ulush asosida hisoblaydi. Davr — joriy [from..to].
+  const statEarnRows = useStationaryEarnings();
 
   const statEarnings = useMemo(() => {
-    if (!stationary || stationary.length === 0) return 0;
-    let earnings = 0;
-    for (const s of stationary) {
-      const paid = paidByStat.get(s.id) ?? 0;
-      const sh = stationarySharesEarned(s, paid);
-      const isAttending = s.doctorId === me.id || s.doctorName === me.fullName;
-      const isReferrer  = s.referrerId === me.id || s.referrerName === me.fullName;
-      if (isAttending) earnings += sh.doctorEarned;
-      if (isReferrer)  earnings += sh.referrerEarned;
-    }
-    return earnings;
-  }, [stationary, paidByStat, me]);
+    const stat = attributeStationaryEarnings(statEarnRows, from, to, me.id, me.fullName);
+    return stat.total;
+  }, [statEarnRows, from, to, me]);
 
   // --- 3) Yo'naltirgan texnik buyurtmalar ---
   const myTech = useMemo(() => {

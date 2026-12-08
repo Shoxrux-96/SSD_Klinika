@@ -11,7 +11,7 @@ import {
 } from '../attendanceStore';
 import { useTreatments, useLabTests, labTestDate } from '../clinicalData';
 import { useTechProducts } from '../techStore';
-import { useStationary, stationaryDoctorEarningsPaid, useStationaryPaidMap } from '../stationaryStore';
+import { useStationaryEarnings, attributeStationaryEarnings } from '../stationaryStore';
 import { useNurseJobs } from '../nurseStore';
 
 type Period = 'daily' | 'monthly' | 'yearly';
@@ -160,8 +160,7 @@ export function AdminPayroll({
   const attendance = useAttendance();
   const treatments = useTreatments();
   const techProducts = useTechProducts();
-  const stationary = useStationary();
-  const paidByStat = useStationaryPaidMap();
+  const statEarnRows = useStationaryEarnings();
   const labTests = useLabTests();
   const nurseJobs = useNurseJobs();
 
@@ -254,8 +253,8 @@ export function AdminPayroll({
         }
         const orders = { count: orderQty, amount: orderAmount, list: orderList, byProduct: orderByProduct };
 
-        // Statsionar daromadi (olib boruvchi + yo'naltirgan) — faqat kassaga to'langan ulush bo'yicha.
-        const stat = stationaryDoctorEarningsPaid(stationary, from, to, e.id, e.fullName, paidByStat);
+        // Statsionar daromadi (olib boruvchi + yo'naltirgan) — API hisoblagan, kassaga to'langan ulush bo'yicha.
+        const stat = attributeStationaryEarnings(statEarnRows, from, to, e.id, e.fullName);
         // Laboratoriyaga yo'naltirish bonusi
         const labBonusPer = entry?.labBonus ?? 0;
         let labRefCount = 0;
@@ -324,7 +323,7 @@ export function AdminPayroll({
           stationaryRecords: stat.records,
         };
       });
-  }, [employees, appointments, serviceByName, shareFor, payroll, from, to, period, query, treatments, techPriceByName, stationary, paidByStat, labTests, nurseJobs, allStaff]);
+  }, [employees, appointments, serviceByName, shareFor, payroll, from, to, period, query, treatments, techPriceByName, statEarnRows, labTests, nurseJobs, allStaff]);
 
   const serviceRows = useMemo(() => {
     const q = query.trim().toLowerCase();

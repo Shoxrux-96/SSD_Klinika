@@ -142,6 +142,74 @@ function ownStat(row: any, me: { id: string; name: string }) {
   return row.doctorId === me.id || row.referrerId === me.id
     || row.doctorName === me.name || row.referrerName === me.name;
 }
+// --- Statsionar DAROMAD hisob-kitobi (API orqali, kassaga to'langan ulush asosida) ---
+// Har bir statsionar yozuvi uchun:
+//   total            = days * dailyPrice
+//   doctorShareGross = round(total * doctorSharePercent / 100)   (admin belgilagan %)
+//   referrerPay      = min(doctorShareGross, referrerAmount)     (yo'naltirganga bir martalik aniq summa)
+//   doctorNet        = doctorShareGross - referrerPay            (olib boruvchiga qoladi)
+//   paid             = shu statsionar uchun kassaga tushgan jami (transactions.description.treatmentId)
+//   ratio            = paid / total  (0..1)
+//   earnedAttending  = round(doctorNet * ratio)                  (to'langaniga mutanosib)
+//   earnedReferrer   = round(referrerPay * ratio)
+// Shifokor/stomatolog faqat o'zinikini, admin/kassir/registrator — barchasini oladi.
+router.get("/stationary/earnings", async (req, res, next) => {
+  try {
+    const me = await statScope(req);
+    if (me === null) return res.json({ rows: [] });
+
+    const stats = await db.select().from(stationaryTreatmentsTable).orderBy(stationaryTreatmentsTable.createdAt);
+
+    // Kassaga to'langan summalar (income) — description.treatmentId bo'yicha jamlanadi.
+    const txns = await db.select().from(transactionsTable);
+    const paidByStat = new Map<string, number>();
+    for (const t of txns as any[]) {
+      if (t.type !== "income") continue;
+      let tid: string | undefined;
+      try { tid = t.description ? JSON.parse(t.description).treatmentId : undefined; } catch { tid = undefined; }
+      if (!tid) continue;
+      paidByStat.set(tid, (paidByStat.get(tid) ?? 0) + (Number(t.amount) || 0));
+    }
+
+    const visible = (me === "all") ? (stats as any[]) : (stats as any[]).filter((r) => ownStat(r, me));
+    const rows = visible.map((r) => {
+      const days = Math.max(0, Math.round(Number(r.days) || 0));
+      const dailyPrice = Math.max(0, Math.round(Number(r.dailyPrice) || 0));
+      const pct = Math.min(100, Math.max(0, Math.round(Number(r.doctorSharePercent) || 0)));
+      const refAmount = Math.max(0, Math.round(Number(r.referrerAmount) || 0));
+      const total = Math.max(0, days * dailyPrice);
+      const doctorShareGross = Math.round((total * pct) / 100);
+      const referrerPay = Math.min(doctorShareGross, refAmount);
+      const doctorNet = doctorShareGross - referrerPay;
+      const paid = Math.max(0, Math.min(total, paidByStat.get(r.id) ?? 0));
+      const ratio = total > 0 ? paid / total : 0;
+      const earnedAttending = Math.round(doctorNet * ratio);
+      const earnedReferrer = Math.round(referrerPay * ratio);
+      return {
+        id: r.id,
+        patientId: r.patientId ?? null,
+        patientName: r.patientName ?? "",
+        doctorId: r.doctorId ?? null,
+        doctorName: r.doctorName ?? "",
+        referrerId: r.referrerId ?? null,
+        referrerName: r.referrerName ?? "",
+        department: r.department ?? null,
+        admitDate: r.admitDate,
+        dischargeDate: r.dischargeDate ?? null,
+        effectiveDate: r.dischargeDate || r.admitDate,
+        status: r.status,
+        days, dailyPrice, doctorSharePercent: pct, referrerAmount: refAmount,
+        total, doctorShareGross, referrerPay, doctorNet,
+        paid, paidRatio: Math.round(ratio * 100),
+        earnedAttending, earnedReferrer, earned: earnedAttending + earnedReferrer,
+      };
+    });
+    res.json({ rows });
+  } catch (e: any) {
+    res.status(500).json({ error: safeErrorMessage(e, "Statsionar daromadini hisoblashda xatolik") });
+  }
+});
+
 router.get("/stationary", async (req, res, next) => {
   try {
     const me = await statScope(req);

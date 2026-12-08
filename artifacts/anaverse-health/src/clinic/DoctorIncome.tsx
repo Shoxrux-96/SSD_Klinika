@@ -6,7 +6,7 @@ import { useAuth, getAuthToken } from '../auth/AuthContext';
 import { useEmployees, useServices, useAssignments, makeShareLookup } from '../admin/store';
 import { useTreatments, useLabTests, labTestDate } from '../admin/clinicalData';
 import { useTechOrders } from '../admin/techOrdersStore';
-import { useStationary, stationaryDoctorEarnings, stationaryDoctorEarningsPaid, stationarySharesEarned, computeStationary, useStationaryPaidMap, type StationaryTreatment } from '../admin/stationaryStore';
+import { useStationaryEarnings, attributeStationaryEarnings, type StationaryEarningRow } from '../admin/stationaryStore';
 import { useAttendance, salaryInRange, INCOME_TAX } from '../admin/attendanceStore';
 import { usePagination, TablePagination } from '../admin/components/TablePagination';
 import { CalendarField } from '../components/ui/CalendarField';
@@ -98,8 +98,7 @@ export function DoctorIncome() {
   const treatments = useTreatments();
   const techOrders = useTechOrders();
   const labTests = useLabTests(true);
-  const stationary = useStationary(true);
-  const paidByStat = useStationaryPaidMap();
+  const statEarnRows = useStationaryEarnings();
   useAttendance(true);
 
   const t = todayParts();
@@ -153,11 +152,11 @@ export function DoctorIncome() {
       treatShare += (price * pct) / 100;
     }
     // 2) Statsionar (yotib davolanish) — olib boruvchi VA yo'naltirgan rollari.
-    // Daromad faqat kassaga to'langan ulushdan mutanosib ravishda hisoblanadi.
-    const stat = stationaryDoctorEarningsPaid(stationary, from, to, me.id, me.fullName, paidByStat);
+    // API (/stationary/earnings) kassaga to'langan ulush asosida hisoblaydi.
+    const stat = attributeStationaryEarnings(statEarnRows, from, to, me.id, me.fullName);
     const myStatRecords = stat.records;
     const statAttendCount = myStatRecords.length;
-    const statRevenue = myStatRecords.reduce((s, r) => s + computeStationary(r).total, 0);
+    const statRevenue = myStatRecords.reduce((s, r) => s + r.total, 0);
     const statEarnings = stat.total; // = attendingNet + referrerPay (to'lov asosida)
     // 3) Yo'naltirgan texnik buyurtmalar
     const myTech = techOrders.filter((o) => o.doctorId === me.id && o.date >= from && o.date <= to);
@@ -184,7 +183,7 @@ export function DoctorIncome() {
       salaryNet, salaryGross, salaryTax, workedDays, isMedical,
       total,
     };
-  }, [me, treatments, stationary, paidByStat, techOrders, labTests, from, to, months, baseSalary, labBonusPer, shareFor]);
+  }, [me, treatments, statEarnRows, techOrders, labTests, from, to, months, baseSalary, labBonusPer, shareFor]);
 
   if (!me) {
     return (
@@ -300,37 +299,31 @@ export function DoctorIncome() {
       />
 
       {/* 2) Statsionar davolash — shifokor o'zini biriktirib davolaydi */}
-      <PeriodTable<StationaryTreatment>
+      <PeriodTable<StationaryEarningRow & { role?: string }>
         icon={<BedDouble size={16} className="si-h-ic" />}
         title="Statsionar davolash"
         colSpan={6}
         emptyText="Bu davrda olib borilgan statsionar bemor yo'q"
         head={<tr><th>Bemor</th><th>Bo'lim</th><th className="admin-cell-right">Kun</th><th className="admin-cell-right">Jami</th><th className="admin-cell-right">Ulush %</th><th className="admin-cell-right">Ulush</th></tr>}
         compute={({ from, to }) => {
-          const stat = stationaryDoctorEarningsPaid(stationary, from, to, me.id, me.fullName, paidByStat);
+          const stat = attributeStationaryEarnings(statEarnRows, from, to, me.id, me.fullName);
           const rows = stat.records;
           const sumShare = stat.total;
-          const sumTotal = rows.reduce((s, r) => s + computeStationary(r).total, 0);
+          const sumTotal = rows.reduce((s, r) => s + r.total, 0);
           const sumPaid = rows.reduce((s, r) => s + (r.paid || 0), 0);
-          rows.sort((a, b) => ((b.dischargeDate || b.admitDate) || '').localeCompare((a.dischargeDate || a.admitDate) || ''));
           return { rows, summary: `${rows.length} ta · daromad ${som(sumTotal)} · to'langan ${som(sumPaid)} · sizga ${som(sumShare)}` };
         }}
-        renderRow={(r: StationaryTreatment & { paid?: number; earnedAttending?: number; earnedReferrer?: number }) => {
-          const c = computeStationary(r);
-          const paid = r.paid ?? 0;
-          const earned = (r.earnedAttending ?? 0) + (r.earnedReferrer ?? 0);
-          const role = (r.earnedAttending ?? 0) > 0 && (r.earnedReferrer ?? 0) > 0
-            ? 'Olib bor. + Yo\'nalt.'
-            : (r.earnedAttending ?? 0) > 0 ? 'Olib boruvchi'
-            : (r.earnedReferrer ?? 0) > 0 ? 'Yo\'naltirgan' : '—';
-          const paidRatio = c.total > 0 ? Math.round(100 * paid / c.total) : 0;
+        renderRow={(r: StationaryEarningRow & { role?: string }) => {
+          const paidRatio = r.paidRatio ?? 0;
+          const earned = (r.role === 'referrer' ? r.earnedReferrer : r.role === 'both' ? r.earned : r.earnedAttending);
+          const roleLabel = r.role === 'both' ? 'Olib bor. + Yo\'nalt.' : r.role === 'referrer' ? 'Yo\'naltirgan' : 'Olib boruvchi';
           return (
             <tr key={r.id}>
-              <td><strong>{r.patientName}</strong><div style={{ fontSize: 11, color: '#64748b' }}>{role}</div></td>
+              <td><strong>{r.patientName}</strong><div style={{ fontSize: 11, color: '#64748b' }}>{roleLabel}</div></td>
               <td className="admin-cell-muted">{r.department || '—'}</td>
               <td className="admin-cell-right">{r.days} kun</td>
-              <td className="admin-cell-right">{som(c.total)}<div style={{ fontSize: 11, color: paidRatio >= 100 ? '#047857' : '#b91c1c' }}>to'langan {som(paid)} ({paidRatio}%)</div></td>
-              <td className="admin-cell-right">{r.doctorSharePercent}%</td>
+              <td className="admin-cell-right">{som(r.total)}<div style={{ fontSize: 11, color: paidRatio >= 100 ? '#047857' : '#b91c1c' }}>to'langan {som(r.paid)} ({paidRatio}%)</div></td>
+              <td className="admin-cell-right">{r.doctorSharePercent}%<div style={{ fontSize: 10, color: '#64748b' }}>yo'nalt. {som(r.referrerAmount)}</div></td>
               <td className="admin-cell-right"><strong style={{ color: '#047857' }}>{som(earned)}</strong></td>
             </tr>
           );
