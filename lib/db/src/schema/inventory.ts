@@ -108,6 +108,8 @@ export const nurseJobsTable = pgTable(
     amount: integer("amount").notNull().default(0),    // hamshiraga tegadigan summa = servicePrice*share/100
     patientId: text("patient_id"),                     // statsionar bemor (ixtiyoriy)
     patientName: text("patient_name"),                 // bemor ismi (ixtiyoriy)
+    stationaryId: text("stationary_id"),               // statsionar davolash (bog'lanadi)
+    assignmentId: text("assignment_id"),               // nurse_assignments.id (bog'langan topshiriq)
     date: text("date").notNull(),                      // YYYY-MM-DD
     note: text("note"),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
@@ -115,6 +117,37 @@ export const nurseJobsTable = pgTable(
   (t) => ({
     byEmployee: index("nurse_jobs_employee_idx").on(t.employeeId),
     byDate: index("nurse_jobs_date_idx").on(t.date),
+    byStationary: index("nurse_jobs_stationary_idx").on(t.stationaryId),
+    byAssignment: index("nurse_jobs_assignment_idx").on(t.assignmentId),
+  }),
+);
+
+
+// Statsionar davolashda kunlik hamshira topshiriqlari — shifokor rejalashtiradi, hamshira bajaradi.
+// Har yozuv bitta kun × bitta xizmat × bitta tayinlangan hamshira (ixtiyoriy).
+export const nurseAssignmentsTable = pgTable(
+  "nurse_assignments",
+  {
+    id: text("id").primaryKey(),
+    stationaryId: text("stationary_id").notNull(),      // stationary_treatments.id
+    serviceId: text("service_id"),                      // nurse_services.id (null = custom)
+    serviceName: text("service_name").notNull(),
+    servicePrice: integer("service_price").notNull().default(0),
+    nurseShare: integer("nurse_share").notNull().default(60),
+    date: text("date").notNull(),                       // YYYY-MM-DD
+    assignedNurseId: text("assigned_nurse_id"),         // null = har qaysi hamshira
+    status: text("status").notNull().default("kutilmoqda"), // kutilmoqda | bajarildi | bekor
+    completedByNurseId: text("completed_by_nurse_id"),
+    completedAt: bigint("completed_at", { mode: "number" }),
+    nurseJobId: text("nurse_job_id"),                   // bog'langan nurse_job (bajargandan keyin)
+    note: text("note"),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+  },
+  (t) => ({
+    byStationary: index("na_stationary_idx").on(t.stationaryId),
+    byDate: index("na_date_idx").on(t.date),
+    byStatus: index("na_status_idx").on(t.status),
+    byAssigned: index("na_assigned_idx").on(t.assignedNurseId),
   }),
 );
 
@@ -124,3 +157,4 @@ export type TechWork = typeof techWorksTable.$inferSelect;
 export type Attendance = typeof attendanceTable.$inferSelect;
 export type NurseService = typeof nurseServicesTable.$inferSelect;
 export type NurseJob = typeof nurseJobsTable.$inferSelect;
+export type NurseAssignment = typeof nurseAssignmentsTable.$inferSelect;

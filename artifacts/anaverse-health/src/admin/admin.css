@@ -6464,3 +6464,19 @@ label,
 .cash-nurse-item .cn-svc { font-weight: 600; color: #0f172a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cash-nurse-item .cn-date { color: #64748b; }
 .cash-nurse-item .cn-pt { color: #334155; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Statsionar: kunlik hamshira xizmatlari rejasi */
+.stat-nurse-plan {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid #e5d4ff;
+  border-radius: 10px;
+  background: linear-gradient(0deg, #faf5ff, #fff);
+}
+.stat-na-form, .stat-na-bulk { align-items: flex-end; }
+.stat-na-table-wrap { margin-top: 8px; overflow-x: auto; }
+.stat-na-table th, .stat-na-table td { font-size: 12px; padding: 6px 8px; }
+
+/* Hamshira topshiriqlari karti */
+.nw-tasks-card { border-color: #f5d0fe; }
+.nw-tasks-card .tj-table-head { padding: 10px 14px; gap: 10px; }

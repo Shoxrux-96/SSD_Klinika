@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { nurseServicesTable, nurseJobsTable } from "@workspace/db";
+import { nurseServicesTable, nurseJobsTable, nurseAssignmentsTable } from "@workspace/db";
 import { crudRouter } from "../lib/crud";
 
 const router: IRouter = Router();
@@ -20,6 +20,15 @@ router.use(crudRouter({
   idColumn: nurseJobsTable.id,
   defaults: () => ({ createdAt: Date.now() }),
   orderBy: nurseJobsTable.createdAt,
+}));
+
+// --- Hamshira topshiriqlari — shifokor statsionarda kunlik ish sifatida belgilaydi.
+router.use(crudRouter({
+  path: "/nurse-assignments",
+  table: nurseAssignmentsTable,
+  idColumn: nurseAssignmentsTable.id,
+  defaults: () => ({ createdAt: Date.now() }),
+  orderBy: nurseAssignmentsTable.createdAt,
 }));
 
 export default router;

@@ -23,6 +23,8 @@ export type NurseJob = {
   amount: number;        // hamshiraga tegadigan summa (servicePrice*share/100)
   patientId: string | null;
   patientName: string;
+  stationaryId: string | null;
+  assignmentId: string | null;
   date: string; // YYYY-MM-DD
   note: string;
   createdAt: number;
@@ -112,6 +114,8 @@ function jobFromApi(r: any): NurseJob {
     amount: Number(r.amount) || 0,
     patientId: r.patientId ?? null,
     patientName: r.patientName ?? '',
+    stationaryId: r.stationaryId ?? r.stationary_id ?? null,
+    assignmentId: r.assignmentId ?? r.assignment_id ?? null,
     date: r.date,
     note: r.note ?? '',
     createdAt: Number(r.createdAt) || Date.now(),

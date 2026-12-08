@@ -9,6 +9,10 @@ import {
   addStationary, computeStationary, daysBetween, removeStationary, updateStationary,
   useStationary, useStationaryDailyFee, setStationaryDailyFee, type StationaryTreatment,
 } from '../stationaryStore';
+import { useNurseServices } from '../nurseStore';
+import {
+  useNurseAssignments, addNurseAssignment, removeNurseAssignment,
+} from '../nurseAssignmentsStore';
 
 function som(n: number): string {
   return new Intl.NumberFormat('uz-UZ').format(Math.round(n || 0)) + " so'm";
@@ -48,6 +52,13 @@ const emptyForm = (): FormState => ({
 
 export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoctor?: string; readOnly?: boolean } = {}) {
   const { user } = useAuth();
+  const nurseServices = useNurseServices();
+  const assignments = useNurseAssignments();
+  const [naSvcId, setNaSvcId] = useState<string>('');
+  const [naDate, setNaDate] = useState<string>(todayIso());
+  const [naNurseId, setNaNurseId] = useState<string>('');
+  const [naBulkFrom, setNaBulkFrom] = useState<string>('');
+  const [naBulkTo, setNaBulkTo] = useState<string>('');
   const isAdmin = user?.role === 'admin';
   const rows = useStationary();
   // Yagona kunlik to'lov — admin belgilaydi, barcha bemorlarga bir xil qo'llanadi.
@@ -490,6 +501,146 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                   <div><small>Yo'naltirganga (bir marta)</small><strong>{som(calc.referrerPay)}</strong></div>
                   <div className="stat-calc-net"><small>Shifokorga qoladi</small><strong>{som(calc.doctorNet)}</strong></div>
                   <div><small>Korxonaga qoladi</small><strong>{som(calc.total - calc.doctorShareGross)}</strong></div>
+                </div>
+              )}
+
+              {modal.id && (
+                <div className="stat-nurse-plan">
+                  <div className="stat-pricing-head">
+                    <span>Kunlik hamshira xizmatlari</span>
+                    <small>shifokor rejalashtiradi, hamshira bajaradi</small>
+                  </div>
+                  <div className="appt-modal-row stat-na-form">
+                    <label className="tw-label">
+                      <span>Xizmat</span>
+                      <select value={naSvcId} onChange={(e) => setNaSvcId(e.target.value)}>
+                        <option value="">— tanlang —</option>
+                        {nurseServices.filter((x) => x.active).map((x) => (
+                          <option key={x.id} value={x.id}>{x.name} — {som(x.price)} ({x.nurseShare}%)</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="tw-label" style={{ maxWidth: 170 }}>
+                      <span>Kun</span>
+                      <CalendarField value={naDate} onChange={setNaDate} />
+                    </label>
+                    <label className="tw-label">
+                      <span>Hamshira (ixtiyoriy)</span>
+                      <select value={naNurseId} onChange={(e) => setNaNurseId(e.target.value)}>
+                        <option value="">Har qaysi hamshira</option>
+                        {employees.filter((e) => !e.archived && e.role === 'hamshira').map((e) => (
+                          <option key={e.id} value={e.id}>{e.fullName}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <button type="button" className="admin-btn admin-btn-primary" disabled={!naSvcId || !naDate}
+                      onClick={async () => {
+                        const svc = nurseServices.find((x) => x.id === naSvcId);
+                        if (!svc || !modal.id) return;
+                        await addNurseAssignment({
+                          stationaryId: modal.id,
+                          serviceId: svc.id,
+                          serviceName: svc.name,
+                          servicePrice: svc.price,
+                          nurseShare: svc.nurseShare,
+                          date: naDate,
+                          assignedNurseId: naNurseId || null,
+                          note: '',
+                        });
+                        setNaSvcId('');
+                      }}>
+                      <Plus size={14} /> Qo'shish
+                    </button>
+                  </div>
+                  <div className="appt-modal-row stat-na-bulk">
+                    <small style={{ color: '#64748b' }}>Yoki ko'p kunga: dan–gacha oralig'ini belgilab tanlangan xizmatni har bir kunga qo'shish</small>
+                    <label className="tw-label" style={{ maxWidth: 150 }}>
+                      <span>Dan</span>
+                      <CalendarField value={naBulkFrom} onChange={setNaBulkFrom} />
+                    </label>
+                    <label className="tw-label" style={{ maxWidth: 150 }}>
+                      <span>Gacha</span>
+                      <CalendarField value={naBulkTo} onChange={setNaBulkTo} />
+                    </label>
+                    <button type="button" className="admin-btn" disabled={!naSvcId || !naBulkFrom || !naBulkTo}
+                      onClick={async () => {
+                        const svc = nurseServices.find((x) => x.id === naSvcId);
+                        if (!svc || !modal.id || !naBulkFrom || !naBulkTo) return;
+                        const d1 = new Date(naBulkFrom); const d2 = new Date(naBulkTo);
+                        if (isNaN(d1.getTime()) || isNaN(d2.getTime()) || d2 < d1) return;
+                        for (let d = new Date(d1); d <= d2; d.setDate(d.getDate() + 1)) {
+                          const iso = d.toISOString().slice(0, 10);
+                          await addNurseAssignment({
+                            stationaryId: modal.id,
+                            serviceId: svc.id,
+                            serviceName: svc.name,
+                            servicePrice: svc.price,
+                            nurseShare: svc.nurseShare,
+                            date: iso,
+                            assignedNurseId: naNurseId || null,
+                            note: '',
+                          });
+                        }
+                        setNaBulkFrom(''); setNaBulkTo('');
+                      }}>
+                      <Plus size={14} /> Har kunga
+                    </button>
+                  </div>
+                  {(() => {
+                    const rows = assignments.filter((a) => a.stationaryId === modal.id).sort((a, b) => a.date.localeCompare(b.date));
+                    if (rows.length === 0) return <div style={{ color: '#64748b', fontSize: 12, padding: 6 }}>Hali topshiriq yo'q.</div>;
+                    const sumSvc = rows.reduce((x, r) => x + r.servicePrice, 0);
+                    const sumNurse = rows.reduce((x, r) => x + Math.round(r.servicePrice * r.nurseShare / 100), 0);
+                    const sumClinic = sumSvc - sumNurse;
+                    const done = rows.filter((r) => r.status === 'bajarildi').length;
+                    return (
+                      <>
+                        <div className="stat-na-table-wrap">
+                          <table className="admin-table stat-na-table">
+                            <thead>
+                              <tr><th>Sana</th><th>Xizmat</th><th>Hamshira</th><th>Narx</th><th>Ulush %</th><th>Hamshiraga</th><th>Status</th><th></th></tr>
+                            </thead>
+                            <tbody>
+                              {rows.map((r) => {
+                                const nurse = employees.find((e) => e.id === r.assignedNurseId);
+                                const completer = employees.find((e) => e.id === r.completedByNurseId);
+                                const nurseAmt = Math.round(r.servicePrice * r.nurseShare / 100);
+                                return (
+                                  <tr key={r.id}>
+                                    <td>{r.date}</td>
+                                    <td>{r.serviceName}</td>
+                                    <td>{nurse?.fullName || <span style={{ color: '#64748b' }}>— har qaysi —</span>}</td>
+                                    <td className="admin-cell-right">{som(r.servicePrice)}</td>
+                                    <td className="admin-cell-right">{r.nurseShare}%</td>
+                                    <td className="admin-cell-right" style={{ color: '#047857' }}>{som(nurseAmt)}</td>
+                                    <td>
+                                      {r.status === 'bajarildi'
+                                        ? <span className="admin-chip chip-ok">bajarildi{completer ? ` · ${completer.fullName}` : ''}</span>
+                                        : <span className="admin-chip chip-wait">kutilmoqda</span>}
+                                    </td>
+                                    <td>
+                                      {r.status !== 'bajarildi' && (
+                                        <button className="admin-icon-btn sm" onClick={() => removeNurseAssignment(r.id)} aria-label="O'chirish"><Trash2 size={13} /></button>
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                            <tfoot>
+                              <tr>
+                                <td colSpan={3}><strong>Jami ({rows.length} ta · {done} bajarildi)</strong></td>
+                                <td className="admin-cell-right"><strong>{som(sumSvc)}</strong></td>
+                                <td />
+                                <td className="admin-cell-right" style={{ color: '#047857' }}><strong>{som(sumNurse)}</strong></td>
+                                <td className="admin-cell-right" style={{ color: '#1d4ed8' }} colSpan={2}><strong>klinikaga {som(sumClinic)}</strong></td>
+                              </tr>
+                            </tfoot>
+                          </table>
+                        </div>
+                      </>
+                    );
+                  })()}
                 </div>
               )}
 

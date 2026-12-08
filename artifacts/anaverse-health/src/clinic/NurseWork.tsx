@@ -6,6 +6,9 @@ import { usePatients } from '../admin/store';
 import {
   useNurseServices, useNurseJobs, addNurseJob, updateNurseJob, removeNurseJob, type NurseJob,
 } from '../admin/nurseStore';
+import { useNurseAssignments, updateNurseAssignment } from '../admin/nurseAssignmentsStore';
+import { useStationary } from '../admin/stationaryStore';
+import { CheckCircle2 } from 'lucide-react';
 
 function som(n: number): string {
   return new Intl.NumberFormat('uz-UZ').format(Math.round(n || 0)) + " so'm";
@@ -37,6 +40,53 @@ export function NurseWork() {
   const services = useNurseServices();
   const allJobs = useNurseJobs();
   const patients = usePatients();
+  const assignments = useNurseAssignments();
+  const stationary = useStationary();
+  const [taskFilter, setTaskFilter] = useState<'today' | 'pending' | 'all'>('today');
+
+  const myPending = useMemo(() => {
+    return assignments
+      .filter((a) => a.status !== 'bajarildi' && (!a.assignedNurseId || a.assignedNurseId === empId))
+      .filter((a) => {
+        if (taskFilter === 'today') return a.date === todayIso();
+        if (taskFilter === 'pending') return true;
+        return true;
+      })
+      .sort((a, b) => a.date.localeCompare(b.date));
+  }, [assignments, empId, taskFilter]);
+
+  async function completeAssignment(a: typeof assignments[number]) {
+    if (!empId) return;
+    try {
+      const nurseAmt = Math.round(a.servicePrice * a.nurseShare / 100);
+      const station = stationary.find((s) => s.id === a.stationaryId);
+      // 1) nurse_job yaratamiz (daromadni yozib qo'yamiz)
+      const row = await addNurseJob({
+        employeeId: empId,
+        serviceId: a.serviceId,
+        serviceName: a.serviceName,
+        servicePrice: a.servicePrice,
+        nurseShare: a.nurseShare,
+        amount: nurseAmt,
+        patientId: station?.patientId ?? null,
+        patientName: station?.patientName ?? '',
+        stationaryId: a.stationaryId,
+        assignmentId: a.id,
+        date: a.date,
+        note: '',
+      } as any);
+      // 2) topshiriqni bajarildi deb belgilaymiz (nurse_job id bilan bog'laymiz — ikki marta kirim bo'lmasligi uchun)
+      await updateNurseAssignment(a.id, {
+        status: 'bajarildi',
+        completedByNurseId: empId,
+        completedAt: Date.now(),
+        nurseJobId: (row as any)?.id ?? null,
+      });
+    } catch (e) {
+      console.error(e);
+      alert("Xatolik yuz berdi. Qayta urinib ko'ring.");
+    }
+  }
 
   const activeServices = useMemo(() => services.filter((s) => s.active), [services]);
   const myJobs = useMemo(
@@ -167,6 +217,56 @@ export function NurseWork() {
           <span className="rep-kpi-sub">oylik maosh ustiga qo'shiladi</span>
         </div>
       </div>
+
+      <section className="admin-card nw-tasks-card">
+        <div className="tj-table-head">
+          <strong>Topshiriqlar — shifokor rejalashtirgan kunlik ishlar</strong>
+          <div className="patients-tabs" style={{ marginLeft: 'auto' }}>
+            <button className={taskFilter === 'today' ? 'active' : ''} onClick={() => setTaskFilter('today')}>Bugun</button>
+            <button className={taskFilter === 'pending' ? 'active' : ''} onClick={() => setTaskFilter('pending')}>Barcha kutilayotganlar</button>
+          </div>
+        </div>
+        {myPending.length === 0 ? (
+          <div style={{ padding: 16, color: '#64748b' }}>Topshiriq yo'q — bugun bemalol.</div>
+        ) : (
+          <div className="admin-table-wrap">
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  <th>Sana</th>
+                  <th>Bemor</th>
+                  <th>Xizmat</th>
+                  <th className="admin-cell-right">Narx</th>
+                  <th className="admin-cell-right">Ulush</th>
+                  <th className="admin-cell-right">Sizga</th>
+                  <th className="admin-cell-right">Amal</th>
+                </tr>
+              </thead>
+              <tbody>
+                {myPending.map((a) => {
+                  const st = stationary.find((x) => x.id === a.stationaryId);
+                  const nurseAmt = Math.round(a.servicePrice * a.nurseShare / 100);
+                  return (
+                    <tr key={a.id}>
+                      <td>{a.date}</td>
+                      <td>{st?.patientName || '—'}</td>
+                      <td><Syringe size={13} className="nw-row-ic" /> {a.serviceName}</td>
+                      <td className="admin-cell-right">{som(a.servicePrice)}</td>
+                      <td className="admin-cell-right">{a.nurseShare}%</td>
+                      <td className="admin-cell-right" style={{ color: '#047857' }}><strong>{som(nurseAmt)}</strong></td>
+                      <td className="admin-cell-right">
+                        <button className="admin-btn admin-btn-primary" onClick={() => completeAssignment(a)}>
+                          <CheckCircle2 size={14} /> Bajardim
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
 
       <section className="admin-card">
         <div className="tr-toolbar" style={{ padding: 14, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>

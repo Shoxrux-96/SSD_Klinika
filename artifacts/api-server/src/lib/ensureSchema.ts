@@ -10,6 +10,29 @@ const STEPS: string[] = [
   `ALTER TABLE nurse_services ADD COLUMN IF NOT EXISTS nurse_share INTEGER NOT NULL DEFAULT 60`,
   `ALTER TABLE nurse_jobs     ADD COLUMN IF NOT EXISTS service_price INTEGER NOT NULL DEFAULT 0`,
   `ALTER TABLE nurse_jobs     ADD COLUMN IF NOT EXISTS nurse_share   INTEGER NOT NULL DEFAULT 60`,
+  // Yangi: hamshira topshiriqlari (statsionar kunlik rejalashtirish)
+  `ALTER TABLE nurse_jobs     ADD COLUMN IF NOT EXISTS stationary_id TEXT`,
+  `ALTER TABLE nurse_jobs     ADD COLUMN IF NOT EXISTS assignment_id TEXT`,
+  `CREATE TABLE IF NOT EXISTS nurse_assignments (
+     id TEXT PRIMARY KEY,
+     stationary_id TEXT NOT NULL,
+     service_id TEXT,
+     service_name TEXT NOT NULL,
+     service_price INTEGER NOT NULL DEFAULT 0,
+     nurse_share INTEGER NOT NULL DEFAULT 60,
+     date TEXT NOT NULL,
+     assigned_nurse_id TEXT,
+     status TEXT NOT NULL DEFAULT 'kutilmoqda',
+     completed_by_nurse_id TEXT,
+     completed_at BIGINT,
+     nurse_job_id TEXT,
+     note TEXT,
+     created_at BIGINT NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS na_stationary_idx ON nurse_assignments (stationary_id)`,
+  `CREATE INDEX IF NOT EXISTS na_date_idx       ON nurse_assignments (date)`,
+  `CREATE INDEX IF NOT EXISTS na_status_idx     ON nurse_assignments (status)`,
+  `CREATE INDEX IF NOT EXISTS na_assigned_idx   ON nurse_assignments (assigned_nurse_id)`,
 ];
 
 export async function ensureSchema(): Promise<void> {
