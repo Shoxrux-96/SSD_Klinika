@@ -499,10 +499,7 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                 </div>
               </div>
 
-              <label className="tw-label">
-                <span>Izoh (ixtiyoriy)</span>
-                <input type="text" value={modal.note} onChange={(e) => setModal({ ...modal, note: e.target.value })} />
-              </label>
+              
 
               {calc && (
                 <div className="stat-calc">
