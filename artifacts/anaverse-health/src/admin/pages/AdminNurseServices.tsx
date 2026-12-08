@@ -2,7 +2,7 @@ import { Fragment, useMemo, useState } from 'react';
 import { Edit, Plus, Save, Syringe, Trash2, X, Users, Search, ClipboardList } from 'lucide-react';
 import { CalendarField } from '../../components/ui/CalendarField';
 import { useAuth } from '../../auth/AuthContext';
-import { useEmployees } from '../store';
+import { useEmployees, usePatients } from '../store';
 import {
   useNurseServices, addNurseService, updateNurseService, removeNurseService, type NurseService,
   useNurseJobs, removeNurseJob, type NurseJob,
@@ -37,6 +37,9 @@ export function AdminNurseServices() {
     [employees],
   );
   const empById = useMemo(() => new Map(employees.map((e) => [e.id, e])), [employees]);
+  const patients = usePatients();
+  const patientNameById = useMemo(() => new Map(patients.map((pt) => [pt.id, pt.fullName])), [patients]);
+  const patientNameOf = (j: { patientName?: string | null; patientId?: string | null }) => (j.patientName && j.patientName.trim()) || (j.patientId ? patientNameById.get(j.patientId) : '') || '';
 
   const [tab, setTab] = useState<Tab>(canEdit ? 'catalog' : 'jobs');
 
@@ -77,7 +80,7 @@ export function AdminNurseServices() {
     return list.map((n) => {
       const own = jobs
         .filter((j) => j.employeeId === n.id && inPeriod(j.date))
-        .filter((j) => !needle || n.fullName.toLowerCase().includes(needle) || j.serviceName.toLowerCase().includes(needle) || (j.patientName || '').toLowerCase().includes(needle))
+        .filter((j) => !needle || n.fullName.toLowerCase().includes(needle) || j.serviceName.toLowerCase().includes(needle) || patientNameOf(j).toLowerCase().includes(needle))
         .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
       return { nurse: n, jobs: own, count: own.length, total: own.reduce((s, j) => s + j.amount, 0) };
     }).sort((a, b) => b.total - a.total || a.nurse.fullName.localeCompare(b.nurse.fullName));
@@ -236,7 +239,7 @@ export function AdminNurseServices() {
                       {g.jobs.map((j) => (
                         <tr key={j.id} className="tj-sub-row">
                           <td className="tj-sub-name">{j.serviceName}{j.note && <small className="admin-cell-muted"> — {j.note}</small>}</td>
-                          <td className="admin-cell-muted">{j.patientName || '—'}</td>
+                          <td className="admin-cell-muted">{patientNameOf(j) || '—'}</td>
                           <td className="admin-cell-muted">{j.date}</td>
                           <td className="admin-cell-right">{som(j.servicePrice || 0)}</td>
                           <td className="admin-cell-right">{j.nurseShare}%</td>

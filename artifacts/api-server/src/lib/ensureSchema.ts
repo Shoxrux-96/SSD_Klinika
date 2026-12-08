@@ -43,6 +43,14 @@ const STEPS: string[] = [
     WHERE na.stationary_id = st.id
       AND COALESCE(NULLIF(na.patient_name, ''), NULL) IS NULL
       AND COALESCE(NULLIF(st.patient_name, ''), NULL) IS NOT NULL`,
+  // Eski nurse_jobs yozuvlariga bemor ismini statsionardan to'ldiramiz (idempotent).
+  `UPDATE nurse_jobs nj
+     SET patient_name = st.patient_name,
+         patient_id   = COALESCE(nj.patient_id, st.patient_id)
+     FROM stationary_treatments st
+    WHERE nj.stationary_id = st.id
+      AND COALESCE(NULLIF(nj.patient_name, ''), NULL) IS NULL
+      AND COALESCE(NULLIF(st.patient_name, ''), NULL) IS NOT NULL`,
 ];
 
 export async function ensureSchema(): Promise<void> {
