@@ -680,64 +680,87 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                               <tr><th>Sana</th><th>Xizmat</th><th>Mahal</th><th>Izoh (dori · qo'llanish)</th><th>Hamshira</th><th className="admin-cell-right">Narx</th><th className="admin-cell-right">Ulush %</th><th className="admin-cell-right">Hamshiraga</th><th>Status</th><th></th></tr>
                             </thead>
                             <tbody>
-                              {rows.map((r) => {
-                                const nurse = employees.find((e) => e.id === r.assignedNurseId);
-                                const completer = employees.find((e) => e.id === r.completedByNurseId);
-                                const nurseAmt = Math.round(r.servicePrice * r.nurseShare / 100);
-                                const mahalMatch = (r.note || '').match(/^(\d+)\/(\d+)\s+mahal/);
-                                const mahalLabel = mahalMatch ? `${mahalMatch[1]}/${mahalMatch[2]}` : '—';
-                                const izohText = (r.note || '').replace(/^\d+\/\d+\s+mahal(\s+—\s+)?/, '').trim();
-                                return (
-                                  <tr key={r.id}>
-                                    <td>{r.date}</td>
-                                    <td>{r.serviceName}</td>
-                                    <td><span className="admin-chip chip-info">{mahalLabel}</span></td>
-                                    <td style={{ maxWidth: 260, fontSize: 12, color: '#4c1d95' }}>{izohText ? <>💊 {izohText}</> : <span style={{ color: '#94a3b8' }}>—</span>}</td>
-                                    <td>{nurse?.fullName || <span style={{ color: '#64748b' }}>— har qaysi —</span>}</td>
-                                    <td className="admin-cell-right">{som(r.servicePrice)}</td>
-                                    <td className="admin-cell-right">{r.nurseShare}%</td>
-                                    <td className="admin-cell-right" style={{ color: '#047857' }}>{som(nurseAmt)}</td>
-                                    <td>
-                                      {r.status === 'bajarildi'
-                                        ? <span className="admin-chip chip-ok">bajarildi{completer ? ` · ${completer.fullName}` : ''}</span>
-                                        : <span className="admin-chip chip-wait">kutilmoqda</span>}
-                                    </td>
-                                    <td>
-                                      {canEditPlan && r.status !== 'bajarildi' && (
-                                        <button className="admin-icon-btn sm" onClick={() => removeNurseAssignment(r.id)} aria-label="O'chirish"><Trash2 size={13} /></button>
-                                      )}
-                                      {canCompletePlan && r.status !== 'bajarildi' && (!r.assignedNurseId || r.assignedNurseId === user?.id) && (
-                                        <button className="admin-btn admin-btn-primary" style={{ padding: '4px 8px', fontSize: 11 }} onClick={async () => {
-                                          if (!user?.id) return;
-                                          const nurseAmt = Math.round(r.servicePrice * r.nurseShare / 100);
-                                          try {
-                                            const row: any = await addNurseJob({
-                                              employeeId: user.id,
-                                              serviceId: r.serviceId,
-                                              serviceName: r.serviceName,
-                                              servicePrice: r.servicePrice,
-                                              nurseShare: r.nurseShare,
-                                              amount: nurseAmt,
-                                              patientId: null,
-                                              patientName: modal.patientName || '',
-                                              stationaryId: r.stationaryId,
-                                              assignmentId: r.id,
-                                              date: r.date,
-                                              note: '',
-                                            } as any);
-                                            await updateNurseAssignment(r.id, {
-                                              status: 'bajarildi',
-                                              completedByNurseId: user.id,
-                                              completedAt: Date.now(),
-                                              nurseJobId: row?.id ?? null,
-                                            });
-                                          } catch (e) { console.error(e); alert("Xatolik"); }
-                                        }}><CheckCircle2 size={13} /> Bajardim</button>
-                                      )}
-                                    </td>
-                                  </tr>
-                                );
-                              })}
+                              {(() => {
+                                // Qatorlarni (sana + xizmat) bo'yicha guruhlaymiz — har kun × xizmat uchun BITTA qator
+                                type Grp = { key: string; date: string; serviceName: string; serviceId: string | null; nurseShare: number; unitPrice: number; assignedNurseId: string | null; izoh: string; members: typeof rows };
+                                const groups = new Map<string, Grp>();
+                                for (const r of rows) {
+                                  const key = `${r.date}|${r.serviceName}`;
+                                  const izoh = (r.note || '').replace(/^\d+\/\d+\s+mahal(\s+—\s+)?/, '').trim();
+                                  const g = groups.get(key) || { key, date: r.date, serviceName: r.serviceName, serviceId: r.serviceId, nurseShare: r.nurseShare, unitPrice: r.servicePrice, assignedNurseId: r.assignedNurseId, izoh, members: [] as typeof rows };
+                                  g.members.push(r);
+                                  if (izoh && !g.izoh) g.izoh = izoh;
+                                  groups.set(key, g);
+                                }
+                                const groupArr = Array.from(groups.values()).sort((a, b) => a.date.localeCompare(b.date) || a.serviceName.localeCompare(b.serviceName));
+                                return groupArr.map((g) => {
+                                  const total = g.members.length;
+                                  const doneCnt = g.members.filter((x) => x.status === 'bajarildi').length;
+                                  const dailySum = total * g.unitPrice;
+                                  const dailyNurse = Math.round(dailySum * g.nurseShare / 100);
+                                  const nurse = employees.find((e) => e.id === g.assignedNurseId);
+                                  const nextPending = g.members.find((x) => x.status !== 'bajarildi' && (!x.assignedNurseId || x.assignedNurseId === user?.id));
+                                  const anyPending = g.members.some((x) => x.status !== 'bajarildi');
+                                  return (
+                                    <tr key={g.key}>
+                                      <td>{g.date}</td>
+                                      <td>{g.serviceName}</td>
+                                      <td><span className="admin-chip chip-info">{doneCnt}/{total}</span></td>
+                                      <td style={{ maxWidth: 280, fontSize: 12, color: '#4c1d95' }}>{g.izoh ? <>💊 {g.izoh}</> : <span style={{ color: '#94a3b8' }}>—</span>}</td>
+                                      <td>{nurse?.fullName || <span style={{ color: '#64748b' }}>— har qaysi —</span>}</td>
+                                      <td className="admin-cell-right">{som(g.unitPrice)} × {total}</td>
+                                      <td className="admin-cell-right">{g.nurseShare}%</td>
+                                      <td className="admin-cell-right" style={{ color: '#047857' }}>{som(dailyNurse)}<div style={{ fontSize: 10, color: '#64748b' }}>jami {som(dailySum)}</div></td>
+                                      <td>
+                                        {doneCnt === 0
+                                          ? <span className="admin-chip chip-wait">kutilmoqda</span>
+                                          : doneCnt === total
+                                            ? <span className="admin-chip chip-ok">bajarildi</span>
+                                            : <span className="admin-chip chip-info">{doneCnt}/{total} bajarildi</span>}
+                                      </td>
+                                      <td>
+                                        {canEditPlan && anyPending && (
+                                          <button className="admin-icon-btn sm" onClick={async () => {
+                                            // Guruhdagi barcha kutilayotganlarni o'chirish
+                                            for (const m of g.members.filter((x) => x.status !== 'bajarildi')) {
+                                              await removeNurseAssignment(m.id);
+                                            }
+                                          }} aria-label="O'chirish"><Trash2 size={13} /></button>
+                                        )}
+                                        {canCompletePlan && nextPending && (
+                                          <button className="admin-btn admin-btn-primary" style={{ padding: '4px 8px', fontSize: 11 }} onClick={async () => {
+                                            if (!user?.id) return;
+                                            const r = nextPending;
+                                            const nurseAmt = Math.round(r.servicePrice * r.nurseShare / 100);
+                                            try {
+                                              const row: any = await addNurseJob({
+                                                employeeId: user.id,
+                                                serviceId: r.serviceId,
+                                                serviceName: r.serviceName,
+                                                servicePrice: r.servicePrice,
+                                                nurseShare: r.nurseShare,
+                                                amount: nurseAmt,
+                                                patientId: null,
+                                                patientName: modal.patientName || '',
+                                                stationaryId: r.stationaryId,
+                                                assignmentId: r.id,
+                                                date: r.date,
+                                                note: '',
+                                              } as any);
+                                              await updateNurseAssignment(r.id, {
+                                                status: 'bajarildi',
+                                                completedByNurseId: user.id,
+                                                completedAt: Date.now(),
+                                                nurseJobId: row?.id ?? null,
+                                              });
+                                            } catch (e) { console.error(e); alert("Xatolik"); }
+                                          }}><CheckCircle2 size={13} /> Bajardim {total > 1 ? `(${doneCnt + 1}/${total})` : ''}</button>
+                                        )}
+                                      </td>
+                                    </tr>
+                                  );
+                                });
+                              })()}
                             </tbody>
                             <tfoot>
                               <tr>
