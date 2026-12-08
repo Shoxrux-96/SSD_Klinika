@@ -8,6 +8,7 @@ import {
 import { CalendarField } from '../../components/ui/CalendarField';
 import { usePatients, useServices, useEmployees, useAssignments, makeShareLookup } from '../store';
 import { useTreatments, treatmentTechAmount, treatmentPayable } from '../clinicalData';
+import { useStationary, computeStationary, statEffectiveDate } from '../stationaryStore';
 import { useTechProducts } from '../techStore';
 import { useTechWorks, markTechWorkPaid } from '../techWorksStore';
 import {
@@ -188,6 +189,7 @@ export function AdminCashier() {
   const employees = useEmployees().filter((e) => !e.archived);
   const medicals = employees.filter((e) => e.category === 'medical');
   const treatments = useTreatments();
+  const stationary = useStationary();
   const techProducts = useTechProducts();
   const techSaleByName = useMemo(() => new Map(techProducts.map((p) => [p.name, p.salePrice])), [techProducts]);
 
@@ -327,6 +329,29 @@ export function AdminCashier() {
       }
     }
 
+    // Statsionar davolashlar — avtomatik kassaga (kunlik × kun). To'lovlar s.id bo'yicha
+    // yopiladi. Tahrirlanganda (kun qo'shilsa) jami ortadi, allaqachon to'langan qism
+    // ayiriladi — faqat yangi qo'shilgan qism qarz bo'lib qoladi (ikki marta to'lov yo'q).
+    for (const st of stationary) {
+      if (!st.patientName) continue;
+      const total = computeStationary(st).total;
+      if (total <= 0) continue;
+      const paid = Math.min(total, paidByTreatment.get(st.id) ?? 0);
+      const debt = total - paid;
+      if (debt <= 0) continue;
+      const d = statEffectiveDate(st);
+      list.push({
+        id: st.id,
+        patient: st.patientName,
+        patientId: st.patientId ?? undefined,
+        doctor: st.doctorName,
+        date: d,
+        services: [`Statsionar — ${st.days} kun × ${new Intl.NumberFormat('uz-UZ').format(st.dailyPrice)} so'm`],
+        amount: total, paid, debt,
+        overdue: d < todayStr,
+      });
+    }
+
     list.sort((a, b) => (a.overdue === b.overdue ? b.debt - a.debt : a.overdue ? -1 : 1));
     const total = list.reduce((s, x) => s + x.debt, 0);
 
@@ -345,7 +370,7 @@ export function AdminCashier() {
     for (const agg of byPatient.values()) if (agg.paid > 0) partialCount++;
 
     return { list, count: list.length, total, debtorCount, partialCount };
-  }, [payments, treatments, todayStr, techSaleByName]);
+  }, [payments, treatments, stationary, todayStr, techSaleByName]);
 
   const [debtDoctorFilter, setDebtDoctorFilter] = useState<string>('all');
 
@@ -993,6 +1018,7 @@ function ReceiptModal({
   const patient = patients.find((x) => x.id === payment.patientId);
   // To'lovga bog'langan davolashning texnik qismi (chekda ko'rsatish uchun)
   const treatments = useTreatments();
+  const stationary = useStationary();
   const techProducts = useTechProducts();
   const techSale = useMemo(() => new Map(techProducts.map((p) => [p.name, p.salePrice])), [techProducts]);
   const tr = payment.treatmentId ? treatments.find((t) => t.id === payment.treatmentId) : undefined;
