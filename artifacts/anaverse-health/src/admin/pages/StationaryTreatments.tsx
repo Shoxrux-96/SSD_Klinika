@@ -641,7 +641,29 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                                   );
                                 })}
                               </span>
-                              <span className="stat-na-count">{g.dates.size} kun · {(() => { const n = Array.from(g.dates.values()).reduce((x, v) => x + v.total, 0); const total = n * g.unitPrice; const nurse = Math.round(total * g.share / 100); return (<>{n} mahal · <strong>{som(g.unitPrice)} × {n}</strong> = <strong style={{ color: '#0f172a' }}>{som(total)}</strong> <span style={{ color: '#047857' }}>(hamshiraga {som(nurse)})</span></>); })()}</span>
+                              <span className="stat-na-count">{(() => {
+                                const dayCount = g.dates.size;
+                                const totalMahal = Array.from(g.dates.values()).reduce((x, v) => x + v.total, 0);
+                                const perDayCounts = Array.from(g.dates.values()).map((v) => v.total);
+                                const avgPerDay = dayCount > 0 ? (totalMahal / dayCount) : 0;
+                                const uniform = perDayCounts.every((n) => n === perDayCounts[0]);
+                                const perDay = uniform ? perDayCounts[0] : avgPerDay;
+                                const dailySum = Math.round(perDay) * g.unitPrice;
+                                const total = totalMahal * g.unitPrice;
+                                const nurse = Math.round(total * g.share / 100);
+                                const clinic = total - nurse;
+                                return (
+                                  <>
+                                    <strong>{dayCount} kun × {uniform ? perDayCounts[0] : `~${avgPerDay.toFixed(1)}`} mahal</strong> = <strong>{totalMahal} ish</strong>
+                                    <span className="stat-na-break">
+                                      <span>kuniga: <strong>{som(dailySum)}</strong></span>
+                                      <span>jami ({totalMahal} × {som(g.unitPrice)}): <strong style={{ color: '#0f172a' }}>{som(total)}</strong></span>
+                                      <span style={{ color: '#047857' }}>hamshiraga: <strong>{som(nurse)}</strong></span>
+                                      <span style={{ color: '#1d4ed8' }}>klinikaga: <strong>{som(clinic)}</strong></span>
+                                    </span>
+                                  </>
+                                );
+                              })()}</span>
                               {g.notes.size > 0 && (
                                 <div className="stat-na-notes">
                                   {Array.from(g.notes).map((n, i) => (
