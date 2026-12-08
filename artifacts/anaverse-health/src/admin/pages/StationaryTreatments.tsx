@@ -64,6 +64,7 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
   const [naBulkFrom, setNaBulkFrom] = useState<string>('');
   const [naBulkTo, setNaBulkTo] = useState<string>('');
   const [naTimesPerDay, setNaTimesPerDay] = useState<string>('1');
+  const [naNote, setNaNote] = useState<string>('');
   const isAdmin = user?.role === 'admin';
   const rows = useStationary();
   // Yagona kunlik to'lov — admin belgilaydi, barcha bemorlarga bir xil qo'llanadi.
@@ -550,6 +551,10 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                           ))}
                         </select>
                       </label>
+                      <label className="tw-label" style={{ flex: '2 1 100%' }}>
+                        <span>Izoh — dori va qo'llanish tartibi <small style={{ color: '#64748b' }}>(ixtiyoriy)</small></span>
+                        <input type="text" value={naNote} onChange={(e) => setNaNote(e.target.value)} placeholder="Masalan: Ketorol 1 ml mushak ichiga, Furosemid 40 mg og'iz orqali, ovqatdan keyin..." />
+                      </label>
                       <button type="button" className="admin-btn admin-btn-primary" disabled={!naSvcId || !(naBulkFrom || naDate)}
                         onClick={async () => {
                           const svc = nurseServices.find((x) => x.id === naSvcId);
@@ -562,6 +567,8 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                           for (let d = new Date(d1); d <= d2; d.setDate(d.getDate() + 1)) {
                             const iso = d.toISOString().slice(0, 10);
                             for (let k = 0; k < times; k += 1) {
+                              const mahal = times > 1 ? `${k + 1}/${times} mahal` : '';
+                              const noteText = [mahal, naNote.trim()].filter(Boolean).join(' — ');
                               await addNurseAssignment({
                                 stationaryId: modal.id,
                                 serviceId: svc.id,
@@ -570,11 +577,11 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                                 nurseShare: svc.nurseShare,
                                 date: iso,
                                 assignedNurseId: naNurseId || null,
-                                note: times > 1 ? `${k + 1}/${times} mahal` : '',
+                                note: noteText,
                               });
                             }
                           }
-                          setNaSvcId(''); setNaBulkFrom(''); setNaBulkTo(''); setNaDate(todayIso()); setNaTimesPerDay('1');
+                          setNaSvcId(''); setNaBulkFrom(''); setNaBulkTo(''); setNaDate(todayIso()); setNaTimesPerDay('1'); setNaNote('');
                         }}>
                         <Plus size={14} /> Qo'shish
                       </button>
@@ -588,14 +595,17 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                     const sumClinic = sumSvc - sumNurse;
                     const done = rows.filter((r) => r.status === 'bajarildi').length;
                     // Xizmat bo'yicha guruhlab rejalashtirilgan sanalarni ko'rsatamiz (admin/shifokor/stomotolog/hamshira ko'radi)
-                    // Har xizmat uchun: sana -> {total, done} (kuniga nechta mahal bajarilganini ko'rsatish uchun)
-                    const byService = new Map<string, { name: string; dates: Map<string, { total: number; done: number }> }>();
+                    // Har xizmat uchun: sana -> {total, done}; izohlar unikal to'planadi
+                    const byService = new Map<string, { name: string; dates: Map<string, { total: number; done: number }>; notes: Set<string> }>();
                     for (const r of rows) {
-                      const g = byService.get(r.serviceName) || { name: r.serviceName, dates: new Map() };
+                      const g = byService.get(r.serviceName) || { name: r.serviceName, dates: new Map(), notes: new Set<string>() };
                       const cur = g.dates.get(r.date) || { total: 0, done: 0 };
                       cur.total += 1;
                       if (r.status === 'bajarildi') cur.done += 1;
                       g.dates.set(r.date, cur);
+                      // Izohdan 'N/M mahal — ' qismini olib tashlab, dori qo'llanish matnini ajratib olamiz
+                      const raw = (r.note || '').replace(/^\d+\/\d+\s+mahal(\s+—\s+)?/, '').trim();
+                      if (raw) g.notes.add(raw);
                       byService.set(r.serviceName, g);
                     }
                     const fmtD = (iso: string) => {
@@ -620,6 +630,13 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                                 })}
                               </span>
                               <span className="stat-na-count">{g.dates.size} kun · {Array.from(g.dates.values()).reduce((x, v) => x + v.total, 0)} ish</span>
+                              {g.notes.size > 0 && (
+                                <div className="stat-na-notes">
+                                  {Array.from(g.notes).map((n, i) => (
+                                    <div key={i} className="stat-na-note">💊 {n}</div>
+                                  ))}
+                                </div>
+                              )}
                             </div>
                           ))}
                         </div>
