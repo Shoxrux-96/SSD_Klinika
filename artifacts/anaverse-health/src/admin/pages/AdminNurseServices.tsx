@@ -282,14 +282,16 @@ export function AdminNurseServices() {
                 <span>Xizmat nomi</span>
                 <input type="text" value={svcModal.name} onChange={(e) => setSvcModal({ ...svcModal, name: e.target.value })} placeholder="masalan: Osma ukol" />
               </label>
-              <label className="tw-label">
-                <span>To'liq narx — bemor to'laydi (so'm)</span>
-                <input type="number" min={0} value={svcModal.price} onChange={(e) => setSvcModal({ ...svcModal, price: e.target.value })} placeholder="0" />
-              </label>
-              <label className="tw-label">
-                <span>Hamshira ulushi (%) — qolgani klinikaga</span>
-                <input type="number" min={0} max={100} value={svcModal.share} onChange={(e) => setSvcModal({ ...svcModal, share: e.target.value })} placeholder="60" />
-              </label>
+              <div className="appt-modal-row">
+                <label className="tw-label">
+                  <span>To'liq narx — bemor to'laydi (so'm)</span>
+                  <input type="number" min={0} value={svcModal.price} onChange={(e) => setSvcModal({ ...svcModal, price: e.target.value })} placeholder="0" />
+                </label>
+                <label className="tw-label" style={{ maxWidth: 180 }}>
+                  <span>Hamshira ulushi (%)</span>
+                  <input type="number" min={0} max={100} value={svcModal.share} onChange={(e) => setSvcModal({ ...svcModal, share: e.target.value })} placeholder="60" />
+                </label>
+              </div>
               {(() => {
                 const p = Math.max(0, Math.round(Number(svcModal.price) || 0));
                 const sh = Math.min(100, Math.max(0, Math.round(Number(svcModal.share) || 0)));
