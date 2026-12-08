@@ -25,13 +25,15 @@ export type AdmissionTests = {
 // --- Davolashning texnik qismi (bemor to'laydigan) — YAGONA manba ---
 // Texnik mahsulot: soni × sotuv narxi (salePrice).  Texnik buyurtma: hodim xizmati summasi.
 export function treatmentTechAmount(
-  t: { techOrderEnabled?: boolean; techOrderItems?: TechOrderItem[]; techStaffItems?: TechStaffItem[] } | null | undefined,
+  t: { techOrderEnabled?: boolean; techOrderItems?: TechOrderItem[] } | null | undefined,
   salePriceByName: Map<string, number>,
 ): number {
+  // Bemor to'lovidagi texnik qism — faqat mahsulotlar (toj, keramika).
+  // Texnik xodim summasi endi bemor to'loviga qo'shilmaydi: texnik xodim
+  // daromadi xizmat biriktirish (assignments) orqali kassa to'lovidan ulush
+  // sifatida keladi. techStaffItems maydoni eski yozuvlar uchun saqlanadi.
   if (!t || !t.techOrderEnabled) return 0;
-  const prod = (t.techOrderItems ?? []).reduce((s, it) => s + (Number(it.qty) || 0) * (salePriceByName.get(it.name) ?? 0), 0);
-  const staff = (t.techStaffItems ?? []).reduce((s, x) => s + (Number(x.amount) || 0), 0);
-  return prod + staff;
+  return (t.techOrderItems ?? []).reduce((s, it) => s + (Number(it.qty) || 0) * (salePriceByName.get(it.name) ?? 0), 0);
 }
 
 // Bemorning QARZI (to'lashi kerak bo'lgan qolgan summa): jami − laboratoriyada allaqachon to'langan qism.

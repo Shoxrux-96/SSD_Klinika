@@ -136,8 +136,6 @@ const RULES: Rule[] = [
   { path: "/tech-products", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ADMIN_ONLY },
   { path: "/tech-orders",   methods: ["GET"], roles: ["admin", "shifokor", "kassir"] },
   { path: "/tech-orders",   methods: ["POST", "PUT", "PATCH", "DELETE"], roles: DOCTOR_WRITE },
-  { path: "/tech-jobs",     methods: ["GET"], roles: ["admin", "shifokor", "kassir", "texnik"] },
-  { path: "/tech-jobs",     methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ADMIN_ONLY },
 
   // --- Hamshira xizmatlari katalogi — admin yaratadi/narxlaydi; hamshira va registrator ko'radi.
   { path: "/nurse-services", methods: ["GET"], roles: ["admin", "hamshira", "registrator", "kassir"] },

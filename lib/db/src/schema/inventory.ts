@@ -25,22 +25,6 @@ export const attendanceTable = pgTable(
 
 // Texnik ishlar — har bir texnik xodim bajargan HAR BIR xizmat alohida qator.
 // amount = shu xizmat uchun texnik xodim oladigan summa.
-export const techJobsTable = pgTable(
-  "tech_jobs",
-  {
-    id: text("id").primaryKey(),
-    employeeId: text("employee_id").notNull(),
-    serviceName: text("service_name").notNull(),
-    amount: integer("amount").notNull().default(0),
-    date: text("date").notNull(), // YYYY-MM-DD
-    note: text("note"),
-    createdAt: bigint("created_at", { mode: "number" }).notNull(),
-  },
-  (t) => ({
-    byEmployee: index("tech_jobs_employee_idx").on(t.employeeId),
-    byDate: index("tech_jobs_date_idx").on(t.date),
-  }),
-);
 
 // Texnik ish topshiriqlari — shifokor davolashda texnik hodimni belgilaganda yoziladi.
 // Texnik hodim o'z sahifasida ko'radi, to'lov bo'lgach boshlaydi, natija kiritib yakunlaydi.
@@ -127,7 +111,6 @@ export const nurseAssignmentsTable = pgTable(
 );
 
 export type TechProduct = typeof techProductsTable.$inferSelect;
-export type TechJob = typeof techJobsTable.$inferSelect;
 export type Attendance = typeof attendanceTable.$inferSelect;
 export type NurseService = typeof nurseServicesTable.$inferSelect;
 export type NurseJob = typeof nurseJobsTable.$inferSelect;

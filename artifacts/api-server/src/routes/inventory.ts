@@ -24,15 +24,6 @@ router.use(crudRouter({
   orderBy: techOrdersTable.createdAt,
 }));
 
-// --- Tech jobs — texnik xodimlar bajargan xizmatlar (har xizmat alohida qator + summa)
-router.use(crudRouter({
-  path: "/tech-jobs",
-  table: techJobsTable,
-  idColumn: techJobsTable.id,
-  defaults: () => ({ createdAt: Date.now() }),
-  orderBy: techJobsTable.createdAt,
-}));
-
 // --- Attendance — davomat (hodim × sana)
 router.get("/attendance", async (_req, res) => {
   const rows = await db.select().from(attendanceTable);

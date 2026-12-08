@@ -1068,10 +1068,8 @@ function ReceiptModal({
   const tr = payment.treatmentId ? treatments.find((t) => t.id === payment.treatmentId) : undefined;
   const techProdLines = (tr?.techOrderEnabled ? (tr.techOrderItems ?? []) : [])
     .map((it) => ({ name: it.name, qty: it.qty, amount: (Number(it.qty) || 0) * (techSale.get(it.name) ?? 0) }));
-  const techStaffLines = (tr?.techOrderEnabled ? (tr.techStaffItems ?? []) : []);
   const techProdTotal = techProdLines.reduce((s, l) => s + l.amount, 0);
-  const techStaffTotal = techStaffLines.reduce((s, x) => s + (Number(x.amount) || 0), 0);
-  const hasTech = techProdTotal > 0 || techStaffTotal > 0;
+  const hasTech = techProdTotal > 0;
   const serviceAmount = hasTech && tr ? (tr.amount ?? payment.amount) : payment.amount;
   function print() {
     const node = document.getElementById('chek-print-area');
@@ -1117,12 +1115,6 @@ function ReceiptModal({
               ))}
               {techProdTotal > 0 && (
                 <div><dt>Texnik mahsulot</dt><dd>{fmtSum(techProdTotal)}</dd></div>
-              )}
-              {techStaffLines.map((x, i) => (
-                <div key={`s-${i}`} className="chek-sub-row"><dt>• {x.service}{x.technician ? ` (${x.technician})` : ''}</dt><dd>{fmtSum(Number(x.amount) || 0)}</dd></div>
-              ))}
-              {techStaffTotal > 0 && (
-                <div><dt>Texnik buyurtma</dt><dd>{fmtSum(techStaffTotal)}</dd></div>
               )}
               {(payment.discount - (payment.usedPromoAmount || 0)) > 0 && (
                 <div className="chek-discount">
