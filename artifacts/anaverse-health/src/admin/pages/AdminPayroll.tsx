@@ -11,7 +11,7 @@ import {
 } from '../attendanceStore';
 import { useTreatments, useLabTests, labTestDate } from '../clinicalData';
 import { useTechProducts } from '../techStore';
-import { useStationary, stationaryDoctorEarnings } from '../stationaryStore';
+import { useStationary, stationaryDoctorEarningsPaid, useStationaryPaidMap } from '../stationaryStore';
 import { useNurseJobs } from '../nurseStore';
 
 type Period = 'daily' | 'monthly' | 'yearly';
@@ -161,6 +161,7 @@ export function AdminPayroll({
   const treatments = useTreatments();
   const techProducts = useTechProducts();
   const stationary = useStationary();
+  const paidByStat = useStationaryPaidMap();
   const labTests = useLabTests();
   const nurseJobs = useNurseJobs();
 
@@ -253,8 +254,8 @@ export function AdminPayroll({
         }
         const orders = { count: orderQty, amount: orderAmount, list: orderList, byProduct: orderByProduct };
 
-        // Statsionar daromadi (olib boruvchi + yo'naltirgan)
-        const stat = stationaryDoctorEarnings(stationary, from, to, e.id, e.fullName);
+        // Statsionar daromadi (olib boruvchi + yo'naltirgan) — faqat kassaga to'langan ulush bo'yicha.
+        const stat = stationaryDoctorEarningsPaid(stationary, from, to, e.id, e.fullName, paidByStat);
         // Laboratoriyaga yo'naltirish bonusi
         const labBonusPer = entry?.labBonus ?? 0;
         let labRefCount = 0;
@@ -322,7 +323,7 @@ export function AdminPayroll({
           breakdown, byDate,
         };
       });
-  }, [employees, appointments, serviceByName, shareFor, payroll, from, to, period, query, treatments, techPriceByName, stationary, labTests, nurseJobs, allStaff]);
+  }, [employees, appointments, serviceByName, shareFor, payroll, from, to, period, query, treatments, techPriceByName, stationary, paidByStat, labTests, nurseJobs, allStaff]);
 
   const serviceRows = useMemo(() => {
     const q = query.trim().toLowerCase();

@@ -6,7 +6,7 @@ import { useAuth, getAuthToken } from '../auth/AuthContext';
 import { useEmployees, useServices, useAssignments, makeShareLookup } from '../admin/store';
 import { useTreatments, useLabTests, labTestDate } from '../admin/clinicalData';
 import { useTechOrders } from '../admin/techOrdersStore';
-import { useStationary, stationaryDoctorEarnings, computeStationary, type StationaryTreatment } from '../admin/stationaryStore';
+import { useStationary, stationaryDoctorEarnings, stationaryDoctorEarningsPaid, stationarySharesEarned, computeStationary, useStationaryPaidMap, type StationaryTreatment } from '../admin/stationaryStore';
 import { useAttendance, salaryInRange, INCOME_TAX } from '../admin/attendanceStore';
 import { usePagination, TablePagination } from '../admin/components/TablePagination';
 import { CalendarField } from '../components/ui/CalendarField';
@@ -99,6 +99,7 @@ export function DoctorIncome() {
   const techOrders = useTechOrders();
   const labTests = useLabTests(true);
   const stationary = useStationary(true);
+  const paidByStat = useStationaryPaidMap();
   useAttendance(true);
 
   const t = todayParts();
@@ -151,13 +152,13 @@ export function DoctorIncome() {
       treatRevenue += price;
       treatShare += (price * pct) / 100;
     }
-    // 2) Statsionar (yotib davolanish) — shifokor o'zini biriktirib davolaydi (olib boruvchi).
-    // Yo'naltirish yo'q: faqat olib boruvchi sifatidagi ulush hisoblanadi.
-    const stat = stationaryDoctorEarnings(stationary, from, to, me.id, me.fullName);
-    const myStatRecords = stat.records.filter((r) => (!!me.id && r.doctorId === me.id) || r.doctorName === me.fullName);
+    // 2) Statsionar (yotib davolanish) — olib boruvchi VA yo'naltirgan rollari.
+    // Daromad faqat kassaga to'langan ulushdan mutanosib ravishda hisoblanadi.
+    const stat = stationaryDoctorEarningsPaid(stationary, from, to, me.id, me.fullName, paidByStat);
+    const myStatRecords = stat.records;
     const statAttendCount = myStatRecords.length;
     const statRevenue = myStatRecords.reduce((s, r) => s + computeStationary(r).total, 0);
-    const statEarnings = myStatRecords.reduce((s, r) => s + computeStationary(r).doctorShareGross, 0);
+    const statEarnings = stat.total; // = attendingNet + referrerPay (to'lov asosida)
     // 3) Yo'naltirgan texnik buyurtmalar
     const myTech = techOrders.filter((o) => o.doctorId === me.id && o.date >= from && o.date <= to);
     const techTotal = myTech.reduce((s, o) => s + (Number(o.totalAmount) || 0), 0);
@@ -183,7 +184,7 @@ export function DoctorIncome() {
       salaryNet, salaryGross, salaryTax, workedDays, isMedical,
       total,
     };
-  }, [me, treatments, stationary, techOrders, labTests, from, to, months, baseSalary, labBonusPer, shareFor]);
+  }, [me, treatments, stationary, paidByStat, techOrders, labTests, from, to, months, baseSalary, labBonusPer, shareFor]);
 
   if (!me) {
     return (
@@ -306,23 +307,31 @@ export function DoctorIncome() {
         emptyText="Bu davrda olib borilgan statsionar bemor yo'q"
         head={<tr><th>Bemor</th><th>Bo'lim</th><th className="admin-cell-right">Kun</th><th className="admin-cell-right">Jami</th><th className="admin-cell-right">Ulush %</th><th className="admin-cell-right">Ulush</th></tr>}
         compute={({ from, to }) => {
-          const stat = stationaryDoctorEarnings(stationary, from, to, me.id, me.fullName);
-          const rows = stat.records.filter((r) => (!!me.id && r.doctorId === me.id) || r.doctorName === me.fullName);
-          const sumShare = rows.reduce((s, r) => s + computeStationary(r).doctorShareGross, 0);
+          const stat = stationaryDoctorEarningsPaid(stationary, from, to, me.id, me.fullName, paidByStat);
+          const rows = stat.records;
+          const sumShare = stat.total;
           const sumTotal = rows.reduce((s, r) => s + computeStationary(r).total, 0);
+          const sumPaid = rows.reduce((s, r) => s + (r.paid || 0), 0);
           rows.sort((a, b) => ((b.dischargeDate || b.admitDate) || '').localeCompare((a.dischargeDate || a.admitDate) || ''));
-          return { rows, summary: `${rows.length} ta · daromad ${som(sumTotal)} · ulush ${som(sumShare)}` };
+          return { rows, summary: `${rows.length} ta · daromad ${som(sumTotal)} · to'langan ${som(sumPaid)} · sizga ${som(sumShare)}` };
         }}
-        renderRow={(r: StationaryTreatment) => {
+        renderRow={(r: StationaryTreatment & { paid?: number; earnedAttending?: number; earnedReferrer?: number }) => {
           const c = computeStationary(r);
+          const paid = r.paid ?? 0;
+          const earned = (r.earnedAttending ?? 0) + (r.earnedReferrer ?? 0);
+          const role = (r.earnedAttending ?? 0) > 0 && (r.earnedReferrer ?? 0) > 0
+            ? 'Olib bor. + Yo\'nalt.'
+            : (r.earnedAttending ?? 0) > 0 ? 'Olib boruvchi'
+            : (r.earnedReferrer ?? 0) > 0 ? 'Yo\'naltirgan' : '—';
+          const paidRatio = c.total > 0 ? Math.round(100 * paid / c.total) : 0;
           return (
             <tr key={r.id}>
-              <td><strong>{r.patientName}</strong></td>
+              <td><strong>{r.patientName}</strong><div style={{ fontSize: 11, color: '#64748b' }}>{role}</div></td>
               <td className="admin-cell-muted">{r.department || '—'}</td>
               <td className="admin-cell-right">{r.days} kun</td>
-              <td className="admin-cell-right">{som(c.total)}</td>
+              <td className="admin-cell-right">{som(c.total)}<div style={{ fontSize: 11, color: paidRatio >= 100 ? '#047857' : '#b91c1c' }}>to'langan {som(paid)} ({paidRatio}%)</div></td>
               <td className="admin-cell-right">{r.doctorSharePercent}%</td>
-              <td className="admin-cell-right"><strong>{som(c.doctorShareGross)}</strong></td>
+              <td className="admin-cell-right"><strong style={{ color: '#047857' }}>{som(earned)}</strong></td>
             </tr>
           );
         }}
