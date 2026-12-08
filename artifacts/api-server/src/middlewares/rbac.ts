@@ -138,11 +138,6 @@ const RULES: Rule[] = [
   { path: "/tech-orders",   methods: ["POST", "PUT", "PATCH", "DELETE"], roles: DOCTOR_WRITE },
   { path: "/tech-jobs",     methods: ["GET"], roles: ["admin", "shifokor", "kassir", "texnik"] },
   { path: "/tech-jobs",     methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ADMIN_ONLY },
-  // Texnik ish topshiriqlari — texnik hodim ko'radi/boshlaydi/yakunlaydi; shifokor yaratadi; kassir to'lovni belgilaydi.
-  { path: "/tech-works",    methods: ["GET"], roles: ["admin", "shifokor", "kassir", "texnik", "registrator"] },
-  { path: "/tech-works",    methods: ["POST"], roles: ["admin", "shifokor"] },
-  { path: "/tech-works",    methods: ["PATCH"], roles: ["admin", "shifokor", "kassir", "texnik", "registrator"] },
-  { path: "/tech-works",    methods: ["PUT", "DELETE"], roles: ADMIN_ONLY },
 
   // --- Hamshira xizmatlari katalogi — admin yaratadi/narxlaydi; hamshira va registrator ko'radi.
   { path: "/nurse-services", methods: ["GET"], roles: ["admin", "hamshira", "registrator", "kassir"] },

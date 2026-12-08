@@ -10,7 +10,6 @@ import { usePatients, useServices, useEmployees, useAssignments, makeShareLookup
 import { useTreatments, treatmentTechAmount, treatmentPayable, useLabTests, labTestDate } from '../clinicalData';
 import { useStationary, computeStationary, statEffectiveDate, useStationaryEarnings, attributeStationaryEarnings } from '../stationaryStore';
 import { useTechProducts } from '../techStore';
-import { useTechWorks, markTechWorkPaid } from '../techWorksStore';
 import {
   generatePromoForPayment, usePromoCodes, findPromoByCode, markPromoUsed,
   type PromoCode,
@@ -21,7 +20,7 @@ import { useNurseJobs } from '../nurseStore';
 import { useNurseAssignments } from '../nurseAssignmentsStore';
 import { type Payment, paymentFromRow } from '../paymentsStore';
 import {
-  treatShareFromPayments, techWorkEarnings, labWorkEarnings, nurseEarnings,
+  treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings,
 } from '../earnings';
 
 /* ---------------- Types & API glue ---------------- */
@@ -383,19 +382,6 @@ export function AdminCashier() {
   // Qisman to'langan to'lovlarning qoldig'i to'g'ridan-to'g'ri To'lanmagan ro'yxatida ko'rinadi.
   const unpaidTab = debts.list;
 
-  // Texnik ishlar uchun to'lov darvozasi: davolash qarzi to'liq yopilgach, shu davolashdagi
-  // texnik ishlarni "paid" qilamiz — shundan keyin texnik hodim ishni boshlay oladi.
-  const techWorks = useTechWorks();
-  useEffect(() => {
-    const debtIds = new Set(debts.list.map((r) => r.id));
-    for (const w of techWorks) {
-      if (w.paymentStatus === 'paid' || !w.treatmentId) continue;
-      if (debtIds.has(w.treatmentId)) continue;               // hali to'lanmagan qarz bor
-      if (!treatments.some((t) => t.id === w.treatmentId)) continue; // davolash topilmadi
-      markTechWorkPaid(w.id, true).catch(() => {});
-    }
-  }, [debts, techWorks, treatments]);
-
   return (
     <div className="admin-page cash-page">
       <style>{cashStyles}</style>
@@ -642,7 +628,6 @@ function HisoblashishPanel({
   // Har bir roldagi hodimning BAJARGAN ishlari va ulushlari asosida davr daromadi.
   const allEmployees = useEmployees().filter((e) => !e.archived);
   const nurseJobs = useNurseJobs();
-  const techWorks = useTechWorks();
   const labTests = useLabTests();
   const statEarnRows = useStationaryEarnings();
   const ROLE_LABEL: Record<string, string> = {
@@ -665,7 +650,7 @@ function HisoblashishPanel({
       const stat = attributeStationaryEarnings(statEarnRows, from, to, e.id, e.fullName);
       const lab = labWorkEarnings(labTests, serviceByName, shareFor, from, to, e.id, e.fullName);
       const nurse = nurseEarnings(nurseJobs, from, to, e.id);
-      const tech = techWorkEarnings(techWorks, from, to, e.id);
+      const tech = techShareFromPayments(payments, services, assignments, from, to, e.id);
       const total = Math.round(treat.total + stat.total + lab.total + nurse.total + tech.total);
       return {
         id: e.id, name: e.fullName, role: e.role ?? 'hodim',
@@ -688,7 +673,7 @@ function HisoblashishPanel({
       nurse: acc.nurse + r.nurse, tech: acc.tech + r.tech, total: acc.total + r.total,
     }), { treat: 0, stat: 0, lab: 0, nurse: 0, tech: 0, total: 0 });
     return { rows, grand };
-  }, [allEmployees, payments, statEarnRows, stationaryIds, labTests, nurseJobs, techWorks, serviceByName, shareFor, from, to, query]);
+  }, [allEmployees, payments, statEarnRows, stationaryIds, labTests, nurseJobs, serviceByName, shareFor, from, to, query]);
 
 
   // "Shifokorlar ulushi" to'lovlar tarixidan quriladi.

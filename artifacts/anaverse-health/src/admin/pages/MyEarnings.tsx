@@ -6,15 +6,13 @@ import { useLabTests, labTestDate, useTreatments } from '../clinicalData';
 import { useStationaryEarnings, attributeStationaryEarnings, type StationaryEarningRow } from '../stationaryStore';
 import { usePaymentRows } from '../paymentsStore';
 import {
-  treatShareFromPayments, techWorkEarnings, labWorkEarnings, nurseEarnings, labReferralBonus,
+  treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings, labReferralBonus,
 } from '../earnings';
-import { useTechWorks } from '../techWorksStore';
 import { useNurseJobs } from '../nurseStore';
 import { usePayroll } from './AdminPayroll';
 import { useAttendance, salaryInRange, INCOME_TAX } from '../attendanceStore';
 import { usePagination, TablePagination } from '../components/TablePagination';
 import { CalendarField } from '../../components/ui/CalendarField';
-import { TechEarnings } from './TechEarnings';
 
 type Period = 'monthly' | 'yearly' | 'daily';
 
@@ -100,8 +98,6 @@ function PeriodTable<T>({ icon, title, head, colSpan, emptyText, compute, render
 // Rol bo'yicha to'g'ri daromad sahifasini tanlaydi (hooks tartibini buzmaslik uchun thin dispatcher).
 export function MyEarnings() {
   const { user } = useAuth();
-  // Texnik xodim — daromadi faqat bajargan texnik ishlaridan + oylik maoshdan iborat (alohida model).
-  if (user?.role === 'texnik') return <TechEarnings />;
   return <StaffEarnings />;
 }
 
@@ -120,7 +116,6 @@ function StaffEarnings() {
   const statEarnRows = useStationaryEarnings();
   const payments = usePaymentRows();
   // Faqat tegishli rollar uchun yuklaymiz — aks holda RBAC 403 (console shovqini).
-  const techWorks = useTechWorks();
   const nurseJobs = useNurseJobs(isNurse);
   const payroll = usePayroll();
   useAttendance(notTexnik); // davomat yozuvlarini yuklash (salaryInRange shundan o'qiydi)
@@ -173,9 +168,9 @@ function StaffEarnings() {
     const statRefCount = statRows.filter((r) => r.isRef).length;
 
     // 4) Texnik ishlar — tech_works: yakunlangan VA kassada to'langan ishlar.
-    const tech = techWorkEarnings(techWorks, from, to, me.id);
+    const tech = techShareFromPayments(payments, services, assignments, from, to, me.id);
     const techAmount = tech.total;
-    const techRows = tech.rows.map((r) => ({ date: r.date, service: r.serviceName, amount: r.amount }));
+    const techRows = tech.rows.map((r) => ({ date: r.date, service: r.serviceName, amount: r.share }));
 
     // 4b) Hamshira ishlari (nurse_jobs) — oylik ustiga bonus.
     const nurse = nurseEarnings(nurseJobs, from, to, me.id);
@@ -212,7 +207,7 @@ function StaffEarnings() {
       labWork, labWorkRows,
       total,
     };
-  }, [me, payroll, months, from, to, serviceByName, shareFor, statEarnRows, payments, techWorks, nurseJobs, labTests]);
+  }, [me, payroll, months, from, to, serviceByName, shareFor, statEarnRows, payments, nurseJobs, labTests]);
 
   if (!me) {
     return (
@@ -519,8 +514,8 @@ function StaffEarnings() {
           emptyText="Bu davrda texnik ish yo‘q"
           head={<tr><th>Sana</th><th>Xizmat</th><th className="admin-cell-right">Summa</th></tr>}
           compute={({ from, to }) => {
-            const t = techWorkEarnings(techWorks, from, to, me.id);
-            const rows: TechRow[] = t.rows.map((r) => ({ date: r.date, service: r.serviceName, amount: r.amount }));
+            const t = techShareFromPayments(payments, services, assignments, from, to, me.id);
+            const rows: TechRow[] = t.rows.map((r) => ({ date: r.date, service: r.serviceName, amount: r.share }));
             return { rows, summary: `${rows.length} ta · ${som(t.total)}` };
           }}
           renderRow={(r: TechRow, i) => (

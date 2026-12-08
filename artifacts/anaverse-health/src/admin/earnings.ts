@@ -16,9 +16,9 @@
 //   * Maosh             -> salaryInRange() (davomatga bog'langan).
 // ===========================================================================
 import type { Payment } from './paymentsStore';
+import type { ServiceAssignment } from './store';
 import { paymentYmd } from './paymentsStore';
 import { labTestDate, type LabTestRecord } from './clinicalData';
-import type { TechWork } from './techWorksStore';
 
 export type ShareFn = (name: string | null | undefined, serviceName: string) => number;
 
@@ -95,27 +95,45 @@ export function treatShareFromPayments(
 }
 
 /* ------------------------------------------------------------------ */
-/* 2) TEXNIK — tech_works (yakunlangan + to'langan)                    */
+/* 2) TEXNIK — xizmat biriktirish (assignments) + kassa to'lovlari      */
 /* ------------------------------------------------------------------ */
 
-export type TechWorkRow = { id: string; date: string; serviceName: string; patientName: string; amount: number };
+export type TechShareRow = { paymentId: string; date: string; patientName: string; serviceName: string; paid: number; pct: number; share: number };
 
-/** Texnik xodim daromadi: faqat yakunlangan VA kassada to'langan ishlar. */
-export function techWorkEarnings(
-  works: TechWork[], from: string, to: string, empId: string,
-): { total: number; count: number; rows: TechWorkRow[] } {
+/**
+ * Texnik xodim daromadi — xizmat biriktirish sahifasidan. Davolash yoki
+ * texnik ish oqimi emas: har bir kassa to'lovida, agar shu xizmatga texnik
+ * biriktirilgan bo'lsa (`assignments` jadvalida empId + serviceId juftligi
+ * uchun `doctorShare > 0`), texnikga `paid * doctorShare%` ulush beriladi.
+ * Shifokor ulushi va texnik ulushi alohida biriktirishlardan keladi, ular
+ * bir-birini bloklamaydi.
+ */
+export function techShareFromPayments(
+  payments: Payment[], services: { id: string; name: string }[], assignments: ServiceAssignment[],
+  from: string, to: string, empId: string,
+): { total: number; count: number; rows: TechShareRow[] } {
+  const serviceIdByName = new Map(services.map((x) => [x.name, x.id]));
+  const myShareByServiceId = new Map(
+    assignments
+      .filter((a) => a.employeeId === empId && (a.doctorShare ?? 0) > 0)
+      .map((a) => [a.serviceId, a.doctorShare ?? 0]),
+  );
+  if (myShareByServiceId.size === 0) return { total: 0, count: 0, rows: [] };
   let total = 0;
-  const rows: TechWorkRow[] = [];
-  for (const w of works) {
-    if (w.employeeId !== empId) continue;
-    if (!inRange(w.date, from, to)) continue;
-    if (w.status !== 'yakunlandi' || w.paymentStatus !== 'paid') continue;
-    const amount = Number(w.amount) || 0;
-    total += amount;
-    rows.push({
-      id: w.id, date: w.date, serviceName: w.serviceName,
-      patientName: w.patientName ?? '', amount,
-    });
+  const rows: TechShareRow[] = [];
+  for (const p of payments) {
+    const d = paymentYmd(p.date);
+    if (!inRange(d, from, to)) continue;
+    const tid = p.treatmentId ?? '';
+    if (tid.startsWith('nj:')) continue;
+    const sid = serviceIdByName.get(p.serviceName);
+    if (!sid) continue;
+    const pct = myShareByServiceId.get(sid);
+    if (!pct) continue;
+    const paid = Number(p.total) || 0;
+    const share = (paid * pct) / 100;
+    total += share;
+    rows.push({ paymentId: p.id, date: d, patientName: p.patientName, serviceName: p.serviceName, paid, pct, share });
   }
   rows.sort((a, b) => b.date.localeCompare(a.date));
   return { total, count: rows.length, rows };

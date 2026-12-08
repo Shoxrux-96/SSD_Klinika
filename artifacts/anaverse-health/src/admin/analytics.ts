@@ -9,17 +9,16 @@
 import { useMemo } from 'react';
 import {
   useAssignments, useEmployees, useServices, useServiceCategories, makeShareLookup,
-  type Employee, type EmployeeRole, type Service, type ServiceCategory,
+  type Employee, type EmployeeRole, type Service, type ServiceCategory, type ServiceAssignment,
 } from './store';
 import { useAttendance, salaryInRange } from './attendanceStore';
 import { useLabTests, type LabTestRecord } from './clinicalData';
 import { useStationaryEarnings, attributeStationaryEarnings } from './stationaryStore';
 import { useNurseJobs } from './nurseStore';
-import { useTechWorks } from './techWorksStore';
 import { usePaymentRows, paymentYmd, type Payment } from './paymentsStore';
 import { usePayroll, type PayrollEntry } from './pages/AdminPayroll';
 import {
-  treatShareFromPayments, techWorkEarnings, labWorkEarnings, nurseEarnings,
+  treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings,
   labReferralBonus, type ShareFn,
 } from './earnings';
 
@@ -68,11 +67,11 @@ export type StatsDeps = {
   employees: Employee[];
   services: Service[];
   categories: ServiceCategory[];
+  assignments: ServiceAssignment[];
   payroll: Record<string, PayrollEntry>;
   payments: Payment[];
   labTests: LabTestRecord[];
   nurseJobs: any[];
-  techWorks: any[];
   statEarnRows: any[];
   shareFor: ShareFn;
   serviceByName: Map<string, Service>;
@@ -90,7 +89,6 @@ export function useStatsDeps(): StatsDeps {
   const payments = usePaymentRows();
   const labTests = useLabTests();
   const nurseJobs = useNurseJobs();
-  const techWorks = useTechWorks();
   const statEarnRows = useStationaryEarnings();
   useAttendance(); // salaryInRange davomat store'iga tayanadi — hydrate bo'lishi kerak
 
@@ -106,10 +104,10 @@ export function useStatsDeps(): StatsDeps {
   );
 
   return useMemo(() => ({
-    employees, services, categories, payroll, payments, labTests, nurseJobs,
-    techWorks, statEarnRows, shareFor, serviceByName, stationaryIds, catNameById,
-  }), [employees, services, categories, payroll, payments, labTests, nurseJobs,
-    techWorks, statEarnRows, shareFor, serviceByName, stationaryIds, catNameById]);
+    employees, services, categories, assignments, payroll, payments, labTests, nurseJobs,
+    statEarnRows, shareFor, serviceByName, stationaryIds, catNameById,
+  }), [employees, services, categories, assignments, payroll, payments, labTests, nurseJobs,
+    statEarnRows, shareFor, serviceByName, stationaryIds, catNameById]);
 }
 
 /* ------------------------------------------------------------------ */
@@ -154,7 +152,7 @@ export function computeStaffStats(d: StatsDeps, from: string, to: string): Staff
     const labRef = labReferralBonus(d.labTests, from, to, e.id, e.fullName, entry?.labBonus ?? 0);
     const lab = labWorkEarnings(d.labTests, d.serviceByName as any, d.shareFor, from, to, e.id, e.fullName);
     const nurse = nurseEarnings(d.nurseJobs as any, from, to, e.id);
-    const tech = techWorkEarnings(d.techWorks as any, from, to, e.id);
+    const tech = techShareFromPayments(d.payments, d.services, d.assignments, from, to, e.id);
     const sal = salaryInRange(e.id, base, from, to);
 
     const share = treat.total + stat.total + labRef.total + lab.total + nurse.total + tech.total;

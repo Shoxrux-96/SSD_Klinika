@@ -13,10 +13,9 @@ import { useTreatments, useLabTests, labTestDate } from '../clinicalData';
 import { useTechProducts } from '../techStore';
 import { useStationaryEarnings, attributeStationaryEarnings } from '../stationaryStore';
 import { useNurseJobs } from '../nurseStore';
-import { useTechWorks } from '../techWorksStore';
 import { usePaymentRows } from '../paymentsStore';
 import {
-  treatShareFromPayments, techWorkEarnings, labWorkEarnings, nurseEarnings, labReferralBonus,
+  treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings, labReferralBonus,
 } from '../earnings';
 
 type Period = 'daily' | 'monthly' | 'yearly';
@@ -167,7 +166,6 @@ export function AdminPayroll({
   const statEarnRows = useStationaryEarnings();
   const labTests = useLabTests();
   const nurseJobs = useNurseJobs();
-  const techWorks = useTechWorks();
   const payments = usePaymentRows();
 
   const today = new Date();
@@ -266,8 +264,8 @@ export function AdminPayroll({
         // Hamshira — nurse_jobs.
         const nurse = nurseEarnings(nurseJobs, from, to, e.id);
         const nurseAmount = nurse.total;
-        // Texnik — tech_works: yakunlangan VA to'langan ishlar.
-        const tech = techWorkEarnings(techWorks, from, to, e.id);
+        // Texnik — xizmat biriktirish (assignments) orqali to'lovdan ulush.
+        const tech = techShareFromPayments(payments, services, assignments, from, to, e.id);
         const techShare = tech.total, techWorkCount = tech.count;
 
         // Maosh — davomat asosida (barcha sahifalarda bir xil).
@@ -294,7 +292,7 @@ export function AdminPayroll({
           techRows: tech.rows,
         };
       });
-  }, [employees, payments, stationaryIds, serviceByName, shareFor, payroll, from, to, period, query, treatments, techPriceByName, statEarnRows, labTests, nurseJobs, techWorks, allStaff]);
+  }, [employees, payments, stationaryIds, serviceByName, shareFor, payroll, from, to, period, query, treatments, techPriceByName, statEarnRows, labTests, nurseJobs, allStaff]);
 
   const serviceRows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -314,7 +312,7 @@ export function AdminPayroll({
         // ../earnings.ts — medicalRows bilan AYNI formulalar.
         const lab = labWorkEarnings(labTests, serviceByName, shareFor, from, to, e.id, e.fullName);
         const nurse = nurseEarnings(nurseJobs, from, to, e.id);
-        const tech = techWorkEarnings(techWorks, from, to, e.id);
+        const tech = techShareFromPayments(payments, services, assignments, from, to, e.id);
         const labWork = lab.total, labWorkCount = lab.count;
         const nurseAmount = nurse.total;
         const techShare = tech.total, techWorkCount = tech.count;
@@ -329,7 +327,7 @@ export function AdminPayroll({
           payTotal: s.net + extra,
         };
       });
-  }, [employees, payroll, attendance, from, to, query, period, anchor, labTests, serviceByName, shareFor, nurseJobs, techWorks]);
+  }, [employees, payroll, attendance, from, to, query, period, anchor, labTests, serviceByName, shareFor, nurseJobs]);
 
   const medTotals = useMemo(() => medicalRows.reduce((a, r) => ({
     base: a.base + r.baseProrated,

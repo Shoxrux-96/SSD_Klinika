@@ -42,8 +42,6 @@ const AdminAudit = lazyRetry(() => import('./admin/pages/AdminAudit').then((m) =
 const AdminPayroll = lazyRetry(() => import('./admin/pages/AdminPayroll').then((m) => ({ default: m.AdminPayroll })));
 const AdminAttendance = lazyRetry(() => import('./admin/pages/AdminAttendance').then((m) => ({ default: m.AdminAttendance })));
 const MyEarnings = lazyRetry(() => import('./admin/pages/MyEarnings').then((m) => ({ default: m.MyEarnings })));
-const AdminTechWorks = lazyRetry(() => import('./admin/pages/AdminTechWorks').then((m) => ({ default: m.AdminTechWorks })));
-const TechDashboard = lazyRetry(() => import('./admin/pages/TechDashboard').then((m) => ({ default: m.TechDashboard })));
 
 const ClinicLayout = lazyRetry(() => import('./clinic/ClinicLayout').then((m) => ({ default: m.ClinicLayout })));
 const ClinicOverview = lazyRetry(() => import('./clinic/ClinicOverview').then((m) => ({ default: m.ClinicOverview })));
@@ -156,7 +154,7 @@ createRoot(document.getElementById('root')!, {
           <Route path="/login" element={<Navigate to="/" replace />} />
           <Route path="/no-access" element={<NoAccess />} />
 
-          {/* ADMIN — admin + texnik (texnik faqat tech-works/tech-dashboard/my-earnings/attendance ko'radi, AdminLayout cheklaydi) */}
+          {/* ADMIN — admin + texnik (texnik faqat my-earnings/attendance ko'radi, AdminLayout cheklaydi) */}
           <Route path="/admin" element={
             <RoleRoute allow={['admin', 'texnik']}><AdminLayout /></RoleRoute>
           }>
@@ -184,8 +182,6 @@ createRoot(document.getElementById('root')!, {
             <Route path="nurse-services" element={<AdminNurseServices />} />
             <Route path="my-earnings" element={<MyEarnings />} />
             {/* Texnik ish oqimi: shifokor topshiradi -> kassa to'lov -> texnik bajaradi */}
-            <Route path="tech-works" element={<AdminTechWorks />} />
-            <Route path="tech-dashboard" element={<TechDashboard />} />
             <Route path="settings" element={<AdminSettings />} />
           </Route>
 
