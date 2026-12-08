@@ -181,6 +181,10 @@ createRoot(document.getElementById('root')!, {
             <Route path="audit" element={<AdminAudit />} />
             <Route path="nurse-services" element={<AdminNurseServices />} />
             <Route path="my-earnings" element={<MyEarnings />} />
+            {/* Eski tech-ishlar URL'lari — brauzer tarixi va keshi uchun redirect */}
+            <Route path="tech-works" element={<Navigate to="/admin/my-earnings" replace />} />
+            <Route path="tech-dashboard" element={<Navigate to="/admin/my-earnings" replace />} />
+            <Route path="tech-jobs" element={<Navigate to="/admin/assignments" replace />} />
             {/* Texnik ish oqimi: shifokor topshiradi -> kassa to'lov -> texnik bajaradi */}
             <Route path="settings" element={<AdminSettings />} />
           </Route>
