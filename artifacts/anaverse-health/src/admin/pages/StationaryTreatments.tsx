@@ -469,7 +469,7 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                   </label>
                   {isAdmin && (<>
                     <label className="tw-label" style={{ maxWidth: 140 }}>
-                      <span>Shifokor ulushi (%)</span>
+                      <span>Shifokorlar ulushi (%)</span>
                       <input type="number" min={0} max={100} value={modal.doctorSharePercent} onChange={(e) => setModal({ ...modal, doctorSharePercent: e.target.value })} />
                     </label>
                     <label className="tw-label">
