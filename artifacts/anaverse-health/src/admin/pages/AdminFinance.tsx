@@ -662,23 +662,6 @@ export function AdminFinance() {
     </tfoot>
   </table>` : ''}
 
-  ${ledgerFiltered.length > 0 ? `
-  <h2 class="page-break">7. Kirim-chiqim jurnali (${ledgerFiltered.length} ta yozuv)</h2>
-  <table>
-    <thead><tr><th style="width:12%">Sana</th><th>Manba</th><th>Tavsif</th><th class="r">Summa</th></tr></thead>
-    <tbody>
-      ${ledgerFiltered.slice(0, 200).map((r) => `
-        <tr>
-          <td>${esc(r.date)}</td>
-          <td class="muted">${esc(r.source)}</td>
-          <td>${esc(r.label)}${r.sub ? ` <span class="muted">· ${esc(r.sub)}</span>` : ''}</td>
-          <td class="r ${r.kind === 'income' ? 'chip-in' : 'chip-out'}">${r.kind === 'income' ? '+' : '−'}${fmt(r.amount)} so'm</td>
-        </tr>
-      `).join('')}
-    </tbody>
-    ${ledgerFiltered.length > 200 ? `<tfoot><tr><td colspan="4" class="muted">... va yana ${ledgerFiltered.length - 200} ta yozuv (to'liq ro'yxat CSV orqali)</td></tr></tfoot>` : ''}
-  </table>` : ''}
-
   <div class="sign-row">
     <div>Direktor</div><div>Bosh hisobchi</div>
   </div>
