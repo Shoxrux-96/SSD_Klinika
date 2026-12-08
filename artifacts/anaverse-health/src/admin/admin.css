@@ -6500,3 +6500,26 @@ label,
 .stat-modal .stat-pricing-head small { color: #64748b; font-size: 11px; }
 .stat-modal .stat-calc { padding: 8px 10px; gap: 6px; font-size: 12px; }
 .stat-modal .stat-calc > div { display: flex; justify-content: space-between; }
+
+/* Hamshira rejasi — kunlar ro'yxati (ixcham, aniq) */
+.stat-na-dates {
+  display: flex; flex-direction: column; gap: 6px;
+  margin: 8px 0;
+  padding: 8px 10px;
+  background: #fff; border: 1px solid #ede9fe; border-radius: 8px;
+}
+.stat-na-dates-row {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 4px 0;
+}
+.stat-na-svc { color: #4c1d95; font-size: 13px; min-width: 140px; }
+.stat-na-dates-list { display: flex; flex-wrap: wrap; gap: 4px; flex: 1; }
+.stat-na-date-chip {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 2px 8px; border-radius: 10px;
+  font-size: 11px; font-weight: 600;
+  background: #f1f5f9; color: #334155;
+  border: 1px solid #e2e8f0;
+}
+.stat-na-date-chip.is-done { background: #dcfce7; color: #166534; border-color: #bbf7d0; text-decoration: line-through; }
+.stat-na-count { font-size: 11px; color: #64748b; font-weight: 600; }

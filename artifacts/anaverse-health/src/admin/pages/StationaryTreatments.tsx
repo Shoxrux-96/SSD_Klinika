@@ -518,84 +518,59 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                     <small>{canEditPlan ? 'shifokor rejalashtiradi, hamshira bajaradi' : canCompletePlan ? 'bajarganingizni belgilang' : 'faqat ko\'rish'}</small>
                   </div>
                   {canEditPlan && (
-                  <>
-                  <div className="appt-modal-row stat-na-form">
-                    <label className="tw-label">
-                      <span>Xizmat</span>
-                      <select value={naSvcId} onChange={(e) => setNaSvcId(e.target.value)}>
-                        <option value="">— tanlang —</option>
-                        {nurseServices.filter((x) => x.active).map((x) => (
-                          <option key={x.id} value={x.id}>{x.name} — {som(x.price)} ({x.nurseShare}%)</option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="tw-label" style={{ maxWidth: 170 }}>
-                      <span>Kun</span>
-                      <CalendarField value={naDate} onChange={setNaDate} />
-                    </label>
-                    <label className="tw-label">
-                      <span>Hamshira (ixtiyoriy)</span>
-                      <select value={naNurseId} onChange={(e) => setNaNurseId(e.target.value)}>
-                        <option value="">Har qaysi hamshira</option>
-                        {employees.filter((e) => !e.archived && e.role === 'hamshira').map((e) => (
-                          <option key={e.id} value={e.id}>{e.fullName}</option>
-                        ))}
-                      </select>
-                    </label>
-                    <button type="button" className="admin-btn admin-btn-primary" disabled={!naSvcId || !naDate}
-                      onClick={async () => {
-                        const svc = nurseServices.find((x) => x.id === naSvcId);
-                        if (!svc || !modal.id) return;
-                        await addNurseAssignment({
-                          stationaryId: modal.id,
-                          serviceId: svc.id,
-                          serviceName: svc.name,
-                          servicePrice: svc.price,
-                          nurseShare: svc.nurseShare,
-                          date: naDate,
-                          assignedNurseId: naNurseId || null,
-                          note: '',
-                        });
-                        setNaSvcId('');
-                      }}>
-                      <Plus size={14} /> Qo'shish
-                    </button>
-                  </div>
-                  <div className="appt-modal-row stat-na-bulk">
-                    <small style={{ color: '#64748b' }}>Yoki ko'p kunga: dan–gacha oralig'ini belgilab tanlangan xizmatni har bir kunga qo'shish</small>
-                    <label className="tw-label" style={{ maxWidth: 150 }}>
-                      <span>Dan</span>
-                      <CalendarField value={naBulkFrom} onChange={setNaBulkFrom} />
-                    </label>
-                    <label className="tw-label" style={{ maxWidth: 150 }}>
-                      <span>Gacha</span>
-                      <CalendarField value={naBulkTo} onChange={setNaBulkTo} />
-                    </label>
-                    <button type="button" className="admin-btn" disabled={!naSvcId || !naBulkFrom || !naBulkTo}
-                      onClick={async () => {
-                        const svc = nurseServices.find((x) => x.id === naSvcId);
-                        if (!svc || !modal.id || !naBulkFrom || !naBulkTo) return;
-                        const d1 = new Date(naBulkFrom); const d2 = new Date(naBulkTo);
-                        if (isNaN(d1.getTime()) || isNaN(d2.getTime()) || d2 < d1) return;
-                        for (let d = new Date(d1); d <= d2; d.setDate(d.getDate() + 1)) {
-                          const iso = d.toISOString().slice(0, 10);
-                          await addNurseAssignment({
-                            stationaryId: modal.id,
-                            serviceId: svc.id,
-                            serviceName: svc.name,
-                            servicePrice: svc.price,
-                            nurseShare: svc.nurseShare,
-                            date: iso,
-                            assignedNurseId: naNurseId || null,
-                            note: '',
-                          });
-                        }
-                        setNaBulkFrom(''); setNaBulkTo('');
-                      }}>
-                      <Plus size={14} /> Har kunga
-                    </button>
-                  </div>
-                  </>
+                    <div className="appt-modal-row stat-na-form">
+                      <label className="tw-label">
+                        <span>Xizmat</span>
+                        <select value={naSvcId} onChange={(e) => setNaSvcId(e.target.value)}>
+                          <option value="">— tanlang —</option>
+                          {nurseServices.filter((x) => x.active).map((x) => (
+                            <option key={x.id} value={x.id}>{x.name} — {som(x.price)} ({x.nurseShare}%)</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="tw-label" style={{ maxWidth: 160 }}>
+                        <span>Dan</span>
+                        <CalendarField value={naBulkFrom || naDate} onChange={(v) => { setNaBulkFrom(v); setNaDate(v); }} />
+                      </label>
+                      <label className="tw-label" style={{ maxWidth: 160 }}>
+                        <span>Gacha <small style={{ color: '#64748b' }}>(ixtiyoriy)</small></span>
+                        <CalendarField value={naBulkTo} onChange={setNaBulkTo} />
+                      </label>
+                      <label className="tw-label">
+                        <span>Hamshira <small style={{ color: '#64748b' }}>(ixtiyoriy)</small></span>
+                        <select value={naNurseId} onChange={(e) => setNaNurseId(e.target.value)}>
+                          <option value="">Har qaysi hamshira</option>
+                          {employees.filter((e) => !e.archived && e.role === 'hamshira').map((e) => (
+                            <option key={e.id} value={e.id}>{e.fullName}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <button type="button" className="admin-btn admin-btn-primary" disabled={!naSvcId || !(naBulkFrom || naDate)}
+                        onClick={async () => {
+                          const svc = nurseServices.find((x) => x.id === naSvcId);
+                          if (!svc || !modal.id) return;
+                          const from = naBulkFrom || naDate;
+                          const to = naBulkTo || from;
+                          const d1 = new Date(from); const d2 = new Date(to);
+                          if (isNaN(d1.getTime()) || isNaN(d2.getTime()) || d2 < d1) return;
+                          for (let d = new Date(d1); d <= d2; d.setDate(d.getDate() + 1)) {
+                            const iso = d.toISOString().slice(0, 10);
+                            await addNurseAssignment({
+                              stationaryId: modal.id,
+                              serviceId: svc.id,
+                              serviceName: svc.name,
+                              servicePrice: svc.price,
+                              nurseShare: svc.nurseShare,
+                              date: iso,
+                              assignedNurseId: naNurseId || null,
+                              note: '',
+                            });
+                          }
+                          setNaSvcId(''); setNaBulkFrom(''); setNaBulkTo(''); setNaDate(todayIso());
+                        }}>
+                        <Plus size={14} /> Qo'shish
+                      </button>
+                    </div>
                   )}
                   {(() => {
                     const rows = assignments.filter((a) => a.stationaryId === modal.id).sort((a, b) => a.date.localeCompare(b.date));
@@ -604,8 +579,32 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                     const sumNurse = rows.reduce((x, r) => x + Math.round(r.servicePrice * r.nurseShare / 100), 0);
                     const sumClinic = sumSvc - sumNurse;
                     const done = rows.filter((r) => r.status === 'bajarildi').length;
+                    // Xizmat bo'yicha guruhlab rejalashtirilgan sanalarni ko'rsatamiz (admin/shifokor/stomotolog/hamshira ko'radi)
+                    const byService = new Map<string, { name: string; dates: { date: string; status: string }[] }>();
+                    for (const r of rows) {
+                      const g = byService.get(r.serviceName) || { name: r.serviceName, dates: [] };
+                      g.dates.push({ date: r.date, status: r.status });
+                      byService.set(r.serviceName, g);
+                    }
+                    const fmtD = (iso: string) => {
+                      const d = new Date(iso); const p = (x: number) => String(x).padStart(2, '0');
+                      return `${p(d.getDate())}.${p(d.getMonth() + 1)}`;
+                    };
                     return (
                       <>
+                        <div className="stat-na-dates">
+                          {Array.from(byService.values()).map((g) => (
+                            <div key={g.name} className="stat-na-dates-row">
+                              <strong className="stat-na-svc">{g.name}</strong>
+                              <span className="stat-na-dates-list">
+                                {g.dates.map((d, i) => (
+                                  <span key={d.date + i} className={'stat-na-date-chip' + (d.status === 'bajarildi' ? ' is-done' : '')}>{fmtD(d.date)}</span>
+                                ))}
+                              </span>
+                              <span className="stat-na-count">{g.dates.length} kun</span>
+                            </div>
+                          ))}
+                        </div>
                         <div className="stat-na-table-wrap">
                           <table className="admin-table stat-na-table">
                             <thead>
