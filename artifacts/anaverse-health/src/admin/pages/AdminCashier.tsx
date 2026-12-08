@@ -352,6 +352,43 @@ export function AdminCashier() {
       });
     }
 
+    // Statsionar hamshira xizmatlari — FAQAT bajarilganlari (nurse_jobs, stationaryId bor).
+    // Bajarilgandan keyin kassaga 'Statsionar · Hamshira xizmati' turkumida chiqadi.
+    // Har statsionar bo'yicha guruhlanadi; to'lov id = 'nj:<stationaryId>'.
+    const njByStationary = new Map<string, { patientName: string; patientId: string | null; dates: string[]; items: Map<string, { count: number; sum: number }>; total: number }>();
+    for (const j of nurseJobs) {
+      const sid = (j.stationaryId || '').trim();
+      if (!sid || (j.servicePrice || 0) <= 0) continue;
+      const g = njByStationary.get(sid) || { patientName: j.patientName || '', patientId: j.patientId ?? null, dates: [], items: new Map(), total: 0 };
+      if (!g.patientName && j.patientName) g.patientName = j.patientName;
+      g.dates.push(j.date);
+      const it = g.items.get(j.serviceName) || { count: 0, sum: 0 };
+      it.count += 1; it.sum += (j.servicePrice || 0);
+      g.items.set(j.serviceName, it);
+      g.total += (j.servicePrice || 0);
+      njByStationary.set(sid, g);
+    }
+    for (const [sid, g] of njByStationary) {
+      if (g.total <= 0) continue;
+      const payId = `nj:${sid}`;
+      const paid = Math.min(g.total, paidByTreatment.get(payId) ?? 0);
+      const debt = g.total - paid;
+      if (debt <= 0) continue;
+      const st = stationary.find((x) => x.id === sid);
+      const lastDate = g.dates.sort().slice(-1)[0] || todayStr;
+      const svcLabels = Array.from(g.items.entries()).map(([name, v]) => `Hamshira: ${name} × ${v.count}`);
+      list.push({
+        id: payId,
+        patient: g.patientName || st?.patientName || '—',
+        patientId: g.patientId ?? st?.patientId ?? undefined,
+        doctor: st?.doctorName || 'Hamshira xizmati',
+        date: lastDate,
+        services: ['Statsionar · Hamshira xizmati', ...svcLabels],
+        amount: g.total, paid, debt,
+        overdue: lastDate < todayStr,
+      });
+    }
+
     list.sort((a, b) => (a.overdue === b.overdue ? b.debt - a.debt : a.overdue ? -1 : 1));
     const total = list.reduce((s, x) => s + x.debt, 0);
 
@@ -370,7 +407,7 @@ export function AdminCashier() {
     for (const agg of byPatient.values()) if (agg.paid > 0) partialCount++;
 
     return { list, count: list.length, total, debtorCount, partialCount };
-  }, [payments, treatments, stationary, todayStr, techSaleByName]);
+  }, [payments, treatments, stationary, nurseJobs, todayStr, techSaleByName]);
 
   const [debtDoctorFilter, setDebtDoctorFilter] = useState<string>('all');
 
@@ -494,11 +531,11 @@ export function AdminCashier() {
       {(nurseInRange.count > 0 || nurseInRange.plannedCount > 0) && (
         <div className="cash-nurse-card">
           <div className="cash-nurse-head">
-            <strong>Hamshira xizmatlari (ulush asosida)</strong>
-            <small>{from} — {to} · <strong style={{ color: '#047857' }}>{nurseInRange.count} bajarildi</strong> {nurseInRange.pendingCount > 0 ? <> · <strong style={{ color: '#a16207' }}>{nurseInRange.pendingCount} kutilmoqda</strong></> : null}</small>
+            <strong>Hamshira xizmatlari — ulush taqsimoti</strong>
+            <small>{from} — {to} · <strong style={{ color: '#047857' }}>{nurseInRange.count} bajarildi</strong> {nurseInRange.pendingCount > 0 ? <> · <strong style={{ color: '#a16207' }}>{nurseInRange.pendingCount} kutilmoqda</strong></> : null} · <span style={{ color: '#64748b' }}>to'lov «To'lanmagan» ro'yxatida</span></small>
           </div>
           <div className="cash-nurse-row">
-            <div><small>Bajarilgan (kassaga)</small><strong>{fmtSum(nurseInRange.total)}</strong></div>
+            <div><small>Bajarilgan xizmatlar jami</small><strong>{fmtSum(nurseInRange.total)}</strong></div>
             <div><small>Hamshiralarga</small><strong style={{ color: '#047857' }}>{fmtSum(nurseInRange.nurse)}</strong></div>
             <div><small>Klinikaga qoladi</small><strong style={{ color: '#1d4ed8' }}>{fmtSum(nurseInRange.clinic)}</strong></div>
           </div>
