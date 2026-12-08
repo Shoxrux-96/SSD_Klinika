@@ -321,6 +321,7 @@ export function AdminPayroll({
           baseGross, baseTax, baseProrated, total,
           orders,
           breakdown, byDate,
+          stationaryRecords: stat.records,
         };
       });
   }, [employees, appointments, serviceByName, shareFor, payroll, from, to, period, query, treatments, techPriceByName, stationary, paidByStat, labTests, nurseJobs, allStaff]);
@@ -593,6 +594,8 @@ export function AdminPayroll({
                               breakdown={r.breakdown}
                               orders={r.orders.list}
                               ordersByProduct={r.orders.byProduct}
+                              stationaryRecords={r.stationaryRecords}
+                              employeeName={r.employee.fullName}
                             />
                           </td>
                         </tr>
@@ -741,13 +744,31 @@ export function AdminPayroll({
   );
 }
 
+type StatDetailRow = {
+  id: string;
+  patientName: string;
+  doctorName?: string;
+  referrerName?: string;
+  days: number;
+  dailyPrice: number;
+  doctorSharePercent: number;
+  referrerAmount: number;
+  admitDate: string;
+  dischargeDate?: string | null;
+  status?: string;
+  paid?: number;
+  earnedAttending?: number;
+  earnedReferrer?: number;
+};
 function DoctorDetail({
-  byDate, breakdown, orders, ordersByProduct,
+  byDate, breakdown, orders, ordersByProduct, stationaryRecords, employeeName,
 }: {
   byDate: Record<string, { count: number; services: string[]; revenue: number; share: number }>;
   breakdown: Record<string, { count: number; revenue: number; share: number }>;
   orders: { date: string; productName: string; qty: number; unitPrice: number; totalAmount: number; patient?: string }[];
   ordersByProduct: Record<string, { qty: number; amount: number }>;
+  stationaryRecords?: StatDetailRow[];
+  employeeName?: string;
 }) {
   const dates = Object.keys(byDate).sort();
   const svcNames = Object.keys(breakdown).sort();
@@ -846,6 +867,63 @@ function DoctorDetail({
           </table>
         )}
       </div>
+
+      {stationaryRecords && stationaryRecords.length > 0 && (
+        <div style={{ gridColumn: '1 / -1' }}>
+          <div style={{ fontWeight: 600, marginBottom: 6 }}>Statsionar davolashlar</div>
+          <table className="admin-table" style={{ fontSize: 13 }}>
+            <thead>
+              <tr>
+                <th>Bemor</th>
+                <th>Rol</th>
+                <th>Shifokor</th>
+                <th>Yo'naltirgan</th>
+                <th style={{ textAlign: 'center' }}>Yotgan kuni</th>
+                <th style={{ textAlign: 'right' }}>Kunlik narx</th>
+                <th style={{ textAlign: 'right' }}>Jami</th>
+                <th style={{ textAlign: 'right' }}>To'langan</th>
+                <th style={{ textAlign: 'right' }}>Shifokor ulushi</th>
+                <th>Holat</th>
+              </tr>
+            </thead>
+            <tbody>
+              {stationaryRecords.map((r) => {
+                const total = Math.max(0, Math.round(r.days * r.dailyPrice));
+                const paid = r.paid ?? 0;
+                const ratio = total > 0 ? Math.round(100 * paid / total) : 0;
+                const earned = (r.earnedAttending ?? 0) + (r.earnedReferrer ?? 0);
+                const isAttend = (r.earnedAttending ?? 0) > 0;
+                const isRefer = (r.earnedReferrer ?? 0) > 0;
+                const role = isAttend && isRefer ? 'Olib bor. + Yo\'nalt.' : isAttend ? 'Olib boruvchi' : isRefer ? 'Yo\'naltirgan' : '—';
+                return (
+                  <tr key={r.id}>
+                    <td><strong>{r.patientName || '—'}</strong></td>
+                    <td style={{ fontSize: 11, color: '#4c1d95' }}>{role}</td>
+                    <td>{r.doctorName || '—'}</td>
+                    <td>{r.referrerName || '—'}</td>
+                    <td style={{ textAlign: 'center' }}>{r.days} kun<div style={{ fontSize: 10, color: '#94a3b8' }}>{r.dischargeDate || r.admitDate}</div></td>
+                    <td style={{ textAlign: 'right' }}>{fmtMoney(r.dailyPrice)}</td>
+                    <td style={{ textAlign: 'right' }}>{fmtMoney(total)}</td>
+                    <td style={{ textAlign: 'right', color: ratio >= 100 ? '#047857' : '#b91c1c' }}>{fmtMoney(paid)}<div style={{ fontSize: 10 }}>{ratio}%</div></td>
+                    <td style={{ textAlign: 'right', color: '#16a34a', fontWeight: 600 }}>
+                      {fmtMoney(earned)}
+                      <div style={{ fontSize: 11, color: '#64748b', fontWeight: 500 }}>
+                        {r.doctorSharePercent}% · yo'nalt. {fmtMoney(r.referrerAmount)}
+                      </div>
+                    </td>
+                    <td>{r.status || '—'}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {employeeName && (
+            <div style={{ fontSize: 11, color: '#64748b', marginTop: 6 }}>
+              * Daromad faqat kassaga to'langan ulushdan mutanosib hisoblanadi ({employeeName}).
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
