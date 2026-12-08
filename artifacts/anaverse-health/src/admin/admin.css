@@ -6480,3 +6480,23 @@ label,
 /* Hamshira topshiriqlari karti */
 .nw-tasks-card { border-color: #f5d0fe; }
 .nw-tasks-card .tj-table-head { padding: 10px 14px; gap: 10px; }
+
+/* Statsionar modal — ixcham, gorizontal grid */
+.stat-modal .tw-body { padding: 14px 16px; gap: 10px; }
+.stat-modal .appt-modal-row {
+  display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end;
+}
+.stat-modal .appt-modal-row > .tw-label { flex: 1 1 0; min-width: 160px; }
+.stat-modal .tw-label > span { font-size: 12px; margin-bottom: 3px; color: #334155; white-space: nowrap; }
+.stat-modal .tw-label > span b.stat-req { color: #dc2626; margin-left: 2px; }
+.stat-modal .tw-label input,
+.stat-modal .tw-label select,
+.stat-modal .tw-label textarea,
+.stat-modal .stat-dx-input { padding: 7px 10px; font-size: 13px; width: 100%; box-sizing: border-box; }
+.stat-modal .stat-dx-input { min-height: 44px; resize: vertical; }
+.stat-modal .stat-days { padding: 7px 10px; font-size: 13px; }
+.stat-modal .stat-pricing { padding: 10px 12px; }
+.stat-modal .stat-pricing-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+.stat-modal .stat-pricing-head small { color: #64748b; font-size: 11px; }
+.stat-modal .stat-calc { padding: 8px 10px; gap: 6px; font-size: 12px; }
+.stat-modal .stat-calc > div { display: flex; justify-content: space-between; }

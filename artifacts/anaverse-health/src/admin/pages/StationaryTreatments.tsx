@@ -368,30 +368,29 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
               <button className="admin-icon-btn sm" onClick={close} aria-label="Yopish"><X size={16} /></button>
             </div>
             <div className="tw-body">
-              {/* Bemor */}
-              <label className="tw-label" style={{ position: 'relative' }}>
-                <span>Bemor <b className="stat-req">*</b></span>
-                <input
-                  type="text"
-                  value={patientQ}
-                  onChange={(e) => { setPatientQ(e.target.value); setModal({ ...modal, patientName: e.target.value, patientId: '', patientJshshir: undefined }); }}
-                  placeholder="Bemor ismini yozing..."
-                />
-                {patientSuggestions.length > 0 && modal.patientName !== patientSuggestions[0]?.fullName && (
-                  <div className="stat-suggest">
-                    {patientSuggestions.map((p) => (
-                      <button key={p.id} type="button" onClick={() => {
-                        setPatientQ(p.fullName);
-                        setModal({ ...modal, patientId: p.id, patientName: p.fullName, patientJshshir: p.jshshir });
-                      }}>
-                        <strong>{p.fullName}</strong>{p.phone ? <small> · {p.phone}</small> : null}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </label>
-
               <div className="appt-modal-row">
+                {/* Bemor */}
+                <label className="tw-label" style={{ position: 'relative' }}>
+                  <span>Bemor <b className="stat-req">*</b></span>
+                  <input
+                    type="text"
+                    value={patientQ}
+                    onChange={(e) => { setPatientQ(e.target.value); setModal({ ...modal, patientName: e.target.value, patientId: '', patientJshshir: undefined }); }}
+                    placeholder="Bemor ismini yozing..."
+                  />
+                  {patientSuggestions.length > 0 && modal.patientName !== patientSuggestions[0]?.fullName && (
+                    <div className="stat-suggest">
+                      {patientSuggestions.map((p) => (
+                        <button key={p.id} type="button" onClick={() => {
+                          setPatientQ(p.fullName);
+                          setModal({ ...modal, patientId: p.id, patientName: p.fullName, patientJshshir: p.jshshir });
+                        }}>
+                          <strong>{p.fullName}</strong>{p.phone ? <small> · {p.phone}</small> : null}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </label>
                 <label className="tw-label">
                   <span>Olib boruvchi shifokor <b className="stat-req">*</b></span>
                   <input type="text" list="stat-doctors" value={modal.doctorName} onChange={(e) => setModal({ ...modal, doctorName: e.target.value })} placeholder="Shifokor" />
@@ -439,11 +438,11 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                 </div>
               )}
 
-              <label className="tw-label">
-                <span>Tashxis (statsionar uchun) <b className="stat-req">*</b></span>
-                <textarea className="stat-dx-input" rows={2} value={modal.diagnosis} onChange={(e) => setModal({ ...modal, diagnosis: e.target.value })} placeholder={historyFor.dx.length ? 'Tarixdagi tashxisni bosing yoki to\'liq yozing...' : 'Tashxisni to\'liq yozing...'} />
-              </label>
               <div className="appt-modal-row">
+                <label className="tw-label" style={{ flex: '2 1 0' }}>
+                  <span>Tashxis <b className="stat-req">*</b></span>
+                  <textarea className="stat-dx-input" rows={2} value={modal.diagnosis} onChange={(e) => setModal({ ...modal, diagnosis: e.target.value })} placeholder={historyFor.dx.length ? 'Tarixdagi tashxisni bosing yoki to\'liq yozing...' : 'Tashxisni to\'liq yozing...'} />
+                </label>
                 <label className="tw-label">
                   <span>Bo'lim</span>
                   <input type="text" list="stat-dept" value={modal.department} onChange={(e) => setModal({ ...modal, department: e.target.value })} placeholder="Ixtiyoriy" />
