@@ -63,6 +63,7 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
   const [naNurseId, setNaNurseId] = useState<string>('');
   const [naBulkFrom, setNaBulkFrom] = useState<string>('');
   const [naBulkTo, setNaBulkTo] = useState<string>('');
+  const [naTimesPerDay, setNaTimesPerDay] = useState<string>('1');
   const isAdmin = user?.role === 'admin';
   const rows = useStationary();
   // Yagona kunlik to'lov — admin belgilaydi, barcha bemorlarga bir xil qo'llanadi.
@@ -536,6 +537,10 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                         <span>Gacha <small style={{ color: '#64748b' }}>(ixtiyoriy)</small></span>
                         <CalendarField value={naBulkTo} onChange={setNaBulkTo} />
                       </label>
+                      <label className="tw-label" style={{ maxWidth: 110 }}>
+                        <span>Kuniga <small style={{ color: '#64748b' }}>(mahal)</small></span>
+                        <input type="number" min={1} max={12} value={naTimesPerDay} onChange={(e) => setNaTimesPerDay(e.target.value)} />
+                      </label>
                       <label className="tw-label">
                         <span>Hamshira <small style={{ color: '#64748b' }}>(ixtiyoriy)</small></span>
                         <select value={naNurseId} onChange={(e) => setNaNurseId(e.target.value)}>
@@ -553,20 +558,23 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                           const to = naBulkTo || from;
                           const d1 = new Date(from); const d2 = new Date(to);
                           if (isNaN(d1.getTime()) || isNaN(d2.getTime()) || d2 < d1) return;
+                          const times = Math.max(1, Math.min(12, Math.round(Number(naTimesPerDay) || 1)));
                           for (let d = new Date(d1); d <= d2; d.setDate(d.getDate() + 1)) {
                             const iso = d.toISOString().slice(0, 10);
-                            await addNurseAssignment({
-                              stationaryId: modal.id,
-                              serviceId: svc.id,
-                              serviceName: svc.name,
-                              servicePrice: svc.price,
-                              nurseShare: svc.nurseShare,
-                              date: iso,
-                              assignedNurseId: naNurseId || null,
-                              note: '',
-                            });
+                            for (let k = 0; k < times; k += 1) {
+                              await addNurseAssignment({
+                                stationaryId: modal.id,
+                                serviceId: svc.id,
+                                serviceName: svc.name,
+                                servicePrice: svc.price,
+                                nurseShare: svc.nurseShare,
+                                date: iso,
+                                assignedNurseId: naNurseId || null,
+                                note: times > 1 ? `${k + 1}/${times} mahal` : '',
+                              });
+                            }
                           }
-                          setNaSvcId(''); setNaBulkFrom(''); setNaBulkTo(''); setNaDate(todayIso());
+                          setNaSvcId(''); setNaBulkFrom(''); setNaBulkTo(''); setNaDate(todayIso()); setNaTimesPerDay('1');
                         }}>
                         <Plus size={14} /> Qo'shish
                       </button>
@@ -580,10 +588,14 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                     const sumClinic = sumSvc - sumNurse;
                     const done = rows.filter((r) => r.status === 'bajarildi').length;
                     // Xizmat bo'yicha guruhlab rejalashtirilgan sanalarni ko'rsatamiz (admin/shifokor/stomotolog/hamshira ko'radi)
-                    const byService = new Map<string, { name: string; dates: { date: string; status: string }[] }>();
+                    // Har xizmat uchun: sana -> {total, done} (kuniga nechta mahal bajarilganini ko'rsatish uchun)
+                    const byService = new Map<string, { name: string; dates: Map<string, { total: number; done: number }> }>();
                     for (const r of rows) {
-                      const g = byService.get(r.serviceName) || { name: r.serviceName, dates: [] };
-                      g.dates.push({ date: r.date, status: r.status });
+                      const g = byService.get(r.serviceName) || { name: r.serviceName, dates: new Map() };
+                      const cur = g.dates.get(r.date) || { total: 0, done: 0 };
+                      cur.total += 1;
+                      if (r.status === 'bajarildi') cur.done += 1;
+                      g.dates.set(r.date, cur);
                       byService.set(r.serviceName, g);
                     }
                     const fmtD = (iso: string) => {
@@ -597,11 +609,17 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                             <div key={g.name} className="stat-na-dates-row">
                               <strong className="stat-na-svc">{g.name}</strong>
                               <span className="stat-na-dates-list">
-                                {g.dates.map((d, i) => (
-                                  <span key={d.date + i} className={'stat-na-date-chip' + (d.status === 'bajarildi' ? ' is-done' : '')}>{fmtD(d.date)}</span>
-                                ))}
+                                {Array.from(g.dates.entries()).sort((a, b) => a[0].localeCompare(b[0])).map(([date, info]) => {
+                                  const allDone = info.done >= info.total;
+                                  return (
+                                    <span key={date} className={'stat-na-date-chip' + (allDone ? ' is-done' : info.done > 0 ? ' is-partial' : '')}
+                                      title={info.total > 1 ? `${info.done}/${info.total} mahal bajarildi` : ''}>
+                                      {fmtD(date)}{info.total > 1 ? <sup> ×{info.total}</sup> : null}
+                                    </span>
+                                  );
+                                })}
                               </span>
-                              <span className="stat-na-count">{g.dates.length} kun</span>
+                              <span className="stat-na-count">{g.dates.size} kun · {Array.from(g.dates.values()).reduce((x, v) => x + v.total, 0)} ish</span>
                             </div>
                           ))}
                         </div>

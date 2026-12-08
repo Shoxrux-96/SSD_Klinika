@@ -6523,3 +6523,5 @@ label,
 }
 .stat-na-date-chip.is-done { background: #dcfce7; color: #166534; border-color: #bbf7d0; text-decoration: line-through; }
 .stat-na-count { font-size: 11px; color: #64748b; font-weight: 600; }
+.stat-na-date-chip.is-partial { background: #fef3c7; color: #92400e; border-color: #fde68a; }
+.stat-na-date-chip sup { font-size: 9px; margin-left: 2px; }
