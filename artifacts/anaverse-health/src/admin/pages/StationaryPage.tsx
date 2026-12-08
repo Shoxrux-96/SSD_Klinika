@@ -4,15 +4,16 @@ import { StationaryTreatments } from './StationaryTreatments';
 type Props = {
   title: string;
   subtitle: string;
-  // Hamma statsionar to'lovlarini ko'radi, lekin o'zgartira olmaydi (registrator, kassir)
   readOnly?: boolean;
-  // Faqat o'zi davolagan/yo'naltirgan bemorlar (shifokor, stomatolog)
   self?: boolean;
 };
 
-// Statsionar sahifasi — rolga qarab: to'liq ko'rish (admin/registrator/kassir) yoki faqat o'z ulushi (shifokor).
 export function StationaryPage({ title, subtitle, readOnly, self }: Props) {
   const { user } = useAuth();
+  // Hamshira: hamma statsionar bemorlarni ko'radi (CRUD qilmaydi) — kunlik topshiriqlarni bajarish uchun.
+  const isNurse = user?.role === 'hamshira';
+  const effReadOnly = isNurse ? true : readOnly;
+  const effSelf = isNurse ? false : self;
   return (
     <div className="admin-page">
       <div className="admin-page-head">
@@ -22,7 +23,7 @@ export function StationaryPage({ title, subtitle, readOnly, self }: Props) {
         </div>
       </div>
       <section className="admin-card">
-        <StationaryTreatments readOnly={readOnly} onlyDoctor={self ? (user?.fullName ?? '') : undefined} />
+        <StationaryTreatments readOnly={effReadOnly} onlyDoctor={effSelf ? (user?.fullName ?? '') : undefined} />
       </section>
     </div>
   );

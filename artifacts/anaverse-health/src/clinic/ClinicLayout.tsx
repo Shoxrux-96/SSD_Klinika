@@ -39,6 +39,7 @@ const laborantSections: NavSection[] = [
 const hamshiraSections: NavSection[] = [
   { key: 'ishlar', label: 'Ishlar', items: [
     { to: '/clinic/nurse-work', icon: Syringe, label: 'Hamshira ishlari' },
+    { to: '/clinic/stationary', icon: BedDouble, label: 'Statsionar' },
     { to: '/clinic/patients', icon: Users, label: 'Bemorlar' },
   ]},
   { key: 'shaxsiy', label: 'Shaxsiy', items: [

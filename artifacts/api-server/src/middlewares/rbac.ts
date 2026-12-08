@@ -148,6 +148,11 @@ const RULES: Rule[] = [
   // --- Hamshira ishlari jurnali — hamshira o'zi kiritadi; admin/registrator nazorat qiladi.
   { path: "/nurse-jobs",    methods: ["GET"], roles: NURSE_OVERSIGHT },
   { path: "/nurse-jobs",    methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ["admin", "hamshira"] },
+  // --- Statsionar kunlik hamshira topshiriqlari — shifokor/stomatolog rejalashtiradi, hamshira bajaradi.
+  { path: "/nurse-assignments", methods: ["GET"], roles: ["admin", "shifokor", "hamshira", "registrator", "kassir"] },
+  { path: "/nurse-assignments", methods: ["POST", "PUT", "DELETE"], roles: ["admin", "shifokor"] },
+  // PATCH — shifokor rejani o'zgartirishi yoki hamshira "bajardim" deb belgilashi uchun.
+  { path: "/nurse-assignments", methods: ["PATCH"], roles: ["admin", "shifokor", "hamshira"] },
 
   // --- Tish kartasi: hamma ko'radi; yozish — admin, shifokor (stomatolog), texnik ---
   { path: "/dental-chart", methods: ["GET"], roles: [...ALL_STAFF, "texnik"] },

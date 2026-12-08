@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { BedDouble, Edit, FolderOpen, Plus, Save, Search, Trash2, X } from 'lucide-react';
+import { BedDouble, CheckCircle2, Edit, Eye, FolderOpen, Plus, Save, Search, Trash2, X } from 'lucide-react';
 import { CalendarField } from '../../components/ui/CalendarField';
 import { useEmployees, usePatients } from '../store';
 import { useTreatments } from '../clinicalData';
@@ -11,8 +11,9 @@ import {
 } from '../stationaryStore';
 import { useNurseServices } from '../nurseStore';
 import {
-  useNurseAssignments, addNurseAssignment, removeNurseAssignment,
+  useNurseAssignments, addNurseAssignment, removeNurseAssignment, updateNurseAssignment,
 } from '../nurseAssignmentsStore';
+import { addNurseJob } from '../nurseStore';
 
 function som(n: number): string {
   return new Intl.NumberFormat('uz-UZ').format(Math.round(n || 0)) + " so'm";
@@ -52,6 +53,9 @@ const emptyForm = (): FormState => ({
 
 export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoctor?: string; readOnly?: boolean } = {}) {
   const { user } = useAuth();
+  const role = user?.role;
+  const canEditPlan = role === 'admin' || role === 'shifokor' || role === 'stomatolog';
+  const canCompletePlan = role === 'hamshira';
   const nurseServices = useNurseServices();
   const assignments = useNurseAssignments();
   const [naSvcId, setNaSvcId] = useState<string>('');
@@ -335,10 +339,14 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                   </td>
                   <td><span className={`admin-chip chip-${r.status === 'chiqarildi' ? 'ok' : 'wait'}`}>{r.status}</span></td>
                   <td className="admin-cell-right">
-                    {!readOnly && <>
-                      <button className="admin-icon-btn sm" aria-label="Tahrirlash" onClick={() => openEdit(r)}><Edit size={14} /></button>
-                      <button className="admin-icon-btn sm" aria-label="O'chirish" onClick={() => handleDelete(r)}><Trash2 size={14} /></button>
-                    </>}
+                    {!readOnly ? (
+                      <>
+                        <button className="admin-icon-btn sm" aria-label="Tahrirlash" onClick={() => openEdit(r)}><Edit size={14} /></button>
+                        <button className="admin-icon-btn sm" aria-label="O'chirish" onClick={() => handleDelete(r)}><Trash2 size={14} /></button>
+                      </>
+                    ) : (
+                      <button className="admin-icon-btn sm" aria-label="Ko'rish" title={canCompletePlan ? "Kunlik topshiriqlarni ko'rish va bajarilganini belgilash" : "Ko'rish"} onClick={() => openEdit(r)}><Eye size={14} /></button>
+                    )}
                   </td>
                 </tr>
               );
@@ -508,8 +516,10 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                 <div className="stat-nurse-plan">
                   <div className="stat-pricing-head">
                     <span>Kunlik hamshira xizmatlari</span>
-                    <small>shifokor rejalashtiradi, hamshira bajaradi</small>
+                    <small>{canEditPlan ? 'shifokor rejalashtiradi, hamshira bajaradi' : canCompletePlan ? 'bajarganingizni belgilang' : 'faqat ko\'rish'}</small>
                   </div>
+                  {canEditPlan && (
+                  <>
                   <div className="appt-modal-row stat-na-form">
                     <label className="tw-label">
                       <span>Xizmat</span>
@@ -586,6 +596,8 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                       <Plus size={14} /> Har kunga
                     </button>
                   </div>
+                  </>
+                  )}
                   {(() => {
                     const rows = assignments.filter((a) => a.stationaryId === modal.id).sort((a, b) => a.date.localeCompare(b.date));
                     if (rows.length === 0) return <div style={{ color: '#64748b', fontSize: 12, padding: 6 }}>Hali topshiriq yo'q.</div>;
@@ -619,8 +631,36 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                                         : <span className="admin-chip chip-wait">kutilmoqda</span>}
                                     </td>
                                     <td>
-                                      {r.status !== 'bajarildi' && (
+                                      {canEditPlan && r.status !== 'bajarildi' && (
                                         <button className="admin-icon-btn sm" onClick={() => removeNurseAssignment(r.id)} aria-label="O'chirish"><Trash2 size={13} /></button>
+                                      )}
+                                      {canCompletePlan && r.status !== 'bajarildi' && (!r.assignedNurseId || r.assignedNurseId === user?.id) && (
+                                        <button className="admin-btn admin-btn-primary" style={{ padding: '4px 8px', fontSize: 11 }} onClick={async () => {
+                                          if (!user?.id) return;
+                                          const nurseAmt = Math.round(r.servicePrice * r.nurseShare / 100);
+                                          try {
+                                            const row: any = await addNurseJob({
+                                              employeeId: user.id,
+                                              serviceId: r.serviceId,
+                                              serviceName: r.serviceName,
+                                              servicePrice: r.servicePrice,
+                                              nurseShare: r.nurseShare,
+                                              amount: nurseAmt,
+                                              patientId: null,
+                                              patientName: modal.patientName || '',
+                                              stationaryId: r.stationaryId,
+                                              assignmentId: r.id,
+                                              date: r.date,
+                                              note: '',
+                                            } as any);
+                                            await updateNurseAssignment(r.id, {
+                                              status: 'bajarildi',
+                                              completedByNurseId: user.id,
+                                              completedAt: Date.now(),
+                                              nurseJobId: row?.id ?? null,
+                                            });
+                                          } catch (e) { console.error(e); alert("Xatolik"); }
+                                        }}><CheckCircle2 size={13} /> Bajardim</button>
                                       )}
                                     </td>
                                   </tr>
@@ -650,10 +690,12 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
               <div className="stat-missing">To'ldirilishi shart: {missing.join(', ')}</div>
             )}
             <div className="tw-foot">
-              <button type="button" className="admin-btn admin-btn-ghost" onClick={close}>Bekor qilish</button>
-              <button type="button" className="admin-btn admin-btn-primary" onClick={save} disabled={!valid}>
-                <Save size={15} /> Saqlash
-              </button>
+              <button type="button" className="admin-btn admin-btn-ghost" onClick={close}>{readOnly ? 'Yopish' : 'Bekor qilish'}</button>
+              {!readOnly && (
+                <button type="button" className="admin-btn admin-btn-primary" onClick={save} disabled={!valid}>
+                  <Save size={15} /> Saqlash
+                </button>
+              )}
             </div>
           </div>
         </div>
