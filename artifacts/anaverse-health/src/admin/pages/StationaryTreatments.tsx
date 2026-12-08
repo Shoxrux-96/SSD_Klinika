@@ -596,14 +596,13 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                     const done = rows.filter((r) => r.status === 'bajarildi').length;
                     // Xizmat bo'yicha guruhlab rejalashtirilgan sanalarni ko'rsatamiz (admin/shifokor/stomotolog/hamshira ko'radi)
                     // Har xizmat uchun: sana -> {total, done}; izohlar unikal to'planadi
-                    const byService = new Map<string, { name: string; dates: Map<string, { total: number; done: number }>; notes: Set<string> }>();
+                    const byService = new Map<string, { name: string; unitPrice: number; share: number; dates: Map<string, { total: number; done: number }>; notes: Set<string> }>();
                     for (const r of rows) {
-                      const g = byService.get(r.serviceName) || { name: r.serviceName, dates: new Map(), notes: new Set<string>() };
+                      const g = byService.get(r.serviceName) || { name: r.serviceName, unitPrice: r.servicePrice, share: r.nurseShare, dates: new Map(), notes: new Set<string>() };
                       const cur = g.dates.get(r.date) || { total: 0, done: 0 };
                       cur.total += 1;
                       if (r.status === 'bajarildi') cur.done += 1;
                       g.dates.set(r.date, cur);
-                      // Izohdan 'N/M mahal — ' qismini olib tashlab, dori qo'llanish matnini ajratib olamiz
                       const raw = (r.note || '').replace(/^\d+\/\d+\s+mahal(\s+—\s+)?/, '').trim();
                       if (raw) g.notes.add(raw);
                       byService.set(r.serviceName, g);
@@ -629,7 +628,7 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                                   );
                                 })}
                               </span>
-                              <span className="stat-na-count">{g.dates.size} kun · {Array.from(g.dates.values()).reduce((x, v) => x + v.total, 0)} ish</span>
+                              <span className="stat-na-count">{g.dates.size} kun · {(() => { const n = Array.from(g.dates.values()).reduce((x, v) => x + v.total, 0); const total = n * g.unitPrice; const nurse = Math.round(total * g.share / 100); return (<>{n} mahal · <strong>{som(g.unitPrice)} × {n}</strong> = <strong style={{ color: '#0f172a' }}>{som(total)}</strong> <span style={{ color: '#047857' }}>(hamshiraga {som(nurse)})</span></>); })()}</span>
                               {g.notes.size > 0 && (
                                 <div className="stat-na-notes">
                                   {Array.from(g.notes).map((n, i) => (
