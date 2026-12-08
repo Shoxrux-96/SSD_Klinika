@@ -2320,10 +2320,16 @@ const cashStyles = `
 .unpaid-paid-zero { color: #cbd5e1; font-weight: 600; }
 
 .unpaid-remaining-amount {
-  color: #b45309; font-weight: 700; font-size: 14.5px; font-variant-numeric: tabular-nums;
+  display: inline-block;
+  color: #dc2626; font-weight: 800; font-size: 14.5px; font-variant-numeric: tabular-nums;
+  background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px;
+  padding: 4px 10px;
 }
 .unpaid-debt-amount {
-  color: #dc2626; font-weight: 800; font-size: 14.5px; font-variant-numeric: tabular-nums;
+  display: inline-block;
+  color: #fff; font-weight: 800; font-size: 14.5px; font-variant-numeric: tabular-nums;
+  background: #dc2626; border: 1px solid #b91c1c; border-radius: 8px;
+  padding: 4px 10px;
 }
 .unpaid-overdue-tag {
   display: inline-block; background: #fef2f2; color: #b91c1c; font-style: normal;
