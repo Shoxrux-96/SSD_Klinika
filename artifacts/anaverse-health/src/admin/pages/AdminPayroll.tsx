@@ -290,13 +290,33 @@ export function AdminPayroll({
           nurseAmount += Number(j.amount) || 0;
         }
 
+        // Texnik daromadi — davolashlardagi texnik ulushi (TechEarnings sahifasi bilan BIR XIL).
+        let techShare = 0;
+        if (e.role === 'texnik' || e.position === 'Texnik xodim') {
+          for (const tr of treatments) {
+            if (!tr.date || tr.date < from || tr.date > to) continue;
+            const svcList = tr.services ?? (tr.service ? [tr.service] : []);
+            if (!svcList.length) continue;
+            const counts = new Map<string, number>();
+            for (const nm of svcList) counts.set(nm, (counts.get(nm) ?? 0) + 1);
+            for (const [nm, cnt] of counts) {
+              const sv = serviceByName.get(nm);
+              if (!sv) continue;
+              const pct = shareFor(e.fullName, nm);
+              if (!pct) continue;
+              const price = sv.somValue ?? sv.price ?? 0;
+              techShare += Math.round((price * cnt * pct) / 100);
+            }
+          }
+        }
+
         // Davomat asosida hisoblash: medical xodim ham davomat kiritishi kerak.
         // Boshqa sahifalar bilan bir xil formula (salaryInRange — [ssd-attendance-weighted]).
         const sal = salaryInRange(e.id, base, from, to);
         const baseGross = sal.gross;
         const baseTax = sal.tax;
         const baseProrated = sal.net;
-        const total = baseProrated + shareAmount + stat.total + labBonus + labWork + nurseAmount;
+        const total = baseProrated + shareAmount + stat.total + labBonus + labWork + nurseAmount + techShare;
 
         // group appts by date for daily breakdown
         const byDate: Record<string, { count: number; services: string[]; revenue: number; share: number }> = {};
@@ -317,6 +337,7 @@ export function AdminPayroll({
           labBonus, labRefCount,
           labWork, labWorkCount,
           nurseAmount,
+          techShare,
           baseGross, baseTax, baseProrated, total,
           orders,
           breakdown, byDate,
@@ -358,25 +379,44 @@ export function AdminPayroll({
           if (j.date < from || j.date > to) continue;
           nurseAmount += Number(j.amount) || 0;
         }
-        const extra = labWork + nurseAmount;
+        // Texnik daromadi — davolashlardagi texnik ulushi (TechEarnings sahifasi bilan BIR XIL).
+        let techShare = 0;
+        if (e.role === 'texnik' || e.position === 'Texnik xodim') {
+          for (const tr of treatments) {
+            if (!tr.date || tr.date < from || tr.date > to) continue;
+            const svcList = tr.services ?? (tr.service ? [tr.service] : []);
+            if (!svcList.length) continue;
+            const counts = new Map<string, number>();
+            for (const nm of svcList) counts.set(nm, (counts.get(nm) ?? 0) + 1);
+            for (const [nm, cnt] of counts) {
+              const sv = serviceByName.get(nm);
+              if (!sv) continue;
+              const pct = shareFor(e.fullName, nm);
+              if (!pct) continue;
+              const price = sv.somValue ?? sv.price ?? 0;
+              techShare += Math.round((price * cnt * pct) / 100);
+            }
+          }
+        }
+        const extra = labWork + nurseAmount + techShare;
         return {
           employee: e, entry, gross, cur, rate,
           present: s.present, late: s.late, absent: s.absent,
           workedDays: s.worked,
           tax: s.tax,
           net: s.net,
-          labWork, labWorkCount, nurseAmount, extra,
+          labWork, labWorkCount, nurseAmount, techShare, extra,
           payTotal: s.net + extra,
         };
       });
-  }, [employees, payroll, attendance, from, to, query, period, anchor, labTests, serviceByName, shareFor, nurseJobs]);
+  }, [employees, payroll, attendance, from, to, query, period, anchor, labTests, serviceByName, shareFor, nurseJobs, treatments]);
 
   const medTotals = useMemo(() => medicalRows.reduce((a, r) => ({
     base: a.base + r.baseProrated,
     baseGross: a.baseGross + r.baseGross,
     baseTax: a.baseTax + r.baseTax,
     revenue: a.revenue + r.revenue,
-    share: a.share + r.shareAmount + r.stat.total + r.labBonus + r.labWork + r.nurseAmount,
+    share: a.share + r.shareAmount + r.stat.total + r.labBonus + r.labWork + r.nurseAmount + r.techShare,
     orders: a.orders + r.orders.amount,
     ordersCount: a.ordersCount + r.orders.count,
     total: a.total + r.total,
@@ -553,11 +593,12 @@ export function AdminPayroll({
                           {r.revenue > 0 ? fmtMoney(r.revenue) : <span style={{ color: '#94a3b8' }}>—</span>}
                         </td>
                         <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: '#16a34a', fontWeight: 600 }}>
-                          {(r.shareAmount + r.stat.total + r.labBonus + r.labWork + r.nurseAmount) > 0 ? fmtMoney(r.shareAmount + r.stat.total + r.labBonus + r.labWork + r.nurseAmount) : <span style={{ color: '#94a3b8' }}>—</span>}
+                          {(r.shareAmount + r.stat.total + r.labBonus + r.labWork + r.nurseAmount + r.techShare) > 0 ? fmtMoney(r.shareAmount + r.stat.total + r.labBonus + r.labWork + r.nurseAmount + r.techShare) : <span style={{ color: '#94a3b8' }}>—</span>}
                           {r.stat.total > 0 && <div style={{ fontSize: 11, fontWeight: 500, color: '#64748b' }}>statsionar: {fmtMoney(r.stat.total)}</div>}
                           {r.labBonus > 0 && <div style={{ fontSize: 11, fontWeight: 500, color: '#64748b' }}>lab bonus: {fmtMoney(r.labBonus)}</div>}
                           {r.labWork > 0 && <div style={{ fontSize: 11, fontWeight: 500, color: '#64748b' }}>lab ishi: {fmtMoney(r.labWork)} ({r.labWorkCount} ta)</div>}
                           {r.nurseAmount > 0 && <div style={{ fontSize: 11, fontWeight: 500, color: '#64748b' }}>hamshira ishi: {fmtMoney(r.nurseAmount)}</div>}
+                          {r.techShare > 0 && <div style={{ fontSize: 11, fontWeight: 500, color: '#64748b' }}>texnik ishi: {fmtMoney(r.techShare)}</div>}
                         </td>
                         <td style={{ textAlign: 'center' }}>
                           <span className="admin-chip">{r.orders.count}</span>
@@ -697,6 +738,7 @@ export function AdminPayroll({
                       {fmtMoney(r.payTotal)}
                       {r.labWork > 0 && <div style={{ fontSize: 11, fontWeight: 500, color: '#64748b' }}>maosh {fmtMoney(r.net)} + lab ishi {fmtMoney(r.labWork)} ({r.labWorkCount} ta)</div>}
                       {r.nurseAmount > 0 && <div style={{ fontSize: 11, fontWeight: 500, color: '#64748b' }}>maosh {fmtMoney(r.net)} + hamshira ishi {fmtMoney(r.nurseAmount)}</div>}
+                      {r.techShare > 0 && <div style={{ fontSize: 11, fontWeight: 500, color: '#64748b' }}>maosh {fmtMoney(r.net)} + texnik ishi {fmtMoney(r.techShare)}</div>}
                     </td>
                     <td>
                       <button className="admin-icon-btn sm" title="Oylik maoshni oʻzgartirish"

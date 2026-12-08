@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Banknote, Calculator, Wallet, TrendingUp, Calendar } from 'lucide-react';
 import { useAuth, getAuthToken } from '../auth/AuthContext';
 import { useEmployees, useServices, useAppointments, useAssignments, makeShareLookup } from '../admin/store';
-import { useTreatments, useLabTests } from '../admin/clinicalData';
+import { useTreatments, useLabTests, labTestDate } from '../admin/clinicalData';
 import { salaryInRange, INCOME_TAX } from '../admin/attendanceStore';
 import { DoctorIncome } from './DoctorIncome';
 import { NurseIncome } from './NurseIncome';
@@ -77,25 +77,20 @@ function DoctorPayrollInner() {
     return treatments.filter((t) => t.doctor === me.fullName || t.doctor === me.id);
   }, [treatments, me, isLaborant]);
 
-  const labMine = useMemo(() => {
-    if (!me || !isLaborant) return [];
-    return labTests.filter((l) =>
-      l.laborant === me.fullName || l.laborant === me.id ||
-      l.labDoctor === me.fullName || l.labDoctor === me.id,
-    );
-  }, [labTests, me, isLaborant]);
-
   const monthTreatments = useMemo(
     () => treatmentsMine.filter((t) => t.date >= from && t.date <= to && t.status === 'yakunlandi'),
     [treatmentsMine, from, to],
   );
 
+  // Laborant daromadi — admin (Hodimlar daromadi) bilan BIR XIL formula:
+  // o'zi bajargan lab tahlillari, narx XIZMAT KATALOGIDAN (l.testType), sana = labTestDate.
   const monthLabs = useMemo(
-    () => labMine.filter((l) => {
-      const d = l.docDate ?? '';
-      return d >= from && d <= to && l.status === 'tayyor';
+    () => labTests.filter((l) => {
+      if (!me || (l.laborant !== me.fullName && l.laborant !== me.id)) return false;
+      const d = labTestDate(l);
+      return !!d && d >= from && d <= to;
     }),
-    [labMine, from, to],
+    [labTests, me, from, to],
   );
 
   // Oyning qabullari (ko'rik va b.) — shifokor uchun qo'shimcha manba (MyEarnings, StomatologIncome bilan bir xil).
@@ -109,9 +104,9 @@ function DoctorPayrollInner() {
     if (isLaborant) {
       let total = 0;
       for (const l of monthLabs) {
-        if (!l.treatmentId) continue;
-        const tr = treatments.find((t) => t.id === l.treatmentId);
-        total += Number(tr?.amount) || 0;
+        const svc = serviceByName.get(l.testType);
+        const price = svc ? (svc.currency === 'som' ? svc.price : (svc.somValue ?? svc.price)) : 0;
+        total += price;
       }
       return total;
     }
@@ -130,12 +125,10 @@ function DoctorPayrollInner() {
     let total = 0;
     if (isLaborant) {
       for (const l of monthLabs) {
-        if (!l.treatmentId) continue;
-        const tr = treatments.find((t) => t.id === l.treatmentId);
-        if (!tr) continue;
-        const svcName = tr.service ?? tr.services?.[0] ?? '';
-        const pct = shareFor(me.fullName, svcName);
-        total += Math.round(((Number(tr.amount) || 0) * pct) / 100);
+        const svc = serviceByName.get(l.testType);
+        const price = svc ? (svc.currency === 'som' ? svc.price : (svc.somValue ?? svc.price)) : 0;
+        const pct = shareFor(me.fullName, l.testType);
+        total += Math.round((price * pct) / 100);
       }
     } else {
       for (const t of monthTreatments) {
@@ -209,15 +202,16 @@ function DoctorPayrollInner() {
               {workCount === 0 ? (
                 <tr><td colSpan={5} className="admin-cell-muted" style={{ textAlign: 'center', padding: 24 }}>Shu oyda ish yo‘q</td></tr>
               ) : isLaborant ? (
-                monthLabs.sort((a, b) => (b.docDate ?? '').localeCompare(a.docDate ?? '')).map((l) => {
-                  const tr = treatments.find((t) => t.id === l.treatmentId);
+                monthLabs.slice().sort((a, b) => (labTestDate(b) ?? '').localeCompare(labTestDate(a) ?? '')).map((l) => {
+                  const svc = serviceByName.get(l.testType);
+                  const price = svc ? (svc.currency === 'som' ? svc.price : (svc.somValue ?? svc.price)) : 0;
                   return (
                     <tr key={l.id}>
-                      <td className="admin-cell-time">{l.docDate ?? '—'}</td>
+                      <td className="admin-cell-time">{labTestDate(l) ?? '—'}</td>
                       <td><strong>{l.patientName}</strong></td>
                       <td className="admin-cell-muted">{l.testType}</td>
                       <td>{l.status}</td>
-                      <td className="admin-cell-right"><strong>{fmtSom(Number(tr?.amount) || 0)}</strong></td>
+                      <td className="admin-cell-right"><strong>{fmtSom(price)}</strong></td>
                     </tr>
                   );
                 })
