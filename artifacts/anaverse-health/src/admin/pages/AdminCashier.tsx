@@ -7,8 +7,8 @@ import {
 } from 'lucide-react';
 import { CalendarField } from '../../components/ui/CalendarField';
 import { usePatients, useServices, useEmployees, useAssignments, makeShareLookup } from '../store';
-import { useTreatments, treatmentTechAmount, treatmentPayable } from '../clinicalData';
-import { useStationary, computeStationary, statEffectiveDate } from '../stationaryStore';
+import { useTreatments, treatmentTechAmount, treatmentPayable, useLabTests, labTestDate } from '../clinicalData';
+import { useStationary, computeStationary, statEffectiveDate, useStationaryEarnings, attributeStationaryEarnings } from '../stationaryStore';
 import { useTechProducts } from '../techStore';
 import { useTechWorks, markTechWorkPaid } from '../techWorksStore';
 import {
@@ -198,22 +198,8 @@ export function AdminCashier() {
   const [from, setFrom] = useState<string>(todayStr);
   const [to, setTo] = useState<string>(todayStr);
 
-  // Hamshira xizmatlari — ulush asosida kirim/chiqim hisobi (yoqilgan davr: from..to)
-  // MUHIM: Kassaga faqat BAJARILGAN mahallar hisoblanadi. Reja (hali bajarilmagan) — ma'lumot uchun.
+  // Bajarilgan hamshira ishlari (nurse_jobs) — qarz hisobi va hisoblashishda ishlatiladi.
   const nurseJobs = useNurseJobs();
-  const nurseAssignments = useNurseAssignments();
-  const nurseInRange = useMemo(() => {
-    // Bajarilgan ishlar — bu nurse_jobs (ular faqat 'Bajardim' bosilganda yaratiladi)
-    const doneRows = nurseJobs.filter((j) => j.date >= from && j.date <= to && (j.servicePrice || 0) > 0);
-    const total = doneRows.reduce((s, j) => s + (j.servicePrice || 0), 0);
-    const nurse = doneRows.reduce((s, j) => s + (j.amount || 0), 0);
-    const clinic = Math.max(0, total - nurse);
-    // Reja — bu nurse_assignments. Hali bajarilmagan (kutilmoqda) — faqat ma'lumot
-    const planned = nurseAssignments.filter((a) => a.date >= from && a.date <= to);
-    const pending = planned.filter((a) => a.status !== 'bajarildi');
-    const pendingSum = pending.reduce((s, a) => s + (a.servicePrice || 0), 0);
-    return { rows: doneRows, total, nurse, clinic, count: doneRows.length, pendingCount: pending.length, pendingSum, plannedCount: planned.length };
-  }, [nurseJobs, nurseAssignments, from, to]);
   const [tab, setTab] = useState<Tab>('tolanmagan');
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
@@ -527,43 +513,6 @@ export function AdminCashier() {
         </div>
       </div>
 
-      {/* Hamshira xizmatlari — ulush asosida kirim/chiqim */}
-      {(nurseInRange.count > 0 || nurseInRange.plannedCount > 0) && (
-        <div className="cash-nurse-card">
-          <div className="cash-nurse-head">
-            <strong>Hamshira xizmatlari — ulush taqsimoti</strong>
-            <small>{from} — {to} · <strong style={{ color: '#047857' }}>{nurseInRange.count} bajarildi</strong> {nurseInRange.pendingCount > 0 ? <> · <strong style={{ color: '#a16207' }}>{nurseInRange.pendingCount} kutilmoqda</strong></> : null} · <span style={{ color: '#64748b' }}>to'lov «To'lanmagan» ro'yxatida</span></small>
-          </div>
-          <div className="cash-nurse-row">
-            <div><small>Bajarilgan xizmatlar jami</small><strong>{fmtSum(nurseInRange.total)}</strong></div>
-            <div><small>Hamshiralarga</small><strong style={{ color: '#047857' }}>{fmtSum(nurseInRange.nurse)}</strong></div>
-            <div><small>Klinikaga qoladi</small><strong style={{ color: '#1d4ed8' }}>{fmtSum(nurseInRange.clinic)}</strong></div>
-          </div>
-          {nurseInRange.pendingCount > 0 && (
-            <div className="cash-nurse-pending">
-              <small>Kutilmoqda — hali bajarilmagan (kassada hisoblanmaydi):</small>
-              <strong>{nurseInRange.pendingCount} mahal · rejada {fmtSum(nurseInRange.pendingSum)}</strong>
-            </div>
-          )}
-          <details className="cash-nurse-details">
-            <summary>Tafsilot ({nurseInRange.count} ta)</summary>
-            <div className="cash-nurse-list">
-              {nurseInRange.rows.map((j) => (
-                <div key={j.id} className="cash-nurse-item">
-                  <span className="cn-svc">{j.serviceName}</span>
-                  <span className="cn-date">{j.date}</span>
-                  <span className="cn-pt">{j.patientName || '—'}</span>
-                  <span>{fmtSum(j.servicePrice || 0)}</span>
-                  <span>{j.nurseShare}%</span>
-                  <span style={{ color: '#047857' }}>{fmtSum(j.amount)}</span>
-                  <span style={{ color: '#1d4ed8' }}>{fmtSum(Math.max(0, (j.servicePrice || 0) - j.amount))}</span>
-                </div>
-              ))}
-            </div>
-          </details>
-        </div>
-      )}
-
       {/* Tabs row */}
       <div className="cash-tabs-wrap">
         <div className="cash-tabs">
@@ -723,6 +672,78 @@ function HisoblashishPanel({
   const assignments = useAssignments();
   const shareFor = useMemo(() => makeShareLookup(medicals, services, assignments), [medicals, services, assignments]);
 
+  // Har bir roldagi hodimning BAJARGAN ishlari va ulushlari asosida davr daromadi.
+  const allEmployees = useEmployees().filter((e) => !e.archived);
+  const nurseJobs = useNurseJobs();
+  const techWorks = useTechWorks();
+  const labTests = useLabTests();
+  const statEarnRows = useStationaryEarnings();
+  const ROLE_LABEL: Record<string, string> = {
+    shifokor: 'Shifokor', stomatolog: 'Stomatolog', laborant: 'Laborant',
+    hamshira: 'Hamshira', texnik: 'Texnik', registrator: 'Registrator',
+    kassir: 'Kassir', admin: 'Admin', hodim: 'Hodim',
+  };
+  const ROLE_ORDER = ['shifokor', 'stomatolog', 'laborant', 'hamshira', 'texnik'];
+
+  const staffEarnings = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const rows = allEmployees.map((e) => {
+      // 1) Davolash ulushi — kassaga to'langan to'lovlardan (collected), ulush % xizmatdan.
+      let treat = 0;
+      for (const pmt of payments) {
+        if (pmt.doctorId !== e.id) continue;
+        const d = ymd(pmt.date);
+        if (d < from || d > to) continue;
+        treat += pmt.total * (shareFor(e.fullName, pmt.serviceName) / 100);
+      }
+      // 2) Statsionar — API (kassaga to'langan ulush asosida), olib boruvchi + yo'naltirgan.
+      const stat = attributeStationaryEarnings(statEarnRows, from, to, e.id, e.fullName).total;
+      // 3) Laboratoriya ishi — o'zi bajargan lab xizmatlari (narx × ulush%).
+      let lab = 0;
+      for (const l of labTests) {
+        if (l.laborant !== e.fullName && l.laborant !== e.id) continue;
+        const d = labTestDate(l);
+        if (!d || d < from || d > to) continue;
+        const svc = serviceByName.get(l.testType);
+        const price = svc ? (svc.currency === 'som' ? svc.price : (svc.somValue ?? svc.price)) : 0;
+        lab += price * (shareFor(e.fullName, l.testType) / 100);
+      }
+      // 4) Hamshira xizmatlari — bajarilgan nurse_jobs ulushi.
+      let nurse = 0;
+      for (const j of nurseJobs) {
+        if (j.employeeId !== e.id) continue;
+        if (j.date < from || j.date > to) continue;
+        nurse += Number(j.amount) || 0;
+      }
+      // 5) Texnik ishlar — yakunlangan va to'langan ishlar summasi.
+      let tech = 0;
+      for (const w of techWorks) {
+        if (w.employeeId !== e.id) continue;
+        if ((w.date || '') < from || (w.date || '') > to) continue;
+        if (w.status !== 'yakunlandi' || w.paymentStatus !== 'paid') continue;
+        tech += Number(w.amount) || 0;
+      }
+      const total = Math.round(treat + stat + lab + nurse + tech);
+      return {
+        id: e.id, name: e.fullName, role: e.role ?? 'hodim',
+        treat: Math.round(treat), stat: Math.round(stat), lab: Math.round(lab),
+        nurse: Math.round(nurse), tech: Math.round(tech), total,
+      };
+    }).filter((r) => r.total > 0 && (!q || r.name.toLowerCase().includes(q) || (ROLE_LABEL[r.role] ?? r.role).toLowerCase().includes(q)));
+    rows.sort((a, b) => {
+      const ra = ROLE_ORDER.indexOf(a.role); const rb = ROLE_ORDER.indexOf(b.role);
+      const oa = ra < 0 ? 99 : ra; const ob = rb < 0 ? 99 : rb;
+      if (oa !== ob) return oa - ob;
+      return b.total - a.total;
+    });
+    const grand = rows.reduce((acc, r) => ({
+      treat: acc.treat + r.treat, stat: acc.stat + r.stat, lab: acc.lab + r.lab,
+      nurse: acc.nurse + r.nurse, tech: acc.tech + r.tech, total: acc.total + r.total,
+    }), { treat: 0, stat: 0, lab: 0, nurse: 0, tech: 0, total: 0 });
+    return { rows, grand };
+  }, [allEmployees, payments, statEarnRows, labTests, nurseJobs, techWorks, serviceByName, shareFor, from, to, query]);
+
+
   // "Shifokorlar ulushi" to'lovlar tarixidan quriladi.
   // Har bir to'lov = alohida qator; ulush % xizmatdan olinadi.
   type Line = {
@@ -811,6 +832,60 @@ function HisoblashishPanel({
           <strong className="cash-mini-val">{fmtSum(totals.ulush)}</strong>
         </div>
       </div>
+
+      <section className="cash-panel" style={{ marginBottom: 14 }}>
+        <div className="cash-panel-head" style={{ gap: 12, flexWrap: 'wrap' }}>
+          <h3>Hodimlar daromadi (bajargan ishlari bo'yicha) — {periodLabel}</h3>
+          <small style={{ marginLeft: 'auto' }}>{staffEarnings.rows.length} ta hodim · jami {fmtSum(staffEarnings.grand.total)}</small>
+        </div>
+        <div className="cash-table-wrap">
+          <table className="cash-table">
+            <thead>
+              <tr>
+                <th>Hodim</th>
+                <th>Rol</th>
+                <th className="cash-num">Davolash</th>
+                <th className="cash-num">Statsionar</th>
+                <th className="cash-num">Laboratoriya</th>
+                <th className="cash-num">Hamshira</th>
+                <th className="cash-num">Texnik</th>
+                <th className="cash-num">Kunlik daromad</th>
+              </tr>
+            </thead>
+            <tbody>
+              {staffEarnings.rows.length === 0 && (
+                <tr><td colSpan={8} className="cash-empty">Bu davrda daromad yo'q</td></tr>
+              )}
+              {staffEarnings.rows.map((r) => (
+                <tr key={r.id}>
+                  <td className="cash-cell-wrap"><strong>{r.name}</strong></td>
+                  <td><span className="cash-chip" style={{ background: '#eef2ff', color: '#4338ca' }}>{ROLE_LABEL[r.role] ?? r.role}</span></td>
+                  <td className="cash-num cash-nowrap">{r.treat > 0 ? fmtSum(r.treat) : '—'}</td>
+                  <td className="cash-num cash-nowrap">{r.stat > 0 ? fmtSum(r.stat) : '—'}</td>
+                  <td className="cash-num cash-nowrap">{r.lab > 0 ? fmtSum(r.lab) : '—'}</td>
+                  <td className="cash-num cash-nowrap">{r.nurse > 0 ? fmtSum(r.nurse) : '—'}</td>
+                  <td className="cash-num cash-nowrap">{r.tech > 0 ? fmtSum(r.tech) : '—'}</td>
+                  <td className="cash-num cash-commission cash-nowrap"><strong>{fmtSum(r.total)}</strong></td>
+                </tr>
+              ))}
+            </tbody>
+            {staffEarnings.rows.length > 0 && (
+              <tfoot>
+                <tr>
+                  <td>Jami</td>
+                  <td></td>
+                  <td className="cash-num cash-nowrap">{fmtSum(staffEarnings.grand.treat)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(staffEarnings.grand.stat)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(staffEarnings.grand.lab)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(staffEarnings.grand.nurse)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(staffEarnings.grand.tech)}</td>
+                  <td className="cash-num cash-commission cash-nowrap"><strong>{fmtSum(staffEarnings.grand.total)}</strong></td>
+                </tr>
+              </tfoot>
+            )}
+          </table>
+        </div>
+      </section>
 
       <section className="cash-panel">
         <div className="cash-panel-head" style={{ gap: 12, flexWrap: 'wrap' }}>
