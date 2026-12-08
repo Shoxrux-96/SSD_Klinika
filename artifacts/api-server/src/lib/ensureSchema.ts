@@ -35,6 +35,14 @@ const STEPS: string[] = [
   `CREATE INDEX IF NOT EXISTS na_date_idx       ON nurse_assignments (date)`,
   `CREATE INDEX IF NOT EXISTS na_status_idx     ON nurse_assignments (status)`,
   `CREATE INDEX IF NOT EXISTS na_assigned_idx   ON nurse_assignments (assigned_nurse_id)`,
+  // Eski topshiriqlarga bemor ismini statsionar yozuvidan to'ldiramiz (bir martalik, idempotent).
+  `UPDATE nurse_assignments na
+     SET patient_name = st.patient_name,
+         patient_id   = COALESCE(na.patient_id, st.patient_id)
+     FROM stationary_treatments st
+    WHERE na.stationary_id = st.id
+      AND COALESCE(NULLIF(na.patient_name, ''), NULL) IS NULL
+      AND COALESCE(NULLIF(st.patient_name, ''), NULL) IS NOT NULL`,
 ];
 
 export async function ensureSchema(): Promise<void> {
