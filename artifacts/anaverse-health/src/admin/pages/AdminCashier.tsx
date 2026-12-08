@@ -359,7 +359,7 @@ export function AdminCashier() {
     for (const j of nurseJobs) {
       const sid = (j.stationaryId || '').trim();
       if (!sid || (j.servicePrice || 0) <= 0) continue;
-      const g = njByStationary.get(sid) || { patientName: j.patientName || '', patientId: j.patientId ?? null, dates: [], items: new Map(), total: 0 };
+      const g = njByStationary.get(sid) || { patientName: j.patientName || '', patientId: j.patientId ?? null, dates: [] as string[], items: new Map<string, { count: number; sum: number }>(), total: 0 };
       if (!g.patientName && j.patientName) g.patientName = j.patientName;
       g.dates.push(j.date);
       const it = g.items.get(j.serviceName) || { count: 0, sum: 0 };

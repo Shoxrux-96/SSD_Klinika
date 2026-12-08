@@ -14,12 +14,15 @@ export function StationaryPage({ title, subtitle, readOnly, self }: Props) {
   const isNurse = user?.role === 'hamshira';
   const effReadOnly = isNurse ? true : readOnly;
   const effSelf = isNurse ? false : self;
+  // Hamshira sahifasi registratorniki bilan bir xil ko'rinadi.
+  const effTitle = isNurse ? "Statsionar to'lovlari" : title;
+  const effSubtitle = isNurse ? "Barcha statsionar bemorlar va kunlik to'lovlar (faqat ko'rish)." : subtitle;
   return (
     <div className="admin-page">
       <div className="admin-page-head">
         <div>
-          <h1>{title}</h1>
-          <p>{subtitle}</p>
+          <h1>{effTitle}</h1>
+          <p>{effSubtitle}</p>
         </div>
       </div>
       <section className="admin-card">

@@ -74,6 +74,8 @@ export function AdminPatients() {
     : loc.pathname.startsWith('/reception') ? '/reception'
     : loc.pathname.startsWith('/cashier') ? '/cashier' : '/admin';
   const canAddPatient = ROLES_CAN_ADD_PATIENT.has(user?.role ?? 'admin');
+  // Hamshira faqat profilni ko'radi — tahrirlash/arxivlash yo'q.
+  const canEditPatient = user?.role !== 'hamshira';
   const [tab, setTab] = useState<'active' | 'archived'>('active');
   const [dateFilter, setDateFilter] = useState<DateFilter>('all');
   const [query, setQuery] = useState('');
@@ -280,15 +282,17 @@ export function AdminPatients() {
                       >
                         <FileHeart size={14} />
                       </button>
-                      <button
-                        className="admin-icon-btn sm ok"
-                        aria-label="Tahrirlash"
-                        title="Tahrirlash"
-                        onClick={() => setViewing({ patient: p, mode: 'edit' })}
-                      >
-                        <Edit3 size={14} />
-                      </button>
-                      {p.archived ? (
+                      {canEditPatient && (
+                        <button
+                          className="admin-icon-btn sm ok"
+                          aria-label="Tahrirlash"
+                          title="Tahrirlash"
+                          onClick={() => setViewing({ patient: p, mode: 'edit' })}
+                        >
+                          <Edit3 size={14} />
+                        </button>
+                      )}
+                      {canEditPatient && (p.archived ? (
                         <button
                           className="admin-icon-btn sm"
                           aria-label="Arxivdan chiqarish"
@@ -306,7 +310,7 @@ export function AdminPatients() {
                         >
                           <Archive size={14} />
                         </button>
-                      )}
+                      ))}
                     </div>
                   </td>
                 </tr>
@@ -321,6 +325,7 @@ export function AdminPatients() {
         <PatientProfileModal
           patient={viewing.patient}
           initialMode={viewing.mode}
+          canEdit={canEditPatient}
           onClose={() => setViewing(null)}
           onSave={async (patch) => { await updatePatient(viewing.patient.id, patch); setViewing(null); }}
         />
@@ -611,12 +616,13 @@ function PatientAddModal({ onClose, onSave, existingPatients }: { onClose: () =>
 }
 
 export function PatientProfileModal({
-  patient, initialMode, onClose, onSave,
+  patient, initialMode, onClose, onSave, canEdit = true,
 }: {
   patient: Patient;
   initialMode: 'view' | 'edit';
   onClose: () => void;
   onSave: (patch: Partial<Patient>) => void | Promise<void>;
+  canEdit?: boolean;
 }) {
   const [mode, setMode] = useState<'view' | 'edit'>(initialMode);
   const [fullName, setFullName] = useState(patient.fullName);
@@ -854,11 +860,11 @@ export function PatientProfileModal({
                 <CheckCircle2 size={15} /> Saqlash
               </button>
             </>
-          ) : (
+          ) : (canEdit && (
             <button type="button" className="admin-btn admin-btn-brand" onClick={() => setMode('edit')}>
               <Edit3 size={15} /> Tahrirlash
             </button>
-          )}
+          ))}
         </div>
       </form>
     </div>

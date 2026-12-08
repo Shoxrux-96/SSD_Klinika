@@ -62,6 +62,7 @@ export function AdminPatientPage({ patientId, embedded }: { patientId?: string; 
   const canEditTeeth = DENTAL_EDIT_ROLES.includes(user?.role ?? '');
   // Davolash yozuvini yaratish/tahrirlash — faqat shifokor rollari. Hamshira/laborant: faqat ko'rish.
   const canEditTreatment = ['admin', 'shifokor', 'stomatolog'].includes(role);
+  const canEditPatient = role !== 'hamshira'; // hamshira faqat ko'radi
 
   const [tab, setTab] = useState<Tab>('visits');
   const [cardOpen, setCardOpen] = useState(false);
@@ -191,9 +192,11 @@ export function AdminPatientPage({ patientId, embedded }: { patientId?: string; 
           <button className="admin-btn admin-btn-ghost pp-form-btn" onClick={() => setCardOpen(true)}>
             <FileHeart size={14} /> 043-forma
           </button>
-          <button className="admin-btn admin-btn-ghost" onClick={() => setEditOpen(true)}>
-            <Edit3 size={14} /> Tahrirlash
-          </button>
+          {canEditPatient && (
+            <button className="admin-btn admin-btn-ghost" onClick={() => setEditOpen(true)}>
+              <Edit3 size={14} /> Tahrirlash
+            </button>
+          )}
         </div>
       </div>
 
