@@ -655,17 +655,22 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                         <div className="stat-na-table-wrap">
                           <table className="admin-table stat-na-table">
                             <thead>
-                              <tr><th>Sana</th><th>Xizmat</th><th>Hamshira</th><th>Narx</th><th>Ulush %</th><th>Hamshiraga</th><th>Status</th><th></th></tr>
+                              <tr><th>Sana</th><th>Xizmat</th><th>Mahal</th><th>Izoh (dori · qo'llanish)</th><th>Hamshira</th><th className="admin-cell-right">Narx</th><th className="admin-cell-right">Ulush %</th><th className="admin-cell-right">Hamshiraga</th><th>Status</th><th></th></tr>
                             </thead>
                             <tbody>
                               {rows.map((r) => {
                                 const nurse = employees.find((e) => e.id === r.assignedNurseId);
                                 const completer = employees.find((e) => e.id === r.completedByNurseId);
                                 const nurseAmt = Math.round(r.servicePrice * r.nurseShare / 100);
+                                const mahalMatch = (r.note || '').match(/^(\d+)\/(\d+)\s+mahal/);
+                                const mahalLabel = mahalMatch ? `${mahalMatch[1]}/${mahalMatch[2]}` : '—';
+                                const izohText = (r.note || '').replace(/^\d+\/\d+\s+mahal(\s+—\s+)?/, '').trim();
                                 return (
                                   <tr key={r.id}>
                                     <td>{r.date}</td>
                                     <td>{r.serviceName}</td>
+                                    <td><span className="admin-chip chip-info">{mahalLabel}</span></td>
+                                    <td style={{ maxWidth: 260, fontSize: 12, color: '#4c1d95' }}>{izohText ? <>💊 {izohText}</> : <span style={{ color: '#94a3b8' }}>—</span>}</td>
                                     <td>{nurse?.fullName || <span style={{ color: '#64748b' }}>— har qaysi —</span>}</td>
                                     <td className="admin-cell-right">{som(r.servicePrice)}</td>
                                     <td className="admin-cell-right">{r.nurseShare}%</td>
@@ -714,7 +719,7 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                             </tbody>
                             <tfoot>
                               <tr>
-                                <td colSpan={3}><strong>Jami ({rows.length} ta · {done} bajarildi)</strong></td>
+                                <td colSpan={5}><strong>Jami ({rows.length} ta · {done} bajarildi)</strong></td>
                                 <td className="admin-cell-right"><strong>{som(sumSvc)}</strong></td>
                                 <td />
                                 <td className="admin-cell-right" style={{ color: '#047857' }}><strong>{som(sumNurse)}</strong></td>

@@ -6545,3 +6545,5 @@ label,
   font-size: 12px; color: #78350f;
 }
 .cash-nurse-pending strong { color: #92400e; font-size: 13px; }
+
+.admin-chip.chip-info { background: #e0e7ff; color: #3730a3; border: 1px solid #c7d2fe; }
