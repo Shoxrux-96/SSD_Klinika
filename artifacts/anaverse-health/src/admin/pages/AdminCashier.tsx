@@ -17,6 +17,7 @@ import {
 import { useContactSettings } from '../../contactSettings';
 import { LabPaymentsCard } from './LabPaymentsCard';
 import { useNurseJobs } from '../nurseStore';
+import { useNurseAssignments } from '../nurseAssignmentsStore';
 
 /* ---------------- Types & API glue ---------------- */
 type Method = 'naqd' | 'plastik' | 'bank';
@@ -196,14 +197,21 @@ export function AdminCashier() {
   const [to, setTo] = useState<string>(todayStr);
 
   // Hamshira xizmatlari — ulush asosida kirim/chiqim hisobi (yoqilgan davr: from..to)
+  // MUHIM: Kassaga faqat BAJARILGAN mahallar hisoblanadi. Reja (hali bajarilmagan) — ma'lumot uchun.
   const nurseJobs = useNurseJobs();
+  const nurseAssignments = useNurseAssignments();
   const nurseInRange = useMemo(() => {
-    const rows = nurseJobs.filter((j) => j.date >= from && j.date <= to && (j.servicePrice || 0) > 0);
-    const total = rows.reduce((s, j) => s + (j.servicePrice || 0), 0);
-    const nurse = rows.reduce((s, j) => s + (j.amount || 0), 0);
+    // Bajarilgan ishlar — bu nurse_jobs (ular faqat 'Bajardim' bosilganda yaratiladi)
+    const doneRows = nurseJobs.filter((j) => j.date >= from && j.date <= to && (j.servicePrice || 0) > 0);
+    const total = doneRows.reduce((s, j) => s + (j.servicePrice || 0), 0);
+    const nurse = doneRows.reduce((s, j) => s + (j.amount || 0), 0);
     const clinic = Math.max(0, total - nurse);
-    return { rows, total, nurse, clinic, count: rows.length };
-  }, [nurseJobs, from, to]);
+    // Reja — bu nurse_assignments. Hali bajarilmagan (kutilmoqda) — faqat ma'lumot
+    const planned = nurseAssignments.filter((a) => a.date >= from && a.date <= to);
+    const pending = planned.filter((a) => a.status !== 'bajarildi');
+    const pendingSum = pending.reduce((s, a) => s + (a.servicePrice || 0), 0);
+    return { rows: doneRows, total, nurse, clinic, count: doneRows.length, pendingCount: pending.length, pendingSum, plannedCount: planned.length };
+  }, [nurseJobs, nurseAssignments, from, to]);
   const [tab, setTab] = useState<Tab>('tolanmagan');
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
@@ -458,17 +466,23 @@ export function AdminCashier() {
       </div>
 
       {/* Hamshira xizmatlari — ulush asosida kirim/chiqim */}
-      {nurseInRange.count > 0 && (
+      {(nurseInRange.count > 0 || nurseInRange.plannedCount > 0) && (
         <div className="cash-nurse-card">
           <div className="cash-nurse-head">
             <strong>Hamshira xizmatlari (ulush asosida)</strong>
-            <small>{from} — {to} · {nurseInRange.count} ta yozuv</small>
+            <small>{from} — {to} · <strong style={{ color: '#047857' }}>{nurseInRange.count} bajarildi</strong> {nurseInRange.pendingCount > 0 ? <> · <strong style={{ color: '#a16207' }}>{nurseInRange.pendingCount} kutilmoqda</strong></> : null}</small>
           </div>
           <div className="cash-nurse-row">
-            <div><small>Kassaga tushgan jami</small><strong>{fmtSum(nurseInRange.total)}</strong></div>
+            <div><small>Bajarilgan (kassaga)</small><strong>{fmtSum(nurseInRange.total)}</strong></div>
             <div><small>Hamshiralarga</small><strong style={{ color: '#047857' }}>{fmtSum(nurseInRange.nurse)}</strong></div>
             <div><small>Klinikaga qoladi</small><strong style={{ color: '#1d4ed8' }}>{fmtSum(nurseInRange.clinic)}</strong></div>
           </div>
+          {nurseInRange.pendingCount > 0 && (
+            <div className="cash-nurse-pending">
+              <small>Kutilmoqda — hali bajarilmagan (kassada hisoblanmaydi):</small>
+              <strong>{nurseInRange.pendingCount} mahal · rejada {fmtSum(nurseInRange.pendingSum)}</strong>
+            </div>
+          )}
           <details className="cash-nurse-details">
             <summary>Tafsilot ({nurseInRange.count} ta)</summary>
             <div className="cash-nurse-list">

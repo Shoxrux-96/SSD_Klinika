@@ -611,8 +611,21 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                       const d = new Date(iso); const p = (x: number) => String(x).padStart(2, '0');
                       return `${p(d.getDate())}.${p(d.getMonth() + 1)}`;
                     };
+                    const totalMahal = rows.length;
+                    const totalUniqueDays = new Set(rows.map((r) => r.date)).size;
+                    const totalPaidDone = rows.filter((r) => r.status === 'bajarildi').reduce((x, r) => x + r.servicePrice, 0);
+                    const totalPaidDoneNurse = rows.filter((r) => r.status === 'bajarildi').reduce((x, r) => x + Math.round(r.servicePrice * r.nurseShare / 100), 0);
+                    const totalPlanned = rows.reduce((x, r) => x + r.servicePrice, 0);
                     return (
                       <>
+                        <div className="stat-na-summary">
+                          <div><small>Jami kun</small><strong>{totalUniqueDays}</strong></div>
+                          <div><small>Jami mahal (ish)</small><strong>{totalMahal}</strong></div>
+                          <div><small>Bajarildi</small><strong style={{ color: '#047857' }}>{done}/{totalMahal}</strong></div>
+                          <div><small>Rejalashtirilgan summa</small><strong>{som(totalPlanned)}</strong></div>
+                          <div><small>Kassaga tushdi (bajarilgan)</small><strong style={{ color: '#047857' }}>{som(totalPaidDone)}</strong></div>
+                          <div><small>Hamshiralarga (bajarilgan)</small><strong style={{ color: '#0ea5e9' }}>{som(totalPaidDoneNurse)}</strong></div>
+                        </div>
                         <div className="stat-na-dates">
                           {Array.from(byService.values()).map((g) => (
                             <div key={g.name} className="stat-na-dates-row">
