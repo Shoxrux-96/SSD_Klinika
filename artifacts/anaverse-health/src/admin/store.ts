@@ -383,6 +383,31 @@ async function ensureDraftTreatment(src: ArrivalSrc, activate = false) {
 }
 
 // --- Queue ---
+// Bemorni to'g'ridan-to'g'ri navbatga qo'yish (masalan laboratoriyaga — shifokor yo'naltirmasdan).
+export async function enqueueToQueue(opts: {
+  patient: string; patientId?: string;
+  doctor: string; doctorId?: string;
+  service: string; serviceId?: string;
+}) {
+  const confirmedId = await ensurePatientInTable({ patient: opts.patient, patientId: opts.patientId });
+  const q: QueueItem = {
+    id: `Q-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    number: nextQueueNumber(),
+    patient: opts.patient,
+    patientId: opts.patientId ?? confirmedId,
+    doctor: opts.doctor,
+    doctorId: opts.doctorId,
+    service: opts.service,
+    serviceId: opts.serviceId,
+    addedAt: Date.now(),
+    status: 'navbatda',
+  };
+  const created = await api<QueueItem>('/queue', { method: 'POST', body: JSON.stringify(q) });
+  set('queue', (prev) => [...prev, created]);
+  try { printQueueTicket(created); } catch { /* ignore */ }
+  return created;
+}
+
 export async function removeFromQueue(id: string) {
   set('queue', (prev) => prev.filter((q) => q.id !== id));
   await api(`/queue/${id}`, { method: 'DELETE' });

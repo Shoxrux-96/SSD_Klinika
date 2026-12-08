@@ -5,6 +5,7 @@ import {
   CalendarDays,
   CheckCircle2,
   ChevronLeft,
+  FlaskConical,
   ChevronRight,
   Clock,
   LayoutGrid,
@@ -24,6 +25,9 @@ import {
   useAppointments,
   useEmployees,
   usePatients,
+  useServices,
+  useServiceCategories,
+  enqueueToQueue,
 } from '../store';
 
 // Half-hour slots from 09:00 to 23:00 (last slot: 22:30–23:00)
@@ -98,7 +102,7 @@ export function AdminAppointments() {
   const appointments = useAppointments();
   const employees = useEmployees();
   const doctorList = useMemo(() => {
-    const allowed = new Set(['shifokor', 'stomatolog', 'laborant']);
+    const allowed = new Set(['shifokor', 'stomatolog']);
     return employees
       .filter((e) => !e.archived && (allowed.has(e.role ?? '') || (e.category === 'medical' && !e.role)))
       .sort((a, b) => a.fullName.localeCompare(b.fullName, 'uz'))
@@ -122,6 +126,7 @@ export function AdminAppointments() {
     return () => clearInterval(t);
   }, []);
   const [modalOpen, setModalOpen] = useState(false);
+  const [labModalOpen, setLabModalOpen] = useState(false);
   const [prefill, setPrefill] = useState<{ date?: string; time?: string; doctor?: string }>({});
 
   const filtered = useMemo(() => {
@@ -241,6 +246,9 @@ export function AdminAppointments() {
         <button className="admin-btn admin-btn-primary appt-new-btn" onClick={() => openNew()}>
           <Plus size={15} /> Yangi qabul
         </button>
+        <button className="admin-btn admin-btn-brand appt-new-btn" onClick={() => setLabModalOpen(true)}>
+          <FlaskConical size={15} /> Laboratoriyaga navbat
+        </button>
       </section>
 
       {view === 'calendar' ? (
@@ -275,6 +283,10 @@ export function AdminAppointments() {
           onClose={() => setModalOpen(false)}
           onSave={(a) => { storeAdd(a); setModalOpen(false); }}
         />
+      )}
+
+      {labModalOpen && (
+        <LabQueueModal onClose={() => setLabModalOpen(false)} />
       )}
     </div>
   );
@@ -671,7 +683,7 @@ function AppointmentModal({
 
   // Qabullar: shifokor, stomatolog, laborant rollari (hamshira emas).
   const doctorEmployees = useMemo(() => {
-    const allowed = new Set(['shifokor', 'stomatolog', 'laborant']);
+    const allowed = new Set(['shifokor', 'stomatolog']);
     return employees.filter(
       (e) => !e.archived && (allowed.has(e.role ?? '') || (e.category === 'medical' && !e.role)),
     );
@@ -804,6 +816,150 @@ function AppointmentModal({
         <div className="appt-modal-foot">
           <button type="button" className="admin-btn admin-btn-ghost" onClick={onClose}>Bekor qilish</button>
           <button type="submit" className="admin-btn admin-btn-primary" disabled={!doctor || !patient.trim() || !phone.trim()}><Plus size={15} /> Saqlash</button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+/* ---------------- Laboratoriyaga to'g'ridan-to'g'ri navbat (shifokor yo'naltirmasdan) ---------------- */
+function LabQueueModal({ onClose }: { onClose: () => void }) {
+  const employees = useEmployees();
+  const patients = usePatients();
+  const services = useServices();
+  const categories = useServiceCategories();
+
+  const laborants = useMemo(
+    () => employees.filter((e) => !e.archived && e.role === 'laborant'),
+    [employees],
+  );
+  const labCatIds = useMemo(
+    () => new Set(categories.filter((c) => /lab|analiz|tahlil|laborat/i.test(c.name)).map((c) => c.id)),
+    [categories],
+  );
+  const labServices = useMemo(() => {
+    const act = services.filter((sv) => !sv.archived);
+    const inLab = act.filter((sv) => labCatIds.has(sv.categoryId));
+    return inLab.length ? inLab : act;
+  }, [services, labCatIds]);
+
+  const [patient, setPatient] = useState('');
+  const [patientId, setPatientId] = useState<string | undefined>(undefined);
+  const [patientFocus, setPatientFocus] = useState(false);
+  const [laborantName, setLaborantName] = useState('');
+  const [serviceId, setServiceId] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!laborantName && laborants[0]) setLaborantName(laborants[0].fullName);
+  }, [laborants, laborantName]);
+
+  const patientMatches = useMemo(() => {
+    const q = patient.trim().toLowerCase();
+    if (!q || patientId) return [];
+    return patients
+      .filter((p) => p.fullName.toLowerCase().includes(q) || (p.phone ?? '').includes(q))
+      .slice(0, 8);
+  }, [patient, patientId, patients]);
+
+  const pickPatient = (p: typeof patients[number]) => {
+    setPatient(p.fullName);
+    setPatientId(p.id);
+    setPatientFocus(false);
+  };
+
+  const valid = !!patient.trim() && !!laborantName;
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!valid || busy) return;
+    setBusy(true);
+    const lab = laborants.find((l) => l.fullName === laborantName);
+    const svc = labServices.find((sv) => sv.id === serviceId);
+    try {
+      await enqueueToQueue({
+        patient: patient.trim(),
+        patientId,
+        doctor: laborantName,
+        doctorId: lab?.id,
+        service: svc?.name || 'Laboratoriya',
+        serviceId: svc?.id,
+      });
+      onClose();
+    } catch (err) {
+      console.error(err);
+      alert("Navbatga qo'yishda xatolik. Qayta urinib ko'ring.");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="appt-modal-backdrop" onClick={onClose}>
+      <form className="appt-modal" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
+        <div className="appt-modal-head">
+          <h3><FlaskConical size={18} /> Laboratoriyaga navbat</h3>
+          <button type="button" className="admin-icon-btn sm" onClick={onClose} aria-label="Yopish">
+            <X size={16} />
+          </button>
+        </div>
+        <div className="appt-modal-body">
+          {laborants.length === 0 && (
+            <div style={{ color: '#b91c1c', fontSize: 13, marginBottom: 8 }}>
+              Laborant rolidagi hodim yo'q. Avval hodim qo'shing.
+            </div>
+          )}
+          <label style={{ position: 'relative' }}>
+            <span>Bemor</span>
+            <input
+              value={patient}
+              onChange={(e) => { setPatient(e.target.value); setPatientId(undefined); }}
+              onFocus={() => setPatientFocus(true)}
+              onBlur={() => setTimeout(() => setPatientFocus(false), 150)}
+              placeholder="Ism Familiya — mavjud bemorni qidirish uchun yozing"
+              autoComplete="off"
+              required
+            />
+            {patientFocus && patientMatches.length > 0 && (
+              <div className="appt-patient-pop">
+                {patientMatches.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className="appt-patient-item"
+                    onMouseDown={(e) => { e.preventDefault(); pickPatient(p); }}
+                  >
+                    <strong>{p.fullName}</strong>
+                    <span>{p.phone || '—'}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </label>
+          <label>
+            <span>Laborant</span>
+            <select value={laborantName} onChange={(e) => setLaborantName(e.target.value)}>
+              {laborants.map((l) => (
+                <option key={l.id} value={l.fullName}>
+                  {l.fullName}{l.position ? ` — ${l.position}` : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span>Xizmat <small style={{ color: '#64748b' }}>(ixtiyoriy)</small></span>
+            <select value={serviceId} onChange={(e) => setServiceId(e.target.value)}>
+              <option value="">Laboratoriya (umumiy)</option>
+              {labServices.map((sv) => (
+                <option key={sv.id} value={sv.id}>{sv.name}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <div className="appt-modal-foot">
+          <button type="button" className="admin-btn admin-btn-ghost" onClick={onClose}>Bekor qilish</button>
+          <button type="submit" className="admin-btn admin-btn-primary" disabled={!valid || busy}>
+            <FlaskConical size={15} /> Navbatga qo'yish
+          </button>
         </div>
       </form>
     </div>
