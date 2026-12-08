@@ -1139,11 +1139,25 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
                 )}
                 <div className="tw-summary-breakdown">
                   <div><span>Xizmatlar ({selectedServices.length} tur · {totalCount} ta)</span><strong>{formatSom(totalAmount)}</strong></div>
+                  {existing && Number(existing.amount) > 0 && (
+                    <>
+                      <div style={{ color: '#047857' }}><span>Oldingi davolashdagi jami</span><strong>{formatSom(Number(existing.amount) || 0)}</strong></div>
+                      <div style={{ color: '#a16207', borderTop: '1px dashed #e5e7eb', paddingTop: 4, marginTop: 4 }}>
+                        <span>Yangi qo'shilgan (kassaga qo'shimcha to'lov)</span>
+                        <strong>{formatSom(Math.max(0, totalAmount - Number(existing.amount || 0)))}</strong>
+                      </div>
+                    </>
+                  )}
                 </div>
                 <div className="tw-summary-total">
                   <span>Bemor to'laydigan jami</span>
                   <strong>{formatSom(totalAmount)}</strong>
                 </div>
+                {existing && Number(existing.amount) > 0 && totalAmount > Number(existing.amount) && (
+                  <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 6, lineHeight: 1.4 }}>
+                    ℹ️ Kassada eski xizmatlar uchun qayta to'lov so'ralmaydi — faqat yangi qo'shilgan xizmatlar uchun <strong>{formatSom(totalAmount - Number(existing.amount || 0))}</strong> yuboriladi.
+                  </div>
+                )}
               </div>
             </div>
           )}
