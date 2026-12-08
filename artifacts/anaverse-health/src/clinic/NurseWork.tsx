@@ -142,11 +142,11 @@ export function NurseWork() {
                 <tr>
                   <th>Sana</th>
                   <th>Bemor</th>
+                  <th>Amal</th>
                   <th>Xizmat</th>
                   <th className="admin-cell-right">Narx</th>
                   <th className="admin-cell-right">Ulush</th>
                   <th className="admin-cell-right">Sizga</th>
-                  <th className="admin-cell-right">Amal</th>
                 </tr>
               </thead>
               <tbody>
@@ -166,6 +166,11 @@ export function NurseWork() {
                         ) : (st?.patientName || '—')}
                       </td>
                       <td>
+                        <button className="nw-done-btn" onClick={() => completeAssignment(a)}>
+                          <CheckCircle2 size={12} /> Bajardim
+                        </button>
+                      </td>
+                      <td>
                         <Syringe size={13} className="nw-row-ic" /> {a.serviceName}
                         {mahalM ? <span className="admin-chip chip-info" style={{ marginLeft: 6 }}>{mahalM[1]}/{mahalM[2]}</span> : null}
                         {izohText ? <div style={{ fontSize: 11, color: '#4c1d95' }}>💊 {izohText}</div> : null}
@@ -173,11 +178,6 @@ export function NurseWork() {
                       <td className="admin-cell-right">{som(a.servicePrice)}</td>
                       <td className="admin-cell-right">{a.nurseShare}%</td>
                       <td className="admin-cell-right" style={{ color: '#047857' }}><strong>{som(nurseAmt)}</strong></td>
-                      <td className="admin-cell-right">
-                        <button className="admin-btn admin-btn-primary" onClick={() => completeAssignment(a)}>
-                          <CheckCircle2 size={14} /> Bajardim
-                        </button>
-                      </td>
                     </tr>
                   );
                 })}
@@ -260,4 +260,6 @@ const css = `
 .nw-row-ic { display: inline-block; vertical-align: -2px; margin-right: 5px; color: #db2777; opacity: .85; }
 .nw-patient-link { display: inline-flex; align-items: center; gap: 5px; background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; font-weight: 600; font-size: 12.5px; padding: 3px 9px; border-radius: 7px; cursor: pointer; transition: background .15s; }
 .nw-patient-link:hover { background: #dbeafe; }
+.nw-done-btn { display: inline-flex; align-items: center; gap: 5px; background: #16a34a; border: 0; color: #fff; font-weight: 600; font-size: 11.5px; line-height: 1; padding: 5px 9px; border-radius: 7px; cursor: pointer; white-space: nowrap; transition: background .15s; }
+.nw-done-btn:hover { background: #15803d; }
 `;
