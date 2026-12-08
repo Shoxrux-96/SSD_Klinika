@@ -298,7 +298,20 @@ const trDelCss = `
 .trdel-modal p { margin:0 0 16px; font-size:13.5px; color:#475569; line-height:1.55; }
 .trdel-err { background:#fef2f2; border:1px solid #fecaca; color:#b91c1c; border-radius:8px; padding:8px 10px; font-size:12.5px; margin-bottom:12px; }
 .trdel-actions { display:flex; gap:10px; justify-content:center; }
-.tr-actions { display:inline-flex; flex-direction:row; align-items:center; gap:6px; flex-wrap:nowrap; justify-content:flex-end; }
+.tr-actions {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  gap: 6px !important;
+  flex-wrap: nowrap !important;
+  white-space: nowrap !important;
+}
+.tr-actions .admin-icon-btn {
+  display: inline-grid !important;
+  flex: 0 0 auto !important;
+  margin: 0 !important;
+}
 .admin-icon-btn-danger:hover { background:#fef2f2 !important; color:#dc2626 !important; border-color:#fecaca !important; }
 .admin-btn-danger { background:#dc2626; border:1px solid #dc2626; color:#fff; display:inline-flex; align-items:center; gap:6px; }
 .admin-btn-danger:hover:not(:disabled) { background:#b91c1c; border-color:#b91c1c; }
