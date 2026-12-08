@@ -467,6 +467,13 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                   <span>Kun soni <small className="stat-auto">(avto)</small></span>
                   <div className="stat-days">{Number(modal.days) || 0} <em>kun</em></div>
                 </label>
+                <label className="tw-label" style={{ maxWidth: 160 }}>
+                  <span>Holat</span>
+                  <select value={modal.status} onChange={(e) => setModal({ ...modal, status: e.target.value as any })}>
+                    <option value="yotibdi">Yotibdi</option>
+                    <option value="chiqarildi">Chiqarildi</option>
+                  </select>
+                </label>
               </div>
 
               <div className="stat-pricing">
@@ -492,19 +499,10 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                 </div>
               </div>
 
-              <div className="appt-modal-row">
-                <label className="tw-label" style={{ maxWidth: 160 }}>
-                  <span>Holat</span>
-                  <select value={modal.status} onChange={(e) => setModal({ ...modal, status: e.target.value as any })}>
-                    <option value="yotibdi">Yotibdi</option>
-                    <option value="chiqarildi">Chiqarildi</option>
-                  </select>
-                </label>
-                <label className="tw-label">
-                  <span>Izoh (ixtiyoriy)</span>
-                  <input type="text" value={modal.note} onChange={(e) => setModal({ ...modal, note: e.target.value })} />
-                </label>
-              </div>
+              <label className="tw-label">
+                <span>Izoh (ixtiyoriy)</span>
+                <input type="text" value={modal.note} onChange={(e) => setModal({ ...modal, note: e.target.value })} />
+              </label>
 
               {calc && (
                 <div className="stat-calc">
