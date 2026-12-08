@@ -40,9 +40,13 @@ export function NurseWork() {
 
   async function completeAssignment(a: typeof assignments[number]) {
     if (!empId) return;
+    const station = stationary.find((s) => s.id === a.stationaryId);
+    const pName = a.patientName || station?.patientName || '';
+    const pId = a.patientId || station?.patientId || null;
+    const izoh = (a.note || '').replace(/^\d+\/\d+\s+mahal(\s+—\s+)?/, '').trim();
+    if (!confirm("Bajarildi deb belgilansinmi?\n\nXizmat: " + a.serviceName + (pName ? "\nBemor: " + pName : "") + "\n\nHa — tasdiqlash, Yoq — bekor.")) return;
     try {
       const nurseAmt = Math.round(a.servicePrice * a.nurseShare / 100);
-      const station = stationary.find((s) => s.id === a.stationaryId);
       // 1) nurse_job yaratamiz (daromadni yozib qo'yamiz)
       const row = await addNurseJob({
         employeeId: empId,
@@ -51,12 +55,12 @@ export function NurseWork() {
         servicePrice: a.servicePrice,
         nurseShare: a.nurseShare,
         amount: nurseAmt,
-        patientId: station?.patientId ?? null,
-        patientName: station?.patientName ?? '',
+        patientId: pId,
+        patientName: pName,
         stationaryId: a.stationaryId,
         assignmentId: a.id,
         date: a.date,
-        note: '',
+        note: izoh,
       } as any);
       // 2) topshiriqni bajarildi deb belgilaymiz (nurse_job id bilan bog'laymiz — ikki marta kirim bo'lmasligi uchun)
       await updateNurseAssignment(a.id, {
@@ -153,17 +157,19 @@ export function NurseWork() {
                 {myPending.map((a) => {
                   const st = stationary.find((x) => x.id === a.stationaryId);
                   const nurseAmt = Math.round(a.servicePrice * a.nurseShare / 100);
+                  const pName = a.patientName || st?.patientName || '—';
+                  const pId = a.patientId || st?.patientId || null;
                   const izohText = (a.note || '').replace(/^\d+\/\d+\s+mahal(\s+—\s+)?/, '').trim();
                   const mahalM = (a.note || '').match(/^(\d+)\/(\d+)\s+mahal/);
                   return (
                     <tr key={a.id}>
                       <td>{a.date}</td>
                       <td>
-                        {st?.patientId ? (
-                          <button type="button" className="nw-patient-link" onClick={() => setProfilePatientId(st.patientId!)} title="Bemor profilini ko'rish">
-                            <FolderOpen size={12} /> {st?.patientName || '—'}
+                        {pId ? (
+                          <button type="button" className="nw-patient-link" onClick={() => setProfilePatientId(pId!)} title="Bemor profilini ko'rish">
+                            <FolderOpen size={12} /> {pName}
                           </button>
-                        ) : (st?.patientName || '—')}
+                        ) : <strong>{pName}</strong>}
                       </td>
                       <td>
                         <button className="nw-done-btn" onClick={() => completeAssignment(a)}>
@@ -173,7 +179,7 @@ export function NurseWork() {
                       <td>
                         <Syringe size={13} className="nw-row-ic" /> {a.serviceName}
                         {mahalM ? <span className="admin-chip chip-info" style={{ marginLeft: 6 }}>{mahalM[1]}/{mahalM[2]}</span> : null}
-                        {izohText ? <div style={{ fontSize: 11, color: '#4c1d95' }}>💊 {izohText}</div> : null}
+                        {izohText ? <div className="nw-izoh">💊 <span>{izohText}</span></div> : null}
                       </td>
                       <td className="admin-cell-right">{som(a.servicePrice)}</td>
                       <td className="admin-cell-right">{a.nurseShare}%</td>
@@ -262,4 +268,6 @@ const css = `
 .nw-patient-link:hover { background: #dbeafe; }
 .nw-done-btn { display: inline-flex; align-items: center; gap: 5px; background: #16a34a; border: 0; color: #fff; font-weight: 600; font-size: 11.5px; line-height: 1; padding: 5px 9px; border-radius: 7px; cursor: pointer; white-space: nowrap; transition: background .15s; }
 .nw-done-btn:hover { background: #15803d; }
+.nw-izoh { margin-top: 4px; font-size: 11.5px; color: #4c1d95; background: #f5f3ff; border: 1px solid #ddd6fe; border-radius: 6px; padding: 3px 7px; white-space: normal; word-break: break-word; max-width: 360px; }
+.nw-izoh span { font-weight: 500; }
 `;

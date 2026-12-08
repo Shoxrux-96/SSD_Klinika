@@ -571,6 +571,8 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                               const noteText = [mahal, naNote.trim()].filter(Boolean).join(' — ');
                               await addNurseAssignment({
                                 stationaryId: modal.id,
+                                patientId: modal.patientId || null,
+                                patientName: modal.patientName.trim(),
                                 serviceId: svc.id,
                                 serviceName: svc.name,
                                 servicePrice: svc.price,

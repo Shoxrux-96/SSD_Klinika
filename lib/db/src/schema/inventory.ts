@@ -130,6 +130,8 @@ export const nurseAssignmentsTable = pgTable(
   {
     id: text("id").primaryKey(),
     stationaryId: text("stationary_id").notNull(),      // stationary_treatments.id
+    patientId: text("patient_id"),                      // bemor id (statsionar modal input)
+    patientName: text("patient_name"),                  // bemor ismi (statsionar modal input)
     serviceId: text("service_id"),                      // nurse_services.id (null = custom)
     serviceName: text("service_name").notNull(),
     servicePrice: integer("service_price").notNull().default(0),

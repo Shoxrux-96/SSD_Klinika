@@ -29,6 +29,8 @@ const STEPS: string[] = [
      note TEXT,
      created_at BIGINT NOT NULL
    )`,
+  `ALTER TABLE nurse_assignments ADD COLUMN IF NOT EXISTS patient_id   TEXT`,
+  `ALTER TABLE nurse_assignments ADD COLUMN IF NOT EXISTS patient_name TEXT`,
   `CREATE INDEX IF NOT EXISTS na_stationary_idx ON nurse_assignments (stationary_id)`,
   `CREATE INDEX IF NOT EXISTS na_date_idx       ON nurse_assignments (date)`,
   `CREATE INDEX IF NOT EXISTS na_status_idx     ON nurse_assignments (status)`,

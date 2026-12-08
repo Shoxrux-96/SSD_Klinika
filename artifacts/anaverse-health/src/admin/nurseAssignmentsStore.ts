@@ -6,6 +6,8 @@ export type NurseAssignmentStatus = 'kutilmoqda' | 'bajarildi' | 'bekor';
 export type NurseAssignment = {
   id: string;
   stationaryId: string;
+  patientId: string | null;
+  patientName: string;
   serviceId: string | null;
   serviceName: string;
   servicePrice: number;
@@ -35,6 +37,8 @@ function fromApi(r: any): NurseAssignment {
   return {
     id: r.id,
     stationaryId: r.stationaryId ?? r.stationary_id ?? '',
+    patientId: r.patientId ?? r.patient_id ?? null,
+    patientName: r.patientName ?? r.patient_name ?? '',
     serviceId: r.serviceId ?? r.service_id ?? null,
     serviceName: r.serviceName ?? r.service_name ?? '',
     servicePrice: Number(r.servicePrice ?? r.service_price ?? 0) || 0,
