@@ -206,6 +206,59 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
     () => selectedServices.reduce((sum, s) => sum + (serviceCounts[s.id] ?? 1), 0),
     [selectedServices, serviceCounts],
   );
+  // Texnik buyurtma — tanlangan xizmatlardan texnikka biriktirilganlari.
+  // Avtomatik: hech qanday "yoqish" tugmasi yo'q; texnik biriktirilgan xizmat tanlansa — ko'rinadi.
+  // Kassaga baribir bitta kirim: bu xizmatni shifokor va texnik birgalikda bajaradi.
+  type TechOrderRow = {
+    serviceId: string;
+    serviceName: string;
+    count: number;
+    unitPrice: number;
+    lineTotal: number;
+    techName: string;
+    techId: string;
+    sharePct: number;
+    techAmount: number;
+  };
+  const techOrderRows = useMemo<TechOrderRow[]>(() => {
+    const techIds = new Set(
+      employees.filter((e) => !e.archived && e.role === 'texnik').map((e) => e.id),
+    );
+    if (techIds.size === 0) return [];
+    const rows: TechOrderRow[] = [];
+    for (const s of selectedServices) {
+      const cnt = Math.max(1, Math.floor(serviceCounts[s.id] ?? 1));
+      const unit = s.somValue ?? s.price;
+      const line = unit * cnt;
+      for (const a of assignments) {
+        if (a.serviceId !== s.id) continue;
+        if (!techIds.has(a.employeeId)) continue;
+        const emp = employees.find((e) => e.id === a.employeeId);
+        if (!emp) continue;
+        const pct = Number(a.doctorShare ?? 0);
+        rows.push({
+          serviceId: s.id,
+          serviceName: s.name,
+          count: cnt,
+          unitPrice: unit,
+          lineTotal: line,
+          techName: emp.fullName,
+          techId: emp.id,
+          sharePct: pct,
+          techAmount: Math.round((line * pct) / 100),
+        });
+      }
+    }
+    return rows;
+  }, [selectedServices, serviceCounts, assignments, employees]);
+  const techOrderTotal = useMemo(
+    () => techOrderRows.reduce((sum, r) => sum + r.lineTotal, 0),
+    [techOrderRows],
+  );
+  const techShareTotal = useMemo(
+    () => techOrderRows.reduce((sum, r) => sum + r.techAmount, 0),
+    [techOrderRows],
+  );
   const serviceCategoryMap = useMemo(() => {
     const m = new Map<string, string>();
     categories.forEach((c) => m.set(c.id, c.name));
@@ -844,6 +897,35 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
                   Tanlangan: <strong>{selectedServices.length} tur · {totalCount} ta xizmat</strong> · Kassaga: <strong>{formatSom(totalAmount)}</strong>
                 </div>
               )}
+              {techOrderRows.length > 0 && (
+                <div className="tw-tech-order">
+                  <div className="tw-tech-order-head">
+                    <strong>Texnik buyurtma</strong>
+                    <small>avtomatik — texnikka biriktirilgan xizmatlar</small>
+                  </div>
+                  <ul className="tw-tech-order-list">
+                    {techOrderRows.map((r, i) => (
+                      <li key={r.serviceId + '|' + r.techId + '|' + i}>
+                        <div className="tw-tor-top">
+                          <span className="tw-tor-svc">{r.serviceName}</span>
+                          <span className="tw-tor-amt">{formatSom(r.lineTotal)}</span>
+                        </div>
+                        <div className="tw-tor-bot">
+                          <span>Texnik: <strong>{r.techName}</strong></span>
+                          <span>Soni: <strong>{r.count}</strong></span>
+                          <span>Narx: <strong>{formatSom(r.unitPrice)}</strong></span>
+                          <span>Ulush: <strong>{r.sharePct}%</strong></span>
+                          <span className="tw-tor-tech-earn">Texnikga: <strong>{formatSom(r.techAmount)}</strong></span>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="tw-tech-order-foot">
+                    <span>Kassaga bitta kirim — shifokor va texnik bu xizmatni birgalikda bajaradi.</span>
+                    <strong>Texnik ulushi jami: {formatSom(techShareTotal)}</strong>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -916,6 +998,35 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
               {selectedServices.length > 0 && (
                 <div className="tw-selected-summary">
                   Tanlangan: <strong>{selectedServices.length} tur · {totalCount} ta xizmat</strong> · Jami: <strong>{formatSom(totalAmount)}</strong>
+                </div>
+              )}
+              {techOrderRows.length > 0 && (
+                <div className="tw-tech-order">
+                  <div className="tw-tech-order-head">
+                    <strong>Texnik buyurtma</strong>
+                    <small>avtomatik — texnikka biriktirilgan xizmatlar</small>
+                  </div>
+                  <ul className="tw-tech-order-list">
+                    {techOrderRows.map((r, i) => (
+                      <li key={r.serviceId + '|' + r.techId + '|' + i}>
+                        <div className="tw-tor-top">
+                          <span className="tw-tor-svc">{r.serviceName}</span>
+                          <span className="tw-tor-amt">{formatSom(r.lineTotal)}</span>
+                        </div>
+                        <div className="tw-tor-bot">
+                          <span>Texnik: <strong>{r.techName}</strong></span>
+                          <span>Soni: <strong>{r.count}</strong></span>
+                          <span>Narx: <strong>{formatSom(r.unitPrice)}</strong></span>
+                          <span>Ulush: <strong>{r.sharePct}%</strong></span>
+                          <span className="tw-tor-tech-earn">Texnikga: <strong>{formatSom(r.techAmount)}</strong></span>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="tw-tech-order-foot">
+                    <span>Kassaga bitta kirim — shifokor va texnik bu xizmatni birgalikda bajaradi.</span>
+                    <strong>Texnik ulushi jami: {formatSom(techShareTotal)}</strong>
+                  </div>
                 </div>
               )}
             </div>
@@ -1010,6 +1121,22 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
                     </ul>
                   )}
                 </div>
+                {techOrderRows.length > 0 && (
+                  <div className="tw-summary-tech">
+                    <small>Texnik buyurtma (avtomatik):</small>
+                    <ul>
+                      {techOrderRows.map((r, i) => (
+                        <li key={'sum-' + r.serviceId + '|' + r.techId + '|' + i}>
+                          <span>{r.serviceName} × {r.count} — {r.techName} ({r.sharePct}%)</span>
+                          <strong>{formatSom(r.lineTotal)}</strong>
+                        </li>
+                      ))}
+                    </ul>
+                    <div className="tw-summary-tech-foot">
+                      <span>Kassaga bitta kirim · Texnik ulushi: <strong>{formatSom(techShareTotal)}</strong></span>
+                    </div>
+                  </div>
+                )}
                 <div className="tw-summary-breakdown">
                   <div><span>Xizmatlar ({selectedServices.length} tur · {totalCount} ta)</span><strong>{formatSom(totalAmount)}</strong></div>
                 </div>
