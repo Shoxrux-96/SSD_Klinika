@@ -5605,40 +5605,55 @@ input, select, textarea {
   overflow: hidden;
 }
 
-.tw-summary { background: linear-gradient(135deg, #fff7f3, #fff); border-color: #ffd4bf; }
+.tw-summary {
+  background: linear-gradient(135deg, #fff7f3, #fff);
+  border-color: #ffd4bf;
+  padding: 8px 10px;
+  gap: 6px;
+  border-radius: 10px;
+}
+.tw-summary .tw-card-head { margin-bottom: 2px; }
+.tw-summary .tw-card-head strong { font-size: 13px; color: #0f172a; }
 .tw-summary-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 10px;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px 10px;
 }
-.tw-summary-grid > div { display: flex; flex-direction: column; gap: 2px; }
-.tw-summary-grid small { color: #64748b; font-size: 11px; }
-.tw-summary-grid strong { color: #0f172a; font-size: 13px; }
-.tw-summary-services ul { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.tw-summary-grid > div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.tw-summary-grid small { color: #64748b; font-size: 10.5px; line-height: 1.2; }
+.tw-summary-grid strong {
+  color: #0f172a; font-size: 12.5px; font-weight: 600;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.tw-summary-services { margin-top: 2px; }
+.tw-summary-services > small { font-size: 11px; color: #64748b; font-weight: 600; }
+.tw-summary-services ul { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .tw-summary-services li {
-  display: flex; justify-content: space-between;
-  padding: 6px 8px;
+  display: flex; justify-content: space-between; gap: 8px;
+  padding: 4px 8px;
   background: #fff;
-  border-radius: 6px;
-  font-size: 13px;
+  border-radius: 5px;
+  font-size: 12px;
+  line-height: 1.3;
 }
-.tw-summary-services li strong { color: #ff3c00; }
+.tw-summary-services li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tw-summary-services li strong { color: #ff3c00; white-space: nowrap; }
 .tw-summary-breakdown {
-  display: flex; flex-direction: column; gap: 4px;
-  margin-top: 8px; padding: 8px 12px;
-  background: #f8fafc; border: 1px solid #eef2f7; border-radius: 8px;
+  display: flex; flex-direction: column; gap: 2px;
+  margin-top: 4px; padding: 6px 10px;
+  background: #f8fafc; border: 1px solid #eef2f7; border-radius: 6px;
 }
-.tw-summary-breakdown > div { display: flex; justify-content: space-between; font-size: 13px; color: #475569; }
+.tw-summary-breakdown > div { display: flex; justify-content: space-between; font-size: 12px; color: #475569; }
 .tw-summary-breakdown > div strong { color: #0f172a; font-weight: 600; }
 .tw-summary-total {
   display: flex; justify-content: space-between; align-items: center;
-  padding: 11px 12px; margin-top: 8px;
+  padding: 7px 10px; margin-top: 4px;
   background: #ff3c00;
   color: #fff;
-  border-radius: 8px;
-  font-size: 14px; font-weight: 600;
+  border-radius: 6px;
+  font-size: 12.5px; font-weight: 600;
 }
-.tw-summary-total strong { font-size: 17px; }
+.tw-summary-total strong { font-size: 15px; }
 
 .tw-foot {
   display: flex;
@@ -6411,9 +6426,14 @@ label,
 .tw-tech-order-foot strong { color: #047857; }
 
 .tw-summary-tech {
-  margin-top: 10px; padding-top: 8px; border-top: 1px dashed #e5e7eb;
+  margin-top: 4px; padding-top: 6px; border-top: 1px dashed #e5e7eb;
 }
-.tw-summary-tech small { color: #92400e; font-weight: 600; }
-.tw-summary-tech ul { list-style: none; margin: 4px 0 0; padding: 0; }
-.tw-summary-tech li { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; font-size: 13px; }
-.tw-summary-tech-foot { margin-top: 6px; font-size: 12px; color: #374151; }
+.tw-summary-tech > small { color: #92400e; font-weight: 600; font-size: 11px; }
+.tw-summary-tech ul { list-style: none; margin: 3px 0 0; padding: 0; }
+.tw-summary-tech li {
+  display: flex; justify-content: space-between; gap: 8px;
+  padding: 1px 0; font-size: 12px; line-height: 1.3;
+}
+.tw-summary-tech li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tw-summary-tech li strong { white-space: nowrap; color: #92400e; }
+.tw-summary-tech-foot { margin-top: 4px; font-size: 11.5px; color: #374151; }
