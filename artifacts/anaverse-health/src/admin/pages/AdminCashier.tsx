@@ -19,8 +19,9 @@ import { LabPaymentsCard } from './LabPaymentsCard';
 import { useNurseJobs } from '../nurseStore';
 import { useNurseAssignments } from '../nurseAssignmentsStore';
 import { type Payment, paymentFromRow } from '../paymentsStore';
+import { usePayroll } from './AdminPayroll';
 import {
-  treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings,
+  treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings, labReferralBonus,
 } from '../earnings';
 
 /* ---------------- Types & API glue ---------------- */
@@ -627,6 +628,7 @@ function HisoblashishPanel({
 
   // Har bir roldagi hodimning BAJARGAN ishlari va ulushlari asosida davr daromadi.
   const allEmployees = useEmployees().filter((e) => !e.archived);
+  const payroll = usePayroll();
   const nurseJobs = useNurseJobs();
   const labTests = useLabTests();
   const statEarnRows = useStationaryEarnings();
@@ -649,14 +651,17 @@ function HisoblashishPanel({
       const treat = treatShareFromPayments(payments, from, to, e.id, e.fullName, shareFor, stationaryIds);
       const stat = attributeStationaryEarnings(statEarnRows, from, to, e.id, e.fullName);
       const lab = labWorkEarnings(labTests, serviceByName, shareFor, from, to, e.id, e.fullName);
+      const labBonusPer = payroll[e.id]?.labBonus ?? 0;
+      const labRef = labReferralBonus(labTests, from, to, e.id, e.fullName, labBonusPer);
       const nurse = nurseEarnings(nurseJobs, from, to, e.id);
       const tech = techShareFromPayments(payments, services, assignments, from, to, e.id);
-      const total = Math.round(treat.total + stat.total + lab.total + nurse.total + tech.total);
+      const total = Math.round(treat.total + stat.total + lab.total + labRef.total + nurse.total + tech.total);
       return {
         id: e.id, name: e.fullName, role: e.role ?? 'hodim',
         treat: Math.round(treat.total), treatCount: treat.count,
         stat: Math.round(stat.total),
         lab: Math.round(lab.total), labCount: lab.count,
+        labBonus: Math.round(labRef.total), labRefCount: labRef.count,
         nurse: Math.round(nurse.total), nurseCount: nurse.count,
         tech: Math.round(tech.total), techCount: tech.count,
         total,
@@ -670,10 +675,11 @@ function HisoblashishPanel({
     });
     const grand = rows.reduce((acc, r) => ({
       treat: acc.treat + r.treat, stat: acc.stat + r.stat, lab: acc.lab + r.lab,
-      nurse: acc.nurse + r.nurse, tech: acc.tech + r.tech, total: acc.total + r.total,
-    }), { treat: 0, stat: 0, lab: 0, nurse: 0, tech: 0, total: 0 });
+      labBonus: acc.labBonus + r.labBonus, nurse: acc.nurse + r.nurse, tech: acc.tech + r.tech,
+      total: acc.total + r.total,
+    }), { treat: 0, stat: 0, lab: 0, labBonus: 0, nurse: 0, tech: 0, total: 0 });
     return { rows, grand };
-  }, [allEmployees, payments, statEarnRows, stationaryIds, labTests, nurseJobs, serviceByName, shareFor, from, to, query]);
+  }, [allEmployees, payroll, payments, statEarnRows, stationaryIds, labTests, nurseJobs, services, assignments, serviceByName, shareFor, from, to, query]);
 
 
   // "Shifokorlar ulushi" to'lovlar tarixidan quriladi.
@@ -767,7 +773,7 @@ function HisoblashishPanel({
 
       <section className="cash-panel" style={{ marginBottom: 14 }}>
         <div className="cash-panel-head" style={{ gap: 12, flexWrap: 'wrap' }}>
-          <h3>Hodimlar daromadi (bajargan ishlari bo'yicha) — {periodLabel}</h3>
+          <h3>Hodimlar daromadi — {periodLabel} (yagona manba: kassa to'lovlari)</h3>
           <small style={{ marginLeft: 'auto' }}>{staffEarnings.rows.length} ta hodim · jami {fmtSum(staffEarnings.grand.total)}</small>
         </div>
         <div className="cash-table-wrap">
@@ -779,14 +785,15 @@ function HisoblashishPanel({
                 <th className="cash-num">Davolash</th>
                 <th className="cash-num">Statsionar</th>
                 <th className="cash-num">Laboratoriya</th>
+                <th className="cash-num">Lab bonus</th>
                 <th className="cash-num">Hamshira</th>
                 <th className="cash-num">Texnik</th>
-                <th className="cash-num">Kunlik daromad</th>
+                <th className="cash-num">Umumiy daromad</th>
               </tr>
             </thead>
             <tbody>
               {staffEarnings.rows.length === 0 && (
-                <tr><td colSpan={8} className="cash-empty">Bu davrda daromad yo'q</td></tr>
+                <tr><td colSpan={9} className="cash-empty">Bu davrda daromad yo'q</td></tr>
               )}
               {staffEarnings.rows.map((r) => (
                 <tr key={r.id}>
@@ -795,6 +802,7 @@ function HisoblashishPanel({
                   <td className="cash-num cash-nowrap">{r.treat > 0 ? fmtSum(r.treat) : '—'}</td>
                   <td className="cash-num cash-nowrap">{r.stat > 0 ? fmtSum(r.stat) : '—'}</td>
                   <td className="cash-num cash-nowrap">{r.lab > 0 ? fmtSum(r.lab) : '—'}</td>
+                  <td className="cash-num cash-nowrap">{r.labBonus > 0 ? fmtSum(r.labBonus) : '—'}</td>
                   <td className="cash-num cash-nowrap">{r.nurse > 0 ? fmtSum(r.nurse) : '—'}</td>
                   <td className="cash-num cash-nowrap">{r.tech > 0 ? fmtSum(r.tech) : '—'}</td>
                   <td className="cash-num cash-commission cash-nowrap"><strong>{fmtSum(r.total)}</strong></td>
@@ -809,6 +817,7 @@ function HisoblashishPanel({
                   <td className="cash-num cash-nowrap">{fmtSum(staffEarnings.grand.treat)}</td>
                   <td className="cash-num cash-nowrap">{fmtSum(staffEarnings.grand.stat)}</td>
                   <td className="cash-num cash-nowrap">{fmtSum(staffEarnings.grand.lab)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(staffEarnings.grand.labBonus)}</td>
                   <td className="cash-num cash-nowrap">{fmtSum(staffEarnings.grand.nurse)}</td>
                   <td className="cash-num cash-nowrap">{fmtSum(staffEarnings.grand.tech)}</td>
                   <td className="cash-num cash-commission cash-nowrap"><strong>{fmtSum(staffEarnings.grand.total)}</strong></td>
