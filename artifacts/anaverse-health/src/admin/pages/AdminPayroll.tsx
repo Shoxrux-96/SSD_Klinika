@@ -27,6 +27,7 @@ export type PayrollEntry = {
   // Laboratoriyaga yo'naltirilgan har bir bemor uchun shifokorga beriladigan bonus (so'm).
   // Admin tomonidan har bir shifokorga alohida belgilanadi.
   labBonus?: number;
+  techBonus?: number;
   note?: string;
 };
 
@@ -39,7 +40,7 @@ async function payrollApi<T = any>(path: string, init?: RequestInit): Promise<T>
   const txt = await res.text(); return txt ? (JSON.parse(txt) as T) : (undefined as T);
 }
 
-function parseNote(s: string | null | undefined): { currency?: 'som' | 'rubl' | 'dollar'; note?: string; labBonus?: number } {
+function parseNote(s: string | null | undefined): { currency?: 'som' | 'rubl' | 'dollar'; note?: string; labBonus?: number; techBonus?: number } {
   if (!s) return {};
   try { const o = JSON.parse(s); return typeof o === 'object' ? o : { note: s }; } catch { return { note: s }; }
 }
@@ -82,6 +83,7 @@ async function hydratePayroll() {
         baseSalary: r.baseSalary ?? 0,
         currency: n.currency ?? 'som',
         labBonus: n.labBonus ?? 0,
+        techBonus: n.techBonus ?? 0,
         note: n.note,
         _rowId: r.id,
       };
@@ -109,7 +111,7 @@ export async function upsertEntry(e: PayrollEntry) {
     deduction: 0,
     total: Math.round(e.baseSalary) || 0,
     status: 'kutilmoqda',
-    notes: JSON.stringify({ currency: e.currency, labBonus: Math.max(0, Math.round(e.labBonus ?? 0)), note: e.note ?? '' }),
+    notes: JSON.stringify({ currency: e.currency, labBonus: Math.max(0, Math.round(e.labBonus ?? 0)), techBonus: Math.max(0, Math.round(e.techBonus ?? 0)), note: e.note ?? '' }),
   };
   if (existing?._rowId) {
     await payrollApi(`/payrolls/${existing._rowId}`, { method: 'PATCH', body: JSON.stringify(body) });
@@ -899,11 +901,12 @@ export function SalaryModal({
   const [baseSalary, setBaseSalary] = useState<number>(entry?.baseSalary ?? 0);
   const [currency, setCurrency] = useState<'som' | 'rubl' | 'dollar'>(entry?.currency ?? 'som');
   const [labBonus, setLabBonus] = useState<number>(entry?.labBonus ?? 0);
+  const [techBonus, setTechBonus] = useState<number>(entry?.techBonus ?? 0);
   const [note, setNote] = useState(entry?.note ?? '');
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    onSave({ baseSalary: Number(baseSalary) || 0, currency, labBonus: Number(labBonus) || 0, note: note.trim() || undefined });
+    onSave({ baseSalary: Number(baseSalary) || 0, currency, labBonus: Number(labBonus) || 0, techBonus: Number(techBonus) || 0, note: note.trim() || undefined });
   };
 
   return (
@@ -934,6 +937,12 @@ export function SalaryModal({
             <label>
               <span>Laboratoriyaga yo'naltirish bonusi — shifokor (har bemor uchun, so'm)</span>
               <input type="number" min={0} value={labBonus} onChange={(e) => setLabBonus(Number(e.target.value))} placeholder="Masalan: 20000" />
+            </label>
+          )}
+          {!isTech && (
+            <label>
+              <span>Texnikga yo'naltirish bonusi — shifokor (har bir davolash uchun, so'm)</span>
+              <input type="number" min={0} value={techBonus} onChange={(e) => setTechBonus(Number(e.target.value))} placeholder="Masalan: 15000" />
             </label>
           )}
           {isTech && (

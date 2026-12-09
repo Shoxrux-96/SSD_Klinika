@@ -21,7 +21,7 @@ import { useNurseAssignments } from '../nurseAssignmentsStore';
 import { type Payment, paymentFromRow } from '../paymentsStore';
 import { usePayroll } from './AdminPayroll';
 import {
-  treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings, labReferralBonus,
+  treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings, labReferralBonus, techReferralBonus,
 } from '../earnings';
 
 /* ---------------- Types & API glue ---------------- */
@@ -659,15 +659,20 @@ function HisoblashishPanel({
       const labRef = labReferralBonus(labTests, from, to, e.id, e.fullName, labBonusPer);
       const nurse = nurseEarnings(nurseJobs, from, to, e.id);
       const tech = techShareFromPayments(payments, services, assignments, from, to, e.id);
-      const total = Math.round(treat.total + stat.total + lab.total + labRef.total + nurse.total + tech.total);
+      const techBonusPer = payroll[e.id]?.techBonus ?? 0;
+      const techRef = techReferralBonus(treatments, from, to, e.id, e.fullName, techBonusPer);
+      const total = Math.round(treat.total + stat.total + lab.total + labRef.total + nurse.total + tech.total + techRef.total);
       return {
         id: e.id, name: e.fullName, role: e.role ?? 'hodim',
         treat: Math.round(treat.total), treatCount: treat.count,
+        statAttending: Math.round(stat.attendingNet),
+        statReferrer: Math.round(stat.referrerPay),
         stat: Math.round(stat.total),
         lab: Math.round(lab.total), labCount: lab.count,
         labBonus: Math.round(labRef.total), labRefCount: labRef.count,
         nurse: Math.round(nurse.total), nurseCount: nurse.count,
         tech: Math.round(tech.total), techCount: tech.count,
+        techBonus: Math.round(techRef.total), techRefCount: techRef.count,
         total,
       };
     }).filter((r) => {
@@ -684,17 +689,23 @@ function HisoblashishPanel({
       return b.total - a.total;
     });
     const grand = rows.reduce((acc, r) => ({
-      treat: acc.treat + r.treat, stat: acc.stat + r.stat, lab: acc.lab + r.lab,
-      labBonus: acc.labBonus + r.labBonus, nurse: acc.nurse + r.nurse, tech: acc.tech + r.tech,
+      treat: acc.treat + r.treat,
+      statAttending: acc.statAttending + r.statAttending,
+      statReferrer: acc.statReferrer + r.statReferrer,
+      lab: acc.lab + r.lab,
+      labBonus: acc.labBonus + r.labBonus,
+      nurse: acc.nurse + r.nurse,
+      tech: acc.tech + r.tech,
+      techBonus: acc.techBonus + r.techBonus,
       total: acc.total + r.total,
-    }), { treat: 0, stat: 0, lab: 0, labBonus: 0, nurse: 0, tech: 0, total: 0 });
+    }), { treat: 0, statAttending: 0, statReferrer: 0, lab: 0, labBonus: 0, nurse: 0, tech: 0, techBonus: 0, total: 0 });
     return { rows, grand };
-  }, [allEmployees, payroll, payments, statEarnRows, stationaryIds, labTests, nurseJobs, services, assignments, serviceByName, shareFor, from, to, query]);
+  }, [allEmployees, payroll, payments, statEarnRows, stationaryIds, labTests, nurseJobs, services, assignments, serviceByName, shareFor, treatments, from, to, query, filterEmpId, filterRole, showZero]);
 
 
   // Tanlangan xodim uchun kun bo'yicha batafsil daromad (filterEmpId='all' bo'lsa yo'q).
   const dailyBreakdown = useMemo(() => {
-    if (filterEmpId === 'all') return [] as Array<{ day: string; treat: number; stat: number; lab: number; labBonus: number; nurse: number; tech: number; total: number }>;
+    if (filterEmpId === 'all') return [] as Array<{ day: string; treat: number; statAttending: number; statReferrer: number; lab: number; labBonus: number; nurse: number; tech: number; techBonus: number; total: number }>;
     const emp = allEmployees.find((x) => x.id === filterEmpId);
     if (!emp) return [];
     const dates: string[] = [];
@@ -703,6 +714,7 @@ function HisoblashishPanel({
       dates.push(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`);
     }
     const bonusPer = payroll[emp.id]?.labBonus ?? 0;
+    const techBonusPer = payroll[emp.id]?.techBonus ?? 0;
     return dates.map((day) => {
       const t = treatShareFromPayments(payments, day, day, emp.id, emp.fullName, shareFor, stationaryIds);
       const st = attributeStationaryEarnings(statEarnRows, day, day, emp.id, emp.fullName);
@@ -710,21 +722,31 @@ function HisoblashishPanel({
       const lr = labReferralBonus(labTests, day, day, emp.id, emp.fullName, bonusPer);
       const nu = nurseEarnings(nurseJobs, day, day, emp.id);
       const te = techShareFromPayments(payments, services, assignments, day, day, emp.id);
-      const total = t.total + st.total + lb.total + lr.total + nu.total + te.total;
+      const tr = techReferralBonus(treatments, day, day, emp.id, emp.fullName, techBonusPer);
+      const total = t.total + st.total + lb.total + lr.total + nu.total + te.total + tr.total;
       return { day,
-        treat: Math.round(t.total), stat: Math.round(st.total),
+        treat: Math.round(t.total),
+        statAttending: Math.round(st.attendingNet),
+        statReferrer: Math.round(st.referrerPay),
         lab: Math.round(lb.total), labBonus: Math.round(lr.total),
         nurse: Math.round(nu.total), tech: Math.round(te.total),
+        techBonus: Math.round(tr.total),
         total: Math.round(total) };
     }).filter((r) => r.total > 0);
-  }, [filterEmpId, from, to, allEmployees, payroll, payments, services, assignments, serviceByName, shareFor, stationaryIds, statEarnRows, labTests, nurseJobs]);
+  }, [filterEmpId, from, to, allEmployees, payroll, payments, services, assignments, serviceByName, shareFor, stationaryIds, statEarnRows, labTests, nurseJobs, treatments]);
 
   const selectedEmp = filterEmpId !== 'all' ? allEmployees.find((x) => x.id === filterEmpId) : undefined;
   const dailyGrand = dailyBreakdown.reduce((a, r) => ({
-    treat: a.treat + r.treat, stat: a.stat + r.stat, lab: a.lab + r.lab,
-    labBonus: a.labBonus + r.labBonus, nurse: a.nurse + r.nurse, tech: a.tech + r.tech,
+    treat: a.treat + r.treat,
+    statAttending: a.statAttending + r.statAttending,
+    statReferrer: a.statReferrer + r.statReferrer,
+    lab: a.lab + r.lab,
+    labBonus: a.labBonus + r.labBonus,
+    nurse: a.nurse + r.nurse,
+    tech: a.tech + r.tech,
+    techBonus: a.techBonus + r.techBonus,
     total: a.total + r.total,
-  }), { treat: 0, stat: 0, lab: 0, labBonus: 0, nurse: 0, tech: 0, total: 0 });
+  }), { treat: 0, statAttending: 0, statReferrer: 0, lab: 0, labBonus: 0, nurse: 0, tech: 0, techBonus: 0, total: 0 });
 
   // "Shifokorlar ulushi" to'lovlar tarixidan quriladi.
   // Har bir to'lov = alohida qator; ulush % xizmatdan olinadi.
@@ -848,28 +870,32 @@ function HisoblashishPanel({
                 <th>Hodim</th>
                 <th>Rol</th>
                 <th className="cash-num">Davolash</th>
-                <th className="cash-num">Statsionar</th>
+                <th className="cash-num">Statsionar (davolash)</th>
+                <th className="cash-num">Statsionar (yo'nalt.)</th>
                 <th className="cash-num">Laboratoriya</th>
                 <th className="cash-num">Lab bonus</th>
                 <th className="cash-num">Hamshira</th>
                 <th className="cash-num">Texnik</th>
+                <th className="cash-num">Tex. bonus</th>
                 <th className="cash-num">Umumiy daromad</th>
               </tr>
             </thead>
             <tbody>
               {staffEarnings.rows.length === 0 && (
-                <tr><td colSpan={9} className="cash-empty">Bu davrda daromad yo'q</td></tr>
+                <tr><td colSpan={11} className="cash-empty">Bu davrda daromad yo'q</td></tr>
               )}
               {staffEarnings.rows.map((r) => (
                 <tr key={r.id}>
                   <td className="cash-cell-wrap"><strong>{r.name}</strong></td>
                   <td><span className="cash-chip" style={{ background: '#eef2ff', color: '#4338ca' }}>{ROLE_LABEL[r.role] ?? r.role}</span></td>
                   <td className="cash-num cash-nowrap">{r.treat > 0 ? fmtSum(r.treat) : '—'}</td>
-                  <td className="cash-num cash-nowrap">{r.stat > 0 ? fmtSum(r.stat) : '—'}</td>
+                  <td className="cash-num cash-nowrap">{r.statAttending > 0 ? fmtSum(r.statAttending) : '—'}</td>
+                  <td className="cash-num cash-nowrap">{r.statReferrer > 0 ? fmtSum(r.statReferrer) : '—'}</td>
                   <td className="cash-num cash-nowrap">{r.lab > 0 ? fmtSum(r.lab) : '—'}</td>
                   <td className="cash-num cash-nowrap">{r.labBonus > 0 ? fmtSum(r.labBonus) : '—'}</td>
                   <td className="cash-num cash-nowrap">{r.nurse > 0 ? fmtSum(r.nurse) : '—'}</td>
                   <td className="cash-num cash-nowrap">{r.tech > 0 ? fmtSum(r.tech) : '—'}</td>
+                  <td className="cash-num cash-nowrap">{r.techBonus > 0 ? fmtSum(r.techBonus) : '—'}</td>
                   <td className="cash-num cash-commission cash-nowrap"><strong>{fmtSum(r.total)}</strong></td>
                 </tr>
               ))}
@@ -880,11 +906,13 @@ function HisoblashishPanel({
                   <td>Jami</td>
                   <td></td>
                   <td className="cash-num cash-nowrap">{fmtSum(staffEarnings.grand.treat)}</td>
-                  <td className="cash-num cash-nowrap">{fmtSum(staffEarnings.grand.stat)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(staffEarnings.grand.statAttending)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(staffEarnings.grand.statReferrer)}</td>
                   <td className="cash-num cash-nowrap">{fmtSum(staffEarnings.grand.lab)}</td>
                   <td className="cash-num cash-nowrap">{fmtSum(staffEarnings.grand.labBonus)}</td>
                   <td className="cash-num cash-nowrap">{fmtSum(staffEarnings.grand.nurse)}</td>
                   <td className="cash-num cash-nowrap">{fmtSum(staffEarnings.grand.tech)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(staffEarnings.grand.techBonus)}</td>
                   <td className="cash-num cash-commission cash-nowrap"><strong>{fmtSum(staffEarnings.grand.total)}</strong></td>
                 </tr>
               </tfoot>
@@ -905,11 +933,13 @@ function HisoblashishPanel({
                 <tr>
                   <th>Sana</th>
                   <th className="cash-num">Davolash</th>
-                  <th className="cash-num">Statsionar</th>
+                  <th className="cash-num">Statsionar (davolash)</th>
+                  <th className="cash-num">Statsionar (yo'nalt.)</th>
                   <th className="cash-num">Laboratoriya</th>
                   <th className="cash-num">Lab bonus</th>
                   <th className="cash-num">Hamshira</th>
                   <th className="cash-num">Texnik</th>
+                  <th className="cash-num">Tex. bonus</th>
                   <th className="cash-num">Kunlik jami</th>
                 </tr>
               </thead>
@@ -918,11 +948,13 @@ function HisoblashishPanel({
                   <tr key={r.day}>
                     <td className="cash-cell-wrap"><strong>{r.day}</strong></td>
                     <td className="cash-num cash-nowrap">{r.treat > 0 ? fmtSum(r.treat) : '—'}</td>
-                    <td className="cash-num cash-nowrap">{r.stat > 0 ? fmtSum(r.stat) : '—'}</td>
+                    <td className="cash-num cash-nowrap">{r.statAttending > 0 ? fmtSum(r.statAttending) : '—'}</td>
+                    <td className="cash-num cash-nowrap">{r.statReferrer > 0 ? fmtSum(r.statReferrer) : '—'}</td>
                     <td className="cash-num cash-nowrap">{r.lab > 0 ? fmtSum(r.lab) : '—'}</td>
                     <td className="cash-num cash-nowrap">{r.labBonus > 0 ? fmtSum(r.labBonus) : '—'}</td>
                     <td className="cash-num cash-nowrap">{r.nurse > 0 ? fmtSum(r.nurse) : '—'}</td>
                     <td className="cash-num cash-nowrap">{r.tech > 0 ? fmtSum(r.tech) : '—'}</td>
+                    <td className="cash-num cash-nowrap">{r.techBonus > 0 ? fmtSum(r.techBonus) : '—'}</td>
                     <td className="cash-num cash-commission cash-nowrap"><strong>{fmtSum(r.total)}</strong></td>
                   </tr>
                 ))}
@@ -931,11 +963,13 @@ function HisoblashishPanel({
                 <tr>
                   <td>Jami</td>
                   <td className="cash-num cash-nowrap">{fmtSum(dailyGrand.treat)}</td>
-                  <td className="cash-num cash-nowrap">{fmtSum(dailyGrand.stat)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(dailyGrand.statAttending)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(dailyGrand.statReferrer)}</td>
                   <td className="cash-num cash-nowrap">{fmtSum(dailyGrand.lab)}</td>
                   <td className="cash-num cash-nowrap">{fmtSum(dailyGrand.labBonus)}</td>
                   <td className="cash-num cash-nowrap">{fmtSum(dailyGrand.nurse)}</td>
                   <td className="cash-num cash-nowrap">{fmtSum(dailyGrand.tech)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(dailyGrand.techBonus)}</td>
                   <td className="cash-num cash-commission cash-nowrap"><strong>{fmtSum(dailyGrand.total)}</strong></td>
                 </tr>
               </tfoot>

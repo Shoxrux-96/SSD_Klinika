@@ -238,6 +238,37 @@ const pad2 = (n: number) => String(n).padStart(2, '0');
  * Davr oralig'i — barcha sahifalar uchun YAGONA.
  * anchor: daily -> YYYY-MM-DD, monthly -> YYYY-MM, yearly -> YYYY
  */
+/* ------------------------------------------------------------------ */
+/* 6) SHIFOKOR → TEXNIK yo'naltirishi (davolash kartasiga techOrder)  */
+/* ------------------------------------------------------------------ */
+
+export type TechRefRow = { id: string; date: string; patientName: string; service: string };
+
+/** Shifokorning texnikga yo'naltirishlari: davrda tech-order bor davolashlar soni × admin belgilagan bonus. */
+export function techReferralBonus(
+  treatments: Array<{
+    id: string; patient?: string; service?: string; date?: string | number | Date; doctor?: string;
+    techOrderEnabled?: boolean; techOrderItems?: Array<{ name: string; qty?: number }>;
+  }>,
+  from: string, to: string, empId: string, empName: string, bonusPer: number,
+): { total: number; count: number; rows: TechRefRow[] } {
+  const rows: TechRefRow[] = [];
+  for (const t of treatments as any[]) {
+    const ref = t.doctor;
+    if (!ref || (ref !== empId && ref !== empName)) continue;
+    if (!t.techOrderEnabled) continue;
+    if (!Array.isArray(t.techOrderItems) || t.techOrderItems.length === 0) continue;
+    let d = '';
+    if (typeof t.date === 'number') d = new Date(t.date).toISOString().slice(0, 10);
+    else if (t.date instanceof Date) d = t.date.toISOString().slice(0, 10);
+    else if (typeof t.date === 'string') d = t.date.slice(0, 10);
+    if (!inRange(d, from, to)) continue;
+    rows.push({ id: t.id, date: d, patientName: t.patient ?? '', service: t.service ?? '' });
+  }
+  rows.sort((a, b) => b.date.localeCompare(a.date));
+  return { total: rows.length * (Number(bonusPer) || 0), count: rows.length, rows };
+}
+
 export function periodRange(period: Period, anchor: string): { from: string; to: string; label: string; months: number } {
   if (period === 'daily') return { from: anchor, to: anchor, label: anchor, months: 1 / 30 };
   if (period === 'monthly') {
