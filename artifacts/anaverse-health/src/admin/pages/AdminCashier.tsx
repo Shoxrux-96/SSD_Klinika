@@ -621,6 +621,10 @@ function HisoblashishPanel({
   const { from, to, label } = useMemo(() => hisobRange(period, anchor), [period, anchor]);
   const [query, setQuery] = useState('');
   const [selectedDocId, setSelectedDocId] = useState<string>('all');
+  // Yangi: xodim-kesimi filtri va rol kesimi (barchasi birgalikda ishlaydi).
+  const [filterEmpId, setFilterEmpId] = useState<string>('all');
+  const [filterRole, setFilterRole] = useState<string>('all');
+  const [showZero, setShowZero] = useState(false);
 
   const serviceByName = useMemo(() => new Map(services.map((s) => [s.name, s])), [services]);
   const assignments = useAssignments();
@@ -666,7 +670,13 @@ function HisoblashishPanel({
         tech: Math.round(tech.total), techCount: tech.count,
         total,
       };
-    }).filter((r) => r.total > 0 && (!q || r.name.toLowerCase().includes(q) || (ROLE_LABEL[r.role] ?? r.role).toLowerCase().includes(q)));
+    }).filter((r) => {
+      if (filterEmpId !== 'all' && r.id !== filterEmpId) return false;
+      if (filterRole !== 'all' && r.role !== filterRole) return false;
+      if (!showZero && r.total <= 0) return false;
+      if (q && !r.name.toLowerCase().includes(q) && !(ROLE_LABEL[r.role] ?? r.role).toLowerCase().includes(q)) return false;
+      return true;
+    });
     rows.sort((a, b) => {
       const ra = ROLE_ORDER.indexOf(a.role); const rb = ROLE_ORDER.indexOf(b.role);
       const oa = ra < 0 ? 99 : ra; const ob = rb < 0 ? 99 : rb;
@@ -681,6 +691,40 @@ function HisoblashishPanel({
     return { rows, grand };
   }, [allEmployees, payroll, payments, statEarnRows, stationaryIds, labTests, nurseJobs, services, assignments, serviceByName, shareFor, from, to, query]);
 
+
+  // Tanlangan xodim uchun kun bo'yicha batafsil daromad (filterEmpId='all' bo'lsa yo'q).
+  const dailyBreakdown = useMemo(() => {
+    if (filterEmpId === 'all') return [] as Array<{ day: string; treat: number; stat: number; lab: number; labBonus: number; nurse: number; tech: number; total: number }>;
+    const emp = allEmployees.find((x) => x.id === filterEmpId);
+    if (!emp) return [];
+    const dates: string[] = [];
+    const start = new Date(from); const end = new Date(to);
+    for (let d = new Date(start); d.getTime() <= end.getTime(); d.setDate(d.getDate() + 1)) {
+      dates.push(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`);
+    }
+    const bonusPer = payroll[emp.id]?.labBonus ?? 0;
+    return dates.map((day) => {
+      const t = treatShareFromPayments(payments, day, day, emp.id, emp.fullName, shareFor, stationaryIds);
+      const st = attributeStationaryEarnings(statEarnRows, day, day, emp.id, emp.fullName);
+      const lb = labWorkEarnings(labTests, serviceByName, shareFor, day, day, emp.id, emp.fullName);
+      const lr = labReferralBonus(labTests, day, day, emp.id, emp.fullName, bonusPer);
+      const nu = nurseEarnings(nurseJobs, day, day, emp.id);
+      const te = techShareFromPayments(payments, services, assignments, day, day, emp.id);
+      const total = t.total + st.total + lb.total + lr.total + nu.total + te.total;
+      return { day,
+        treat: Math.round(t.total), stat: Math.round(st.total),
+        lab: Math.round(lb.total), labBonus: Math.round(lr.total),
+        nurse: Math.round(nu.total), tech: Math.round(te.total),
+        total: Math.round(total) };
+    }).filter((r) => r.total > 0);
+  }, [filterEmpId, from, to, allEmployees, payroll, payments, services, assignments, serviceByName, shareFor, stationaryIds, statEarnRows, labTests, nurseJobs]);
+
+  const selectedEmp = filterEmpId !== 'all' ? allEmployees.find((x) => x.id === filterEmpId) : undefined;
+  const dailyGrand = dailyBreakdown.reduce((a, r) => ({
+    treat: a.treat + r.treat, stat: a.stat + r.stat, lab: a.lab + r.lab,
+    labBonus: a.labBonus + r.labBonus, nurse: a.nurse + r.nurse, tech: a.tech + r.tech,
+    total: a.total + r.total,
+  }), { treat: 0, stat: 0, lab: 0, labBonus: 0, nurse: 0, tech: 0, total: 0 });
 
   // "Shifokorlar ulushi" to'lovlar tarixidan quriladi.
   // Har bir to'lov = alohida qator; ulush % xizmatdan olinadi.
@@ -745,10 +789,31 @@ function HisoblashishPanel({
             style={{ width: 120 }}
             onChange={(e) => setYearlyAnchor(e.target.value || String(today.getFullYear()))} />
         )}
-        <div className="admin-search" style={{ minWidth: 240, marginLeft: 'auto' }}>
-          <Search size={14} />
-          <input placeholder="Shifokor qidirish..." value={query}
-            onChange={(e) => setQuery(e.target.value)} />
+        <div style={{ display: 'flex', gap: 8, marginLeft: 'auto', flexWrap: 'wrap' }}>
+          <select className="admin-input" value={filterRole}
+            onChange={(e) => { setFilterRole(e.target.value); setFilterEmpId('all'); }}
+            style={{ minWidth: 140 }}>
+            <option value="all">Barcha rollar</option>
+            {ROLE_ORDER.map((r) => <option key={r} value={r}>{ROLE_LABEL[r] ?? r}</option>)}
+          </select>
+          <select className="admin-input" value={filterEmpId}
+            onChange={(e) => setFilterEmpId(e.target.value)}
+            style={{ minWidth: 220 }}>
+            <option value="all">Barcha hodimlar</option>
+            {allEmployees
+              .filter((e) => filterRole === 'all' || (e.role ?? 'hodim') === filterRole)
+              .sort((a, b) => a.fullName.localeCompare(b.fullName))
+              .map((e) => <option key={e.id} value={e.id}>{e.fullName}</option>)}
+          </select>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+            <input type="checkbox" checked={showZero} onChange={(e) => setShowZero(e.target.checked)} />
+            0 daromadlilarni ko'rsat
+          </label>
+          <div className="admin-search" style={{ minWidth: 220 }}>
+            <Search size={14} />
+            <input placeholder="Qidirish..." value={query}
+              onChange={(e) => setQuery(e.target.value)} />
+          </div>
         </div>
       </div>
 
@@ -827,6 +892,63 @@ function HisoblashishPanel({
           </table>
         </div>
       </section>
+
+      {selectedEmp && dailyBreakdown.length > 0 && (
+        <section className="cash-panel" style={{ marginBottom: 14 }}>
+          <div className="cash-panel-head" style={{ gap: 12, flexWrap: 'wrap' }}>
+            <h3>{selectedEmp.fullName} — kunlik daromad tafsiloti ({periodLabel})</h3>
+            <small style={{ marginLeft: 'auto' }}>{dailyBreakdown.length} kun · jami {fmtSum(dailyGrand.total)}</small>
+          </div>
+          <div className="cash-table-wrap">
+            <table className="cash-table">
+              <thead>
+                <tr>
+                  <th>Sana</th>
+                  <th className="cash-num">Davolash</th>
+                  <th className="cash-num">Statsionar</th>
+                  <th className="cash-num">Laboratoriya</th>
+                  <th className="cash-num">Lab bonus</th>
+                  <th className="cash-num">Hamshira</th>
+                  <th className="cash-num">Texnik</th>
+                  <th className="cash-num">Kunlik jami</th>
+                </tr>
+              </thead>
+              <tbody>
+                {dailyBreakdown.map((r) => (
+                  <tr key={r.day}>
+                    <td className="cash-cell-wrap"><strong>{r.day}</strong></td>
+                    <td className="cash-num cash-nowrap">{r.treat > 0 ? fmtSum(r.treat) : '—'}</td>
+                    <td className="cash-num cash-nowrap">{r.stat > 0 ? fmtSum(r.stat) : '—'}</td>
+                    <td className="cash-num cash-nowrap">{r.lab > 0 ? fmtSum(r.lab) : '—'}</td>
+                    <td className="cash-num cash-nowrap">{r.labBonus > 0 ? fmtSum(r.labBonus) : '—'}</td>
+                    <td className="cash-num cash-nowrap">{r.nurse > 0 ? fmtSum(r.nurse) : '—'}</td>
+                    <td className="cash-num cash-nowrap">{r.tech > 0 ? fmtSum(r.tech) : '—'}</td>
+                    <td className="cash-num cash-commission cash-nowrap"><strong>{fmtSum(r.total)}</strong></td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td>Jami</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(dailyGrand.treat)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(dailyGrand.stat)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(dailyGrand.lab)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(dailyGrand.labBonus)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(dailyGrand.nurse)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(dailyGrand.tech)}</td>
+                  <td className="cash-num cash-commission cash-nowrap"><strong>{fmtSum(dailyGrand.total)}</strong></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {selectedEmp && dailyBreakdown.length === 0 && (
+        <section className="cash-panel" style={{ marginBottom: 14, padding: 24, color: '#64748b', textAlign: 'center' }}>
+          <strong>{selectedEmp.fullName}</strong>{' — '} tanlangan davrda daromad yozuvi yo'q.
+        </section>
+      )}
 
       <section className="cash-panel">
         <div className="cash-panel-head" style={{ gap: 12, flexWrap: 'wrap' }}>
