@@ -2,7 +2,13 @@ import { useEffect, useMemo, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth, getAuthToken } from '../auth/AuthContext';
 import { useTreatments, useLabTests } from '../admin/clinicalData';
-import { useQueue, useServices, useEmployees } from '../admin/store';
+import { useQueue, useServices, useEmployees, useAssignments, makeShareLookup } from '../admin/store';
+import { usePayroll } from '../admin/pages/AdminPayroll';
+import { usePaymentRows } from '../admin/paymentsStore';
+import { useStationaryEarnings, attributeStationaryEarnings } from '../admin/stationaryStore';
+import { useNurseJobs } from '../admin/nurseStore';
+import { salaryInRange, useAttendance } from '../admin/attendanceStore';
+import { treatShareFromPayments, labReferralBonus, labWorkEarnings, nurseEarnings, techShareFromPayments, techReferralBonus } from '../admin/earnings';
 import {
   ClipboardList, Pill, FlaskConical, Users, TrendingUp, Wallet, Activity, FileText, Banknote,
 } from 'lucide-react';
@@ -76,24 +82,40 @@ export function ClinicOverview() {
   const draftList = useMemo(() => mine.filter((t) => t.status === 'rejalashtirildi').slice(0, 8), [mine]);
 
   // Bu oyki ulush (services.doctorShare foizi bo'yicha aniq hisoblash)
-  const shareByService = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const s of services) m.set(s.name, Number(s.doctorShare ?? 0));
-    return m;
-  }, [services]);
   const monthStart = today.slice(0, 7) + '-01';
-  const monthShare = useMemo(() => {
-    let total = 0;
-    for (const t of mine) {
-      if (t.status !== 'yakunlandi') continue;
-      if ((t.date ?? '') < monthStart) continue;
-      const svcName = t.service ?? t.services?.[0] ?? '';
-      const pct = shareByService.get(svcName) ?? 0;
-      total += Math.round(((Number(t.amount) || 0) * pct) / 100);
-    }
-    return total;
-  }, [mine, monthStart, shareByService]);
-  const monthTotalPay = baseSalary + monthShare;
+  const monthEnd = today.slice(0, 7) + '-31';
+  // Daromad hisobi — ../admin/earnings.ts dagi YAGONA formulalar.
+  // MyEarnings, AdminPayroll, Kassa > Hisoblashish bilan AYNI son.
+  const assignments = useAssignments();
+  const employeesAll = useEmployees();
+  const payroll = usePayroll();
+  const payments = usePaymentRows();
+  const statEarnRows = useStationaryEarnings();
+  const nurseJobs = useNurseJobs();
+  useAttendance();
+  const shareFor = useMemo(
+    () => makeShareLookup(employeesAll, services, assignments),
+    [employeesAll, services, assignments],
+  );
+  const serviceByName = useMemo(() => new Map(services.map((s) => [s.name, s])), [services]);
+  const stationaryIds = useMemo(() => new Set(statEarnRows.map((r: any) => r.id)), [statEarnRows]);
+  const earnings = useMemo(() => {
+    if (!me?.id) return { share: 0, netPay: 0 };
+    const treat = treatShareFromPayments(payments, monthStart, monthEnd, me.id, me.fullName, shareFor, stationaryIds);
+    const stat = attributeStationaryEarnings(statEarnRows, monthStart, monthEnd, me.id, me.fullName);
+    const labBonusPer = payroll[me.id]?.labBonus ?? 0;
+    const labRef = labReferralBonus(labTests, monthStart, monthEnd, me.id, me.fullName, labBonusPer);
+    const lab = labWorkEarnings(labTests, serviceByName, shareFor, monthStart, monthEnd, me.id, me.fullName);
+    const nurse = nurseEarnings(nurseJobs, monthStart, monthEnd, me.id);
+    const tech = techShareFromPayments(payments, services, assignments, monthStart, monthEnd, me.id);
+    const techBonusPer = payroll[me.id]?.techBonus ?? 0;
+    const techRef = techReferralBonus(treatments, monthStart, monthEnd, me.id, me.fullName, techBonusPer);
+    const share = treat.total + stat.total + labRef.total + lab.total + nurse.total + tech.total + techRef.total;
+    const sal = salaryInRange(me.id, baseSalary, monthStart, monthEnd);
+    return { share: Math.round(share), netPay: Math.round(sal.net + share) };
+  }, [me, monthStart, monthEnd, baseSalary, payments, statEarnRows, nurseJobs, labTests, treatments, payroll, services, assignments, shareFor, serviceByName, stationaryIds]);
+  const monthShare = earnings.share;
+  const monthTotalPay = earnings.netPay;
 
   // Laborant uchun — bugun yakunlangan va kutilayotgan tahlillar
   const todayLabsDone = useMemo(
