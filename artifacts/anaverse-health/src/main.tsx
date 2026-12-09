@@ -47,7 +47,6 @@ const ClinicLayout = lazyRetry(() => import('./clinic/ClinicLayout').then((m) =>
 const ClinicOverview = lazyRetry(() => import('./clinic/ClinicOverview').then((m) => ({ default: m.ClinicOverview })));
 const DoctorQueue = lazyRetry(() => import('./clinic/DoctorQueue').then((m) => ({ default: m.DoctorQueue })));
 const DoctorReferrals = lazyRetry(() => import('./clinic/DoctorReferrals').then((m) => ({ default: m.DoctorReferrals })));
-const DoctorPayroll = lazyRetry(() => import('./clinic/DoctorPayroll').then((m) => ({ default: m.DoctorPayroll })));
 const DoctorTreatments = lazyRetry(() => import('./clinic/DoctorTreatments').then((m) => ({ default: m.DoctorTreatments })));
 const NewTreatment = lazyRetry(() => import('./clinic/NewTreatment').then((m) => ({ default: m.NewTreatment })));
 // Laboratoriya sahifasi — admin va laborant bir xil manba (lab_results jadvali)
@@ -204,7 +203,7 @@ createRoot(document.getElementById('root')!, {
             <Route path="referrals" element={<DoctorReferrals />} />
             <Route path="laboratory" element={<LaborantLab />} />
             <Route path="attendance" element={<AdminAttendance />} />
-            <Route path="payroll" element={<DoctorPayroll />} />
+            <Route path="payroll" element={<MyEarnings />} />
           </Route>
 
           {/* RECEPTION — registrator */}
