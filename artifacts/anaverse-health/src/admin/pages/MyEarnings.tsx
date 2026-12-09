@@ -6,7 +6,7 @@ import { useLabTests, labTestDate, useTreatments } from '../clinicalData';
 import { useStationaryEarnings, attributeStationaryEarnings, type StationaryEarningRow } from '../stationaryStore';
 import { usePaymentRows } from '../paymentsStore';
 import {
-  treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings, labReferralBonus,
+  treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings, labReferralBonus, techReferralBonus,
 } from '../earnings';
 import { useNurseJobs } from '../nurseStore';
 import { usePayroll } from './AdminPayroll';
@@ -183,6 +183,9 @@ function StaffEarnings() {
     const labBonusPer = payroll[me.id]?.labBonus ?? 0;
     const labRef = labReferralBonus(labTests, from, to, me.id, me.fullName, labBonusPer);
     const labBonus = labRef.total;
+    const techBonusPer = payroll[me.id]?.techBonus ?? 0;
+    const techRefResult = techReferralBonus(treatments, from, to, me.id, me.fullName, techBonusPer);
+    const techRefBonus = techRefResult.total;
     const labRows = labRef.rows.map((r) => ({
       date: r.date, patient: r.patientName, test: r.testType, status: r.status, laborant: r.laborant,
     }));
@@ -195,7 +198,7 @@ function StaffEarnings() {
       doctor: undefined, price: r.price, pct: r.pct, share: r.share,
     }));
 
-    const total = salaryNet + shareAmount + stat.total + techAmount + labBonus + labWork + nurseAmount;
+    const total = salaryNet + shareAmount + stat.total + techAmount + techRefBonus + labBonus + labWork + nurseAmount;
     return {
       base, isMedical,
       salaryNet, salaryGross, salaryTax, workedDays,
@@ -204,6 +207,7 @@ function StaffEarnings() {
       techAmount, techRows,
       nurseAmount, nurseRows,
       labBonus, labBonusPer, labRows,
+      techRefBonus, techBonusPer, techRefCount: techRefResult.count,
       labWork, labWorkRows,
       total,
     };

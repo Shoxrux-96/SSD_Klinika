@@ -15,7 +15,7 @@ import { useStationaryEarnings, attributeStationaryEarnings } from '../stationar
 import { useNurseJobs } from '../nurseStore';
 import { usePaymentRows } from '../paymentsStore';
 import {
-  treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings, labReferralBonus,
+  treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings, labReferralBonus, techReferralBonus,
 } from '../earnings';
 
 type Period = 'daily' | 'monthly' | 'yearly';
@@ -269,13 +269,15 @@ export function AdminPayroll({
         // Texnik — xizmat biriktirish (assignments) orqali to'lovdan ulush.
         const tech = techShareFromPayments(payments, services, assignments, from, to, e.id);
         const techShare = tech.total, techWorkCount = tech.count;
+        const techRef = techReferralBonus(treatments, from, to, e.id, e.fullName, entry?.techBonus ?? 0);
+        const techRefBonus = techRef.total, techRefCount = techRef.count;
 
         // Maosh — davomat asosida (barcha sahifalarda bir xil).
         const sal = salaryInRange(e.id, base, from, to);
         const baseGross = sal.gross;
         const baseTax = sal.tax;
         const baseProrated = sal.net;
-        const total = baseProrated + shareAmount + stat.total + labBonus + labWork + nurseAmount + techShare;
+        const total = baseProrated + shareAmount + stat.total + labBonus + labWork + nurseAmount + techShare + techRefBonus;
 
         return {
           employee: e, entry, base, cur,
@@ -286,6 +288,7 @@ export function AdminPayroll({
           labWork, labWorkCount,
           nurseAmount,
           techShare, techWorkCount,
+          techRefBonus, techRefCount,
           baseGross, baseTax, baseProrated, total,
           orders,
           breakdown, byDate,
@@ -336,7 +339,7 @@ export function AdminPayroll({
     baseGross: a.baseGross + r.baseGross,
     baseTax: a.baseTax + r.baseTax,
     revenue: a.revenue + r.revenue,
-    share: a.share + r.shareAmount + r.stat.total + r.labBonus + r.labWork + r.nurseAmount + r.techShare,
+    share: a.share + r.shareAmount + r.stat.total + r.labBonus + r.labWork + r.nurseAmount + r.techShare + (r.techRefBonus ?? 0),
     orders: a.orders + r.orders.amount,
     ordersCount: a.ordersCount + r.orders.count,
     total: a.total + r.total,
@@ -513,7 +516,7 @@ export function AdminPayroll({
                           {r.revenue > 0 ? fmtMoney(r.revenue) : <span style={{ color: '#94a3b8' }}>—</span>}
                         </td>
                         <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: '#16a34a', fontWeight: 600 }}>
-                          {(r.shareAmount + r.stat.total + r.labBonus + r.labWork + r.nurseAmount + r.techShare) > 0 ? fmtMoney(r.shareAmount + r.stat.total + r.labBonus + r.labWork + r.nurseAmount + r.techShare) : <span style={{ color: '#94a3b8' }}>—</span>}
+                          {(r.shareAmount + r.stat.total + r.labBonus + r.labWork + r.nurseAmount + r.techShare + (r.techRefBonus ?? 0)) > 0 ? fmtMoney(r.shareAmount + r.stat.total + r.labBonus + r.labWork + r.nurseAmount + r.techShare + (r.techRefBonus ?? 0)) : <span style={{ color: '#94a3b8' }}>—</span>}
                           {r.stat.total > 0 && <div style={{ fontSize: 11, fontWeight: 500, color: '#64748b' }}>statsionar: {fmtMoney(r.stat.total)}</div>}
                           {r.labBonus > 0 && <div style={{ fontSize: 11, fontWeight: 500, color: '#64748b' }}>lab bonus: {fmtMoney(r.labBonus)}</div>}
                           {r.labWork > 0 && <div style={{ fontSize: 11, fontWeight: 500, color: '#64748b' }}>lab ishi: {fmtMoney(r.labWork)} ({r.labWorkCount} ta)</div>}

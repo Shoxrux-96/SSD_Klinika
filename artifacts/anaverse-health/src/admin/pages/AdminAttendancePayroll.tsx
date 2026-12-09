@@ -11,7 +11,7 @@ import { useAssignments, makeShareLookup } from '../store';
 import { useStationaryEarnings, attributeStationaryEarnings } from '../stationaryStore';
 import { usePaymentRows } from '../paymentsStore';
 import {
-  treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings, labReferralBonus,
+  treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings, labReferralBonus, techReferralBonus,
 } from '../earnings';
 import { useLabTests, labTestDate, useTreatments } from '../clinicalData';
 import { useNurseJobs } from '../nurseStore';
@@ -221,7 +221,8 @@ export function AdminAttendancePayroll({
     const lab = labWorkEarnings(labTests, serviceByName, shareFor, from, to, e.id, e.fullName);
     const nurse = nurseEarnings(nurseJobs, from, to, e.id);
     const tech = techShareFromPayments(payments, services, assignments, from, to, e.id);
-    const share = treat.total + stat.total + labRef.total + lab.total + nurse.total + tech.total;
+    const techRef = techReferralBonus(treatments, from, to, e.id, e.fullName, payroll[e.id]?.techBonus ?? 0);
+    const share = treat.total + stat.total + labRef.total + lab.total + nurse.total + tech.total + techRef.total;
     // Maosh — davomatga bog'langan (barcha sahifalarda bir xil).
     const s = salaryInRange(e.id, base, from, to);
     return { e, cur, base: s.gross, keldi, kech, kelmagan, visits: treat.count, tax: s.tax, share, net: s.net + share };
