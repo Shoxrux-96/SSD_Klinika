@@ -1,8 +1,10 @@
 import { Router, type IRouter } from "express";
 import {
-  transactionsTable, payrollsTable, debtsTable, promoCodesTable, db,
+  transactionsTable, payrollsTable, debtsTable, promoCodesTable,
+  serviceAssignmentsTable, stationaryTreatmentsTable, labResultsTable,
+  employeesTable, db,
 } from "@workspace/db";
-import { sql, eq } from "drizzle-orm";
+import { sql, eq, and, or, gt, inArray } from "drizzle-orm";
 import { crudRouter } from "../lib/crud";
 
 const router: IRouter = Router();
@@ -21,16 +23,93 @@ router.use((req, res, next) => {
 // shifokor / stomatolog / laborant o'z daromadini kassa to'lovidan hisoblaydi.
 // Shu sababli faqat employeeId = o'zi bo'lgan 'income' yozuvlari qaytariladi.
 // crudRouter /transactions/:id dan OLDIN turishi shart.
+// Rol asosida har bir xodim O'ZIGA tegishli kassa to'lovlarini ko'ra oladi:
+//   1) Bevosita employeeId = me bo'lgan yozuvlar (primar shifokor/laborant/texnik).
+//   2) Xizmat biriktirilgan to'lovlar — service_assignments.doctorShare > 0 (texnik
+//      ulushi yoki qo'shimcha shifokor ulushi).
+//   3) Statsionar yo'naltirgan yoki olib boruvchi me bo'lgan to'lovlar (description.treatmentId).
+//   4) Laboratoriya testida laborant yoki yo'naltirgan shifokor me bo'lgan to'lovlar
+//      (lab_result_id ustuni yoki description.labResultId). laborant qiymati lab_results.result
+//      JSONida saqlangani uchun shu yerda tahlil qilinadi.
+// Daromad formulalari (admin/earnings.ts) shu to'lovlarni o'qiydi, shuning uchun har bir
+// rol o'zinikini to'liq ko'radi, admin kabi.
 router.get("/transactions/mine", async (req, res) => {
-  const authUser = (req as any).authUser as { sub?: string } | undefined;
+  const authUser = (req as any).authUser as { sub?: string; fullName?: string } | undefined;
   const meId = authUser?.sub;
   if (!meId) return res.json([]);
-  const rows = await db
-    .select()
-    .from(transactionsTable)
-    .where(eq(transactionsTable.employeeId, meId))
-    .orderBy(transactionsTable.createdAt);
-  res.json((rows as any[]).filter((r) => r.type === "income"));
+
+  let meName: string | undefined = authUser?.fullName;
+  if (!meName) {
+    const [e] = await db.select({ fullName: employeesTable.fullName })
+      .from(employeesTable).where(eq(employeesTable.id, meId));
+    meName = e?.fullName;
+  }
+
+  const relevant = new Map<string, any>();
+
+  // 1) employeeId = me
+  const own = await db.select().from(transactionsTable)
+    .where(and(eq(transactionsTable.employeeId, meId), eq(transactionsTable.type, "income")));
+  for (const r of own as any[]) relevant.set(r.id, r);
+
+  // 2) xizmat biriktirilgan to'lovlar
+  const myAssigns = await db.select({ serviceId: serviceAssignmentsTable.serviceId })
+    .from(serviceAssignmentsTable)
+    .where(and(eq(serviceAssignmentsTable.employeeId, meId), gt(serviceAssignmentsTable.doctorShare, 0)));
+  const serviceIds = (myAssigns as any[]).map((a) => a.serviceId).filter(Boolean);
+  if (serviceIds.length > 0) {
+    const byService = await db.select().from(transactionsTable)
+      .where(and(inArray(transactionsTable.serviceId, serviceIds), eq(transactionsTable.type, "income")));
+    for (const r of byService as any[]) relevant.set(r.id, r);
+  }
+
+  // 3) Statsionar bog'lanishi — doctor_id, referrer_id, yoki ism orqali.
+  const statConds: any[] = [eq(stationaryTreatmentsTable.doctorId, meId), eq(stationaryTreatmentsTable.referrerId, meId)];
+  if (meName) {
+    statConds.push(eq(stationaryTreatmentsTable.doctorName, meName));
+    statConds.push(eq(stationaryTreatmentsTable.referrerName, meName));
+  }
+  const myStats = await db.select({ id: stationaryTreatmentsTable.id })
+    .from(stationaryTreatmentsTable).where(or(...statConds));
+  const statIds = new Set((myStats as any[]).map((s) => s.id));
+
+  // 4) Lab testlari — doctorId (labDoctor) menga tegishli yoki result JSON ichidagi
+  //    laborant ismi/ID si menga mos kelgan yozuvlar.
+  const labByDoctor = await db.select({ id: labResultsTable.id })
+    .from(labResultsTable).where(eq(labResultsTable.doctorId, meId));
+  const labIds = new Set<string>((labByDoctor as any[]).map((l) => l.id));
+  // laborant JSONdan — hamma lab_results dan o'qib, me ga mos kelganlarni tanlaymiz.
+  // Odatda jami yozuvlar <10k, bu API bir foydalanuvchi uchun bo'ladi.
+  const allLabs = await db.select({ id: labResultsTable.id, result: labResultsTable.result }).from(labResultsTable);
+  for (const l of allLabs as any[]) {
+    if (labIds.has(l.id) || !l.result) continue;
+    let extra: any = null;
+    try { extra = JSON.parse(l.result); } catch { continue; }
+    const lab = extra?.laborant;
+    if (lab && (lab === meId || (meName && lab === meName))) labIds.add(l.id);
+  }
+
+  if (statIds.size > 0 || labIds.size > 0) {
+    // description.treatmentId yoki description.labResultId orqali to'lovlarni topish.
+    // Transaction description JSON matn ko'rinishida — hammasini bir marta o'qib tahlil qilamiz.
+    const allTx = await db.select().from(transactionsTable)
+      .where(eq(transactionsTable.type, "income"));
+    for (const r of allTx as any[]) {
+      if (relevant.has(r.id)) continue;
+      if (r.labResultId && labIds.has(r.labResultId)) { relevant.set(r.id, r); continue; }
+      if (!r.description) continue;
+      let extra: any = null;
+      try { extra = JSON.parse(r.description); } catch { continue; }
+      const tid = extra?.treatmentId;
+      const lrid = extra?.labResultId;
+      if (tid && statIds.has(String(tid))) { relevant.set(r.id, r); continue; }
+      if (lrid && labIds.has(String(lrid))) { relevant.set(r.id, r); continue; }
+    }
+  }
+
+  const list = Array.from(relevant.values())
+    .sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0));
+  res.json(list);
 });
 
 router.use(crudRouter({
