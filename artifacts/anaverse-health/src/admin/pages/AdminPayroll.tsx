@@ -82,8 +82,8 @@ async function hydratePayroll() {
         employeeId: r.employeeId,
         baseSalary: r.baseSalary ?? 0,
         currency: n.currency ?? 'som',
-        labBonus: n.labBonus ?? 0,
-        techBonus: n.techBonus ?? 0,
+        labBonus: n.labBonus,
+        techBonus: n.techBonus,
         note: n.note,
         _rowId: r.id,
       };
