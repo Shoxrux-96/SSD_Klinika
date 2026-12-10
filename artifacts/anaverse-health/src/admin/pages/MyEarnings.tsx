@@ -196,7 +196,9 @@ function StaffEarnings() {
         key: `lr:${r.id}`,
         date: r.date, kind: 'Lab yo\'naltirish bonusi', tone: 'violet',
         patient: r.patientName || '—', detail: r.testType,
-        meta: r.laborant ? `laborant: ${r.laborant}` : undefined,
+        meta: labBonusPer > 0
+          ? (r.laborant ? `laborant: ${r.laborant}` : undefined)
+          : (r.laborant ? `laborant: ${r.laborant} · admin bonus belgilamagan` : 'admin bonus belgilamagan'),
         amount: labBonusPer,
       });
     }
@@ -323,7 +325,11 @@ function StaffEarnings() {
         <div className="me-card">
           <div className="me-ic" style={{ background: '#f5f3ff', color: '#7c3aed' }}><FlaskConical size={18} /></div>
           <div><small>Laboratoriyaga yo'naltirishlar</small><strong>{som(d.labBonus)}</strong>
-            <span><b>{d.labRows.length}</b> ta{d.labBonusPer > 0 ? ` × ${som(d.labBonusPer)}` : ''}</span></div>
+            <span><b>{d.labRows.length}</b> ta{d.labBonusPer > 0 ? ` × ${som(d.labBonusPer)}` : ''}
+              {d.labRows.length > 0 && d.labBonusPer === 0 && (
+                <em className="me-warn"> — admin bonus summasini belgilamagan</em>
+              )}
+            </span></div>
         </div>
         </>)}
         {d.labWorkRows.length > 0 && (
@@ -385,7 +391,7 @@ function UnifiedSharesTable({ rows, total }: { rows: UnifiedRow[]; total: number
                 <td><strong>{r.patient}</strong></td>
                 <td>{r.detail}</td>
                 <td className="admin-cell-muted">{r.meta || ''}</td>
-                <td className="admin-cell-right"><strong>{som(r.amount)}</strong></td>
+                <td className="admin-cell-right"><strong>{r.amount > 0 ? som(r.amount) : '—'}</strong></td>
               </tr>
             ))}
           </tbody>
@@ -417,4 +423,5 @@ const meCss = `
 .me-kind-cyan   { color: #0891b2; background: #ecfeff; }
 .me-kind-pink   { color: #db2777; background: #fdf2f8; }
 .me-kind-teal   { color: #0d9488; background: #f0fdfa; }
+.me-warn { display: inline-block; font-style: normal; color: #b45309; background: #fef3c7; padding: 1px 7px; border-radius: 6px; font-weight: 600; font-size: 11px; margin-left: 6px; }
 `;
