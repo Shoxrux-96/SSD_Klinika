@@ -588,6 +588,20 @@ export function AdminLaboratory() {
 
   const tests = useTests();
   const queue = useQueue();
+
+  // Shifokor/stomatolog — faqat o'zi yo'naltirgan (labDoctor = me) tahlillarni ko'radi.
+  // Admin, laborant, kassir, registrator, hamshira — barcha yozuvlarni ko'radi.
+  const myTests = useMemo(() => {
+    const r = role;
+    if (r !== 'shifokor' && r !== 'stomatolog') return tests;
+    const myId = auth.user?.id;
+    const myName = auth.user?.fullName;
+    return tests.filter((t) => {
+      const ref = t.labDoctor;
+      return !!ref && (ref === myId || ref === myName);
+    });
+  }, [tests, role, auth.user]);
+
   const patients = usePatients().filter((p) => !p.archived);
   const allEmployees = useEmployees().filter((e) => !e.archived);
   const employees = allEmployees.filter((e) => e.category === 'medical');
@@ -625,7 +639,7 @@ export function AdminLaboratory() {
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return tests.filter((t) => {
+    return myTests.filter((t) => {
       if (filter !== 'all' && t.status !== filter) return false;
       if (!q) return true;
       return (
@@ -635,16 +649,16 @@ export function AdminLaboratory() {
         (t.patientJshshir ?? '').toLowerCase().includes(q)
       );
     });
-  }, [tests, query, filter]);
+  }, [myTests, query, filter]);
 
   const pg = usePagination(filtered, [query, filter, filtered.length]);
 
   const stats = useMemo(() => ({
-    pending: tests.filter((t) => t.status === 'kutilmoqda').length + pendingFromQueue.length,
-    progress: tests.filter((t) => t.status === 'jarayonda').length,
-    ready: tests.filter((t) => t.status === 'tayyor').length,
-    total: tests.length + pendingFromQueue.length,
-  }), [tests, pendingFromQueue]);
+    pending: myTests.filter((t) => t.status === 'kutilmoqda').length + pendingFromQueue.length,
+    progress: myTests.filter((t) => t.status === 'jarayonda').length,
+    ready: myTests.filter((t) => t.status === 'tayyor').length,
+    total: myTests.length + pendingFromQueue.length,
+  }), [myTests, pendingFromQueue]);
 
   return (
     <div className="admin-page">
