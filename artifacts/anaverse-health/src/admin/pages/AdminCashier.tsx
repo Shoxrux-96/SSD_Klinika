@@ -620,7 +620,6 @@ function HisoblashishPanel({
   const anchor = period === 'daily' ? dailyAnchor : period === 'monthly' ? monthlyAnchor : yearlyAnchor;
   const { from, to, label } = useMemo(() => hisobRange(period, anchor), [period, anchor]);
   const [query, setQuery] = useState('');
-  const [selectedDocId, setSelectedDocId] = useState<string>('all');
   // Yangi: xodim-kesimi filtri va rol kesimi (barchasi birgalikda ishlaydi).
   const [filterEmpId, setFilterEmpId] = useState<string>('all');
   const [filterRole, setFilterRole] = useState<string>('all');
@@ -748,39 +747,24 @@ function HisoblashishPanel({
     total: a.total + r.total,
   }), { treat: 0, statAttending: 0, statReferrer: 0, lab: 0, labBonus: 0, nurse: 0, tech: 0, techBonus: 0, total: 0 });
 
-  // "Shifokorlar ulushi" to'lovlar tarixidan quriladi.
-  // Har bir to'lov = alohida qator; ulush % xizmatdan olinadi.
-  type Line = {
-    key: string; payment: Payment;
-    sharePct: number; share: number;
-  };
-  const lines = useMemo(() => {
+  // Davr ichidagi to'lovlar KPI-lari (yuqoridagi mini-kartalar uchun).
+  const totals = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const out: Line[] = [];
+    let xizmat = 0, daromad = 0, chegirma = 0;
     for (const p of payments) {
       if (!p.doctorId) continue;
       const d = ymd(p.date);
       if (d < from || d > to) continue;
-      if (selectedDocId !== 'all' && p.doctorId !== selectedDocId) continue;
       if (q) {
         const hay = `${p.doctorName ?? ''} ${p.patientName ?? ''} ${p.serviceName ?? ''}`.toLowerCase();
         if (!hay.includes(q)) continue;
       }
-      const sharePct = shareFor(p.doctorName, p.serviceName);
-      const share = p.total * (sharePct / 100);
-      out.push({ key: p.id, payment: p, sharePct, share });
+      xizmat += 1;
+      daromad += p.total;
+      chegirma += (p.discount || 0);
     }
-    out.sort((a, b) => b.payment.date - a.payment.date);
-    return out;
-  }, [payments, serviceByName, shareFor, from, to, query, selectedDocId]);
-
-  const totals = useMemo(() => {
-    const xizmat = lines.length;
-    const daromad = lines.reduce((s, l) => s + l.payment.total, 0);
-    const ulush = lines.reduce((s, l) => s + l.share, 0);
-    const chegirma = lines.reduce((s, l) => s + (l.payment.discount || 0), 0);
-    return { xizmat, daromad, ulush, chegirma };
-  }, [lines]);
+    return { xizmat, daromad, chegirma };
+  }, [payments, from, to, query]);
 
   const periodLabel = period === 'daily' ? `Kunlik — ${label}`
     : period === 'monthly' ? `Oylik — ${label}`
@@ -984,93 +968,6 @@ function HisoblashishPanel({
         </section>
       )}
 
-      <section className="cash-panel">
-        <div className="cash-panel-head" style={{ gap: 12, flexWrap: 'wrap' }}>
-          <h3>Shifokorlar ulushi — {periodLabel}</h3>
-          <div className="cash-doctor-select" style={{ marginLeft: 'auto' }}>
-            <Users size={14} className="cash-doc-ico" />
-            <select value={selectedDocId} onChange={(e) => setSelectedDocId(e.target.value)}>
-              <option value="all">Barcha shifokorlar</option>
-              {medicals.map((e) => (
-                <option key={e.id} value={e.id}>{e.fullName}</option>
-              ))}
-            </select>
-            <ChevronDown size={14} className="cash-doc-chevron" />
-          </div>
-          <small>{lines.length} ta to‘lov</small>
-        </div>
-        <div className="cash-table-wrap">
-          <table className="cash-table cash-table-fixed">
-            <colgroup>
-              <col style={{ width: '13%' }} />
-              <col style={{ width: '15%' }} />
-              <col style={{ width: '14%' }} />
-              <col style={{ width: '16%' }} />
-              <col style={{ width: '10%' }} />
-              <col style={{ width: '9%' }} />
-              <col style={{ width: '8%' }} />
-              <col style={{ width: '6%' }} />
-              <col style={{ width: '9%' }} />
-            </colgroup>
-            <thead>
-              <tr>
-                <th>Sana/vaqt</th>
-                <th>Shifokor</th>
-                <th>Bemor</th>
-                <th>Xizmat</th>
-                <th className="cash-num">Summa</th>
-                <th className="cash-num">Chegirma</th>
-                <th>Promo / Usul</th>
-                <th className="cash-num">%</th>
-                <th className="cash-num">Ulush</th>
-              </tr>
-            </thead>
-            <tbody>
-              {lines.length === 0 && (
-                <tr><td colSpan={9} className="cash-empty">Bu davrda to‘lov yo‘q</td></tr>
-              )}
-              {lines.map((l) => {
-                const p = l.payment;
-                return (
-                  <tr key={l.key}>
-                    <td className="cash-nowrap cash-muted">{fmtDateTime(p.date)}</td>
-                    <td className="cash-cell-wrap">{p.doctorName || '—'}</td>
-                    <td className="cash-cell-wrap">{p.patientName || '—'}</td>
-                    <td className="cash-cell-wrap">{p.serviceName || '—'}</td>
-                    <td className="cash-num cash-total cash-nowrap">{fmtSum(p.total)}</td>
-                    <td className="cash-num cash-nowrap">{p.discount > 0 ? `− ${fmtSum(p.discount)}` : '—'}</td>
-                    <td>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                        <span className={`cash-chip chip-${p.method}`}>{methodLabel[p.method]}</span>
-                        {p.usedPromoCode && (
-                          <code style={{ color: '#1e40af', fontWeight: 700, fontSize: 10.5 }}>{p.usedPromoCode}</code>
-                        )}
-                      </div>
-                    </td>
-                    <td className="cash-num cash-nowrap">{Math.round(l.sharePct)}%</td>
-                    <td className="cash-num cash-commission cash-nowrap">{fmtSum(l.share)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-            {lines.length > 0 && (
-              <tfoot>
-                <tr>
-                  <td>Jami</td>
-                  <td></td>
-                  <td></td>
-                  <td>{totals.xizmat} ta</td>
-                  <td className="cash-num cash-total cash-nowrap">{fmtSum(totals.daromad)}</td>
-                  <td className="cash-num cash-nowrap">{totals.chegirma > 0 ? `− ${fmtSum(totals.chegirma)}` : '—'}</td>
-                  <td></td>
-                  <td></td>
-                  <td className="cash-num cash-commission cash-nowrap">{fmtSum(totals.ulush)}</td>
-                </tr>
-              </tfoot>
-            )}
-          </table>
-        </div>
-      </section>
     </>
   );
 }
