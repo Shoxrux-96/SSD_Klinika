@@ -51,7 +51,16 @@ const emptyForm = (): FormState => ({
   doctorSharePercent: '40', referrerAmount: '50000', status: 'yotibdi', note: '',
 });
 
-export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoctor?: string; readOnly?: boolean } = {}) {
+export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoctor?: { id: string; name: string }; readOnly?: boolean } = {}) {
+  // Shifokor/stomatolog uchun o'zinikilarni id va ism bo'yicha tanlaymiz:
+  // backend doctor_id ustunini ba'zan id, ba'zan ism bilan to'ldirgan.
+  const matchesMe = (r: { doctorId?: string | null; doctorName?: string | null; referrerId?: string | null; referrerName?: string | null }) => {
+    if (!onlyDoctor) return true;
+    const { id, name } = onlyDoctor;
+    const idMatch = !!id && (r.doctorId === id || r.referrerId === id);
+    const nameMatch = !!name && (r.doctorName === name || r.referrerName === name);
+    return idMatch || nameMatch;
+  };
   const { user } = useAuth();
   const role = user?.role;
   const canEditPlan = role === 'admin' || role === 'shifokor' || role === 'stomatolog';
@@ -108,7 +117,7 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return rows.filter((r) => {
-      if (onlyDoctor && r.doctorName !== onlyDoctor && r.referrerName !== onlyDoctor) return false;
+      if (onlyDoctor && !matchesMe(r)) return false;
       if (statusFilter !== 'all' && r.status !== statusFilter) return false;
       if (!needle) return true;
       return r.patientName.toLowerCase().includes(needle) || r.doctorName.toLowerCase().includes(needle);
@@ -116,7 +125,7 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
   }, [rows, q, statusFilter, onlyDoctor]);
 
   const scopedRows = useMemo(
-    () => (onlyDoctor ? rows.filter((r) => r.doctorName === onlyDoctor || r.referrerName === onlyDoctor) : rows),
+    () => (onlyDoctor ? rows.filter((r) => matchesMe(r)) : rows),
     [rows, onlyDoctor],
   );
   const totals = useMemo(() => {

@@ -76,7 +76,7 @@ export function AdminTreatments() {
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return treatments.filter((t) => {
-      if (onlyMine && t.doctor !== myName) return false;
+      if (onlyMine && t.doctor !== myName && t.doctor !== user?.id) return false;
       if (needle && !t.patient.toLowerCase().includes(needle)) return false;
       if (serviceFilter !== 'all' && t.service !== serviceFilter) return false;
       if (doctorFilter !== 'all' && t.doctor !== doctorFilter) return false;
@@ -113,7 +113,7 @@ export function AdminTreatments() {
       </div>
 
       {tab === 'statsionar' ? (
-        <section className="admin-card"><StationaryTreatments onlyDoctor={onlyMine ? myName : undefined} /></section>
+        <section className="admin-card"><StationaryTreatments onlyDoctor={onlyMine ? { id: user?.id ?? '', name: myName } : undefined} /></section>
       ) : (
       <section className="admin-card">
         <div className="tr-toolbar">

@@ -26,7 +26,7 @@ export function StationaryPage({ title, subtitle, readOnly, self }: Props) {
         </div>
       </div>
       <section className="admin-card">
-        <StationaryTreatments readOnly={effReadOnly} onlyDoctor={effSelf ? (user?.fullName ?? '') : undefined} />
+        <StationaryTreatments readOnly={effReadOnly} onlyDoctor={effSelf ? { id: user?.id ?? '', name: user?.fullName ?? '' } : undefined} />
       </section>
     </div>
   );
