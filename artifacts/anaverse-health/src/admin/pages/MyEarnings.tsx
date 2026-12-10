@@ -36,64 +36,19 @@ function periodRange(period: Period, anchor: string): { from: string; to: string
   return { from: `${y}-01-01`, to: `${y}-12-31`, label: anchor, months: 12 };
 }
 
-type Range = { from: string; to: string; label: string; months: number };
-
-type ServiceRow = { date: string; service: string; price: number; pct: number; share: number; patient?: string };
-type LabRow = { date: string; patient: string; test: string; status: string; laborant?: string };
 type LabWorkRow = { date: string; patient: string; test: string; status: string; doctor?: string; price: number; pct: number; share: number };
-type TechRow = { date: string; service: string; amount: number };
-type NurseRow = { date: string; service: string; patient: string; amount: number };
-type StatAttendRow = { srec: StationaryEarningRow; isRef: boolean };
 
-// Har bir jadval uchun: o'z kunlik/oylik/yillik filtri + 15/30/50 qatorlik pagination.
-function PeriodTable<T>({ icon, title, head, colSpan, emptyText, compute, renderRow, defaultPeriod = 'monthly' }: {
-  icon: ReactNode;
-  title: string;
-  head: ReactNode;
-  colSpan: number;
-  emptyText: string;
-  compute: (range: Range) => { rows: T[]; summary: ReactNode };
-  renderRow: (row: T, i: number) => ReactNode;
-  defaultPeriod?: Period;
-}) {
-  const t = todayParts();
-  const [period, setPeriod] = useState<Period>(defaultPeriod);
-  const [dAnchor, setDAnchor] = useState(t.ymd);
-  const [mAnchor, setMAnchor] = useState(t.ym);
-  const [yAnchor, setYAnchor] = useState(t.y);
-  const anchor = period === 'daily' ? dAnchor : period === 'monthly' ? mAnchor : yAnchor;
-  const range = useMemo(() => periodRange(period, anchor), [period, anchor]);
-  const { rows, summary } = compute(range);
-  const pg = usePagination(rows, [range.from, range.to]);
-  return (
-    <section className="admin-card">
-      <div className="admin-card-head me-sec-head">
-        <div><h2>{icon} {title}</h2><small>{summary}</small></div>
-        <div className="me-sec-filter">
-          <div className="me-mini-tabs">
-            <button className={period === 'daily' ? 'active' : ''} onClick={() => setPeriod('daily')}>Kunlik</button>
-            <button className={period === 'monthly' ? 'active' : ''} onClick={() => setPeriod('monthly')}>Oylik</button>
-            <button className={period === 'yearly' ? 'active' : ''} onClick={() => setPeriod('yearly')}>Yillik</button>
-          </div>
-          {period === 'daily' && <CalendarField className="admin-input me-mini-date" value={dAnchor} onChange={(v) => v && setDAnchor(v)} />}
-          {period === 'monthly' && <CalendarField className="admin-input me-mini-date" mode="month" value={mAnchor} onChange={(v) => v && setMAnchor(v)} />}
-          {period === 'yearly' && <input className="admin-input me-mini-date" type="number" min={2000} max={2100} value={yAnchor} onChange={(e) => e.target.value && setYAnchor(e.target.value)} />}
-        </div>
-      </div>
-      <div className="admin-table-wrap">
-        <table className="admin-table">
-          <thead>{head}</thead>
-          <tbody>
-            {rows.length === 0 ? (
-              <tr><td colSpan={colSpan} className="admin-cell-muted" style={{ textAlign: 'center', padding: 20 }}>{emptyText}</td></tr>
-            ) : pg.pageRows.map(renderRow)}
-          </tbody>
-        </table>
-        <TablePagination {...pg} />
-      </div>
-    </section>
-  );
-}
+// Bitta ro'yxatda — barcha daromad ulushlari.
+type UnifiedRow = {
+  key: string;
+  date: string;
+  kind: string;
+  tone: 'green' | 'red' | 'orange' | 'violet' | 'cyan' | 'pink' | 'teal';
+  patient: string;
+  detail: string;
+  meta?: string;
+  amount: number;
+};
 
 // Rol bo'yicha to'g'ri daromad sahifasini tanlaydi (hooks tartibini buzmaslik uchun thin dispatcher).
 export function MyEarnings() {
@@ -199,6 +154,89 @@ function StaffEarnings() {
     }));
 
     const total = salaryNet + shareAmount + stat.total + techAmount + techRefBonus + labBonus + labWork + nurseAmount;
+
+    // Barcha ulushlarni bitta ro'yxatga birlashtiramiz (davomat orqali keluvchi
+    // oylik maosh alohida ko'rsatiladi — bu yerga kiritilmaydi).
+    const unified: UnifiedRow[] = [];
+    for (const r of shareRows) {
+      unified.push({
+        key: `tr:${r.date}:${r.service}:${r.patient}:${r.share}`,
+        date: r.date, kind: 'Xizmat ulushi', tone: 'green',
+        patient: r.patient ?? '—', detail: r.service,
+        meta: `${som(r.price)} \u00d7 ${r.pct}%`, amount: r.share,
+      });
+    }
+    for (const { srec, isAttend, isRef } of statRows) {
+      const totalAmt = Math.max(0, Math.round(srec.days * srec.dailyPrice));
+      const gross = Math.round((totalAmt * srec.doctorSharePercent) / 100);
+      const refPay = Math.min(gross, Math.max(0, Math.round(srec.referrerAmount)));
+      const mine = gross - refPay;
+      if (isAttend && mine > 0) {
+        unified.push({
+          key: `st-a:${srec.id}`,
+          date: srec.effectiveDate || srec.admitDate, kind: 'Statsionar (olib boruvchi)', tone: 'red',
+          patient: srec.patientName || '—',
+          detail: `${srec.department || '—'} \u00b7 ${srec.days} kun`,
+          meta: `Jami ${som(totalAmt)} \u00d7 ${srec.doctorSharePercent}%`,
+          amount: mine,
+        });
+      }
+      if (isRef && refPay > 0) {
+        unified.push({
+          key: `st-r:${srec.id}`,
+          date: srec.effectiveDate || srec.admitDate, kind: 'Statsionar (yo\'naltirgan)', tone: 'orange',
+          patient: srec.patientName || '—',
+          detail: `${srec.department || '—'} \u00b7 olib boruvchi: ${srec.doctorName || '—'}`,
+          amount: refPay,
+        });
+      }
+    }
+    for (const r of labRef.rows) {
+      unified.push({
+        key: `lr:${r.id}`,
+        date: r.date, kind: 'Lab yo\'naltirish bonusi', tone: 'violet',
+        patient: r.patientName || '—', detail: r.testType,
+        meta: r.laborant ? `laborant: ${r.laborant}` : undefined,
+        amount: labBonusPer,
+      });
+    }
+    for (const r of lab.rows) {
+      unified.push({
+        key: `lw:${r.id}`,
+        date: r.date, kind: 'Lab ishi (bajarilgan)', tone: 'cyan',
+        patient: r.patientName || '—', detail: r.testType,
+        meta: `${som(r.price)} \u00d7 ${r.pct}%`,
+        amount: r.share,
+      });
+    }
+    for (const r of nurse.rows) {
+      unified.push({
+        key: `ns:${r.date}:${r.serviceName}:${r.patientName}`,
+        date: r.date, kind: 'Hamshira ishi', tone: 'pink',
+        patient: r.patientName || '—', detail: r.serviceName,
+        amount: r.amount,
+      });
+    }
+    for (const r of tech.rows) {
+      unified.push({
+        key: `tx:${r.paymentId}`,
+        date: r.date, kind: 'Texnik ish (ulush)', tone: 'teal',
+        patient: r.patientName || '—', detail: r.serviceName,
+        meta: `${som(r.paid)} \u00d7 ${r.pct}%`,
+        amount: r.share,
+      });
+    }
+    for (const row of techRefResult.rows) {
+      unified.push({
+        key: `tr-ref:${row.id}`,
+        date: row.date, kind: 'Texnikga yo\'naltirish bonusi', tone: 'orange',
+        patient: row.patientName || '—', detail: row.service,
+        amount: techBonusPer,
+      });
+    }
+    unified.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    const unifiedTotal = unified.reduce((s, r) => s + (r.amount || 0), 0);
+
     return {
       base, isMedical,
       salaryNet, salaryGross, salaryTax, workedDays,
@@ -209,6 +247,7 @@ function StaffEarnings() {
       labBonus, labBonusPer, labRows,
       techRefBonus, techBonusPer, techRefCount: techRefResult.count,
       labWork, labWorkRows,
+      unified, unifiedTotal,
       total,
     };
   }, [me, payroll, months, from, to, serviceByName, shareFor, statEarnRows, payments, nurseJobs, labTests]);
@@ -307,229 +346,56 @@ function StaffEarnings() {
         </div>
       </div>
 
-      {!isLaborant && !isNurse && (<>
-      {/* Xizmat ko'rsatishlar — o'z filtri + pagination */}
-      <PeriodTable<ServiceRow>
-        icon={<Stethoscope size={16} className="me-h-ic" />}
-        title="Xizmat ko'rsatishlar"
-        colSpan={6}
-        emptyText="Bu davrda xizmat ko‘rsatish yo‘q"
-        head={<tr><th>Sana</th><th>Xizmat</th><th>Bemor</th><th className="admin-cell-right">Narx</th><th className="admin-cell-right">Ulush %</th><th className="admin-cell-right">Ulush</th></tr>}
-        compute={({ from, to }) => {
-          const rows: ServiceRow[] = [];
-          let sum = 0;
-          for (const t of treatments) {
-            if (!(t.doctor === me.fullName || t.doctor === me.id)) continue;
-            if (t.date < from || t.date > to) continue;
-            if (t.status !== 'yakunlandi') continue;
-            const svcName = t.service ?? t.services?.[0] ?? '';
-            const price = Number(t.amount) || 0;
-            const pct = shareFor(me.fullName, svcName);
-            const sh = (price * pct) / 100;
-            sum += sh;
-            rows.push({ date: t.date, service: svcName, price, pct, share: sh, patient: t.patient });
-          }
-          rows.sort((x, y) => (y.date || '').localeCompare(x.date || ''));
-          return { rows, summary: `${rows.length} ta · ${som(sum)}` };
-        }}
-        renderRow={(r: ServiceRow, i) => (
-          <tr key={i}>
-            <td className="admin-cell-muted">{r.date}</td>
-            <td>{r.service}</td>
-            <td className="admin-cell-muted">{r.patient || '—'}</td>
-            <td className="admin-cell-right">{som(r.price)}</td>
-            <td className="admin-cell-right">{r.pct}%</td>
-            <td className="admin-cell-right"><strong>{som(r.share)}</strong></td>
-          </tr>
-        )}
-      />
-
-      {/* Statsionar davolashlar (olib boruvchi) — o'z filtri + pagination */}
-      <PeriodTable<StatAttendRow>
-        icon={<Banknote size={16} className="me-h-ic" />}
-        title="Statsionar davolashlar"
-        colSpan={6}
-        emptyText="Bu davrda statsionar davolash yo‘q"
-        head={<tr><th>Bemor</th><th>Bo'lim</th><th>Kun</th><th className="admin-cell-right">Jami</th><th className="admin-cell-right">Ulush %</th><th className="admin-cell-right">Sizga</th></tr>}
-        compute={({ from, to }) => {
-          const stat = attributeStationaryEarnings(statEarnRows, from, to, me.id, me.fullName);
-          const rows: StatAttendRow[] = stat.records
-            .map((srec) => ({ srec, isRef: (!!me.id && srec.referrerId === me.id) || srec.referrerName === me.fullName }))
-            .filter(({ srec }) => (!!me.id && srec.doctorId === me.id) || srec.doctorName === me.fullName);
-          return { rows, summary: `${rows.length} ta · ${som(stat.attendingNet)} (olib boruvchi sifatida)` };
-        }}
-        renderRow={({ srec, isRef }: StatAttendRow) => {
-          const totalAmt = Math.max(0, Math.round(srec.days * srec.dailyPrice));
-          const gross = Math.round((totalAmt * srec.doctorSharePercent) / 100);
-          const refPay = Math.min(gross, Math.max(0, Math.round(srec.referrerAmount)));
-          const mine = gross - refPay;
-          return (
-            <tr key={srec.id}>
-              <td><strong>{srec.patientName}</strong></td>
-              <td className="admin-cell-muted">{srec.department || '—'}</td>
-              <td>{srec.days} kun</td>
-              <td className="admin-cell-right">{som(totalAmt)}</td>
-              <td className="admin-cell-right">{srec.doctorSharePercent}%</td>
-              <td className="admin-cell-right"><strong>{som(mine)}</strong>{isRef && <span className="me-tag-ref">yo‘naltirgan ham</span>}</td>
-            </tr>
-          );
-        }}
-      />
-
-      {/* Statsionarga yo'naltirishlar — o'z filtri + pagination */}
-      <PeriodTable<StationaryEarningRow>
-        icon={<Gift size={16} className="me-h-ic" />}
-        title="Statsionarga yo'naltirishlar"
-        colSpan={5}
-        emptyText="Bu davrda siz yo‘naltirgan statsionar bemor yo‘q"
-        head={<tr><th>Bemor</th><th>Bo'lim</th><th>Olib boruvchi</th><th>Kun</th><th className="admin-cell-right">Yo'naltirish bonusi</th></tr>}
-        compute={({ from, to }) => {
-          const stat = attributeStationaryEarnings(statEarnRows, from, to, me.id, me.fullName);
-          const rows = stat.records.filter((srec) => (!!me.id && srec.referrerId === me.id) || srec.referrerName === me.fullName);
-          return { rows, summary: `${rows.length} ta · ${som(stat.referrerPay)}` };
-        }}
-        renderRow={(srec: StationaryEarningRow) => {
-          const totalAmt = Math.max(0, Math.round(srec.days * srec.dailyPrice));
-          const gross = Math.round((totalAmt * srec.doctorSharePercent) / 100);
-          const refPay = Math.min(gross, Math.max(0, Math.round(srec.referrerAmount)));
-          return (
-            <tr key={srec.id}>
-              <td><strong>{srec.patientName}</strong></td>
-              <td className="admin-cell-muted">{srec.department || '—'}</td>
-              <td className="admin-cell-muted">{srec.doctorName || '—'}</td>
-              <td>{srec.days} kun</td>
-              <td className="admin-cell-right"><strong>{som(refPay)}</strong></td>
-            </tr>
-          );
-        }}
-      />
-
-      {/* Laboratoriyaga yo'naltirishlar — o'z filtri + pagination */}
-      <PeriodTable<LabRow>
-        icon={<Share2 size={16} className="me-h-ic" />}
-        title="Laboratoriyaga yo'naltirishlar"
-        colSpan={6}
-        emptyText="Bu davrda siz yo‘naltirgan tahlil yo‘q"
-        head={<tr><th>Sana</th><th>Bemor</th><th>Tahlil turi</th><th>Laborant</th><th>Holat</th><th className="admin-cell-right">Bonus</th></tr>}
-        compute={({ from, to }) => {
-          const rows: LabRow[] = [];
-          for (const l of labTests) {
-            const ref = l.labDoctor;
-            if (!ref || (ref !== me.id && ref !== me.fullName)) continue;
-            const dd = labTestDate(l);
-            if (!dd || dd < from || dd > to) continue;
-            rows.push({ date: dd, patient: l.patientName, test: l.testType, status: l.status, laborant: l.laborant });
-          }
-          rows.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-          return { rows, summary: `${rows.length} ta · ${som(rows.length * d.labBonusPer)}` };
-        }}
-        renderRow={(r: LabRow, i) => (
-          <tr key={i}>
-            <td className="admin-cell-muted">{r.date}</td>
-            <td><strong>{r.patient}</strong></td>
-            <td>{r.test}</td>
-            <td className="admin-cell-muted">{r.laborant || '—'}</td>
-            <td>
-              <span className={`admin-chip ${isLabReady(r.status) ? 'chip-ok' : 'chip-wait'}`}>
-                {isLabReady(r.status) ? <CheckCircle2 size={12} /> : <Clock size={12} />} {r.status}
-              </span>
-            </td>
-            <td className="admin-cell-right"><strong>{d.labBonusPer > 0 ? som(d.labBonusPer) : '—'}</strong></td>
-          </tr>
-        )}
-      />
-      </>)}
-
-      {/* Lab ishlari (bajarilgan) — laborant ulushi: narx × ulush%, o'z filtri + pagination */}
-      {d.labWorkRows.length > 0 && (
-        <PeriodTable<LabWorkRow>
-          icon={<Microscope size={16} className="me-h-ic" />}
-          title="Lab ishlari (bajarilgan tahlillar)"
-          colSpan={7}
-          emptyText="Bu davrda siz bajargan tahlil yo‘q"
-          head={<tr><th>Sana</th><th>Bemor</th><th>Tahlil (xizmat)</th><th>Yo'naltirgan</th><th className="admin-cell-right">Narx</th><th className="admin-cell-right">Ulush %</th><th className="admin-cell-right">Ulush</th></tr>}
-          compute={({ from, to }) => {
-            const rows: LabWorkRow[] = [];
-            let sum = 0;
-            for (const l of labTests) {
-              if (l.laborant !== me.fullName && l.laborant !== me.id) continue;
-              const dd = labTestDate(l);
-              if (!dd || dd < from || dd > to) continue;
-              const svc = serviceByName.get(l.testType);
-              const price = svc ? (svc.currency === 'som' ? svc.price : (svc.somValue ?? svc.price)) : 0;
-              const pct = shareFor(me.fullName, l.testType);
-              const share = price * (pct / 100);
-              sum += share;
-              rows.push({ date: dd, patient: l.patientName, test: l.testType, status: l.status, doctor: l.labDoctor, price, pct, share });
-            }
-            rows.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-            return { rows, summary: `${rows.length} ta · ${som(sum)}` };
-          }}
-          renderRow={(r: LabWorkRow, i) => (
-            <tr key={i}>
-              <td className="admin-cell-muted">{r.date}</td>
-              <td><strong>{r.patient}</strong></td>
-              <td>{r.test}</td>
-              <td className="admin-cell-muted">{r.doctor || '—'}</td>
-              <td className="admin-cell-right">{r.price > 0 ? som(r.price) : '—'}</td>
-              <td className="admin-cell-right">{r.pct}%</td>
-              <td className="admin-cell-right"><strong>{som(r.share)}</strong></td>
-            </tr>
-          )}
-        />
-      )}
-
-      {/* Hamshira ishlari (statsionar g'amxo'rlik) — bonus, o'z filtri + pagination */}
-      {(isNurse || d.nurseRows.length > 0) && (
-        <PeriodTable<NurseRow>
-          icon={<Syringe size={16} className="me-h-ic" />}
-          title="Hamshira ishlari (statsionar g'amxo'rlik)"
-          colSpan={4}
-          emptyText="Bu davrda bajarilgan xizmat yo'q"
-          head={<tr><th>Sana</th><th>Xizmat</th><th>Bemor</th><th className="admin-cell-right">Summa</th></tr>}
-          compute={({ from, to }) => {
-            const rows: NurseRow[] = [];
-            let sum = 0;
-            for (const j of nurseJobs) {
-              if (j.employeeId !== me.id || j.date < from || j.date > to) continue;
-              sum += j.amount;
-              rows.push({ date: j.date, service: j.serviceName, patient: j.patientName, amount: j.amount });
-            }
-            rows.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-            return { rows, summary: `${rows.length} ta · ${som(sum)}` };
-          }}
-          renderRow={(r: NurseRow, i) => (
-            <tr key={i}>
-              <td className="admin-cell-muted">{r.date}</td>
-              <td>{r.service}</td>
-              <td className="admin-cell-muted">{r.patient || '—'}</td>
-              <td className="admin-cell-right"><strong>{som(r.amount)}</strong></td>
-            </tr>
-          )}
-        />
-      )}
-
-      {/* Texnik ishlar — o'z filtri + pagination (faqat texnik xodim uchun ma'noli) */}
-      {d.techRows.length > 0 && (
-        <PeriodTable<TechRow>
-          icon={<Wrench size={16} className="me-h-ic" />}
-          title="Texnik ishlar"
-          colSpan={3}
-          emptyText="Bu davrda texnik ish yo‘q"
-          head={<tr><th>Sana</th><th>Xizmat</th><th className="admin-cell-right">Summa</th></tr>}
-          compute={({ from, to }) => {
-            const t = techShareFromPayments(payments, services, assignments, from, to, me.id);
-            const rows: TechRow[] = t.rows.map((r) => ({ date: r.date, service: r.serviceName, amount: r.share }));
-            return { rows, summary: `${rows.length} ta · ${som(t.total)}` };
-          }}
-          renderRow={(r: TechRow, i) => (
-            <tr key={i}><td className="admin-cell-muted">{r.date}</td><td>{r.service}</td><td className="admin-cell-right"><strong>{som(r.amount)}</strong></td></tr>
-          )}
-        />
-      )}
+      {/* Barcha ulushlar va bonuslar — yagona ro'yxat, tepadagi filtr boshqaradi */}
+      <UnifiedSharesTable rows={d.unified} total={d.unifiedTotal} />
     </div>
   );
 }
+
+// Barcha daromad ulushlarini bitta ro'yxatda ko'rsatadi (davomat maoshidan tashqari).
+function UnifiedSharesTable({ rows, total }: { rows: UnifiedRow[]; total: number }) {
+  const pg = usePagination(rows, [rows.length, total]);
+  return (
+    <section className="admin-card">
+      <div className="admin-card-head me-sec-head">
+        <div>
+          <h2><Share2 size={16} className="me-h-ic" /> Ulushlar va bonuslar</h2>
+          <small>{rows.length} ta yozuv \u00b7 jami <strong>{som(total)}</strong></small>
+        </div>
+      </div>
+      <div className="admin-table-wrap">
+        <table className="admin-table">
+          <thead>
+            <tr>
+              <th>Sana</th>
+              <th>Turi</th>
+              <th>Bemor</th>
+              <th>Tavsif</th>
+              <th>Hisob</th>
+              <th className="admin-cell-right">Summa</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.length === 0 ? (
+              <tr><td colSpan={6} className="admin-cell-muted" style={{ textAlign: 'center', padding: 20 }}>Tanlangan davr uchun ulush yo'q</td></tr>
+            ) : pg.pageRows.map((r) => (
+              <tr key={r.key}>
+                <td className="admin-cell-muted">{r.date}</td>
+                <td><span className={`me-kind me-kind-${r.tone}`}>{r.kind}</span></td>
+                <td><strong>{r.patient}</strong></td>
+                <td>{r.detail}</td>
+                <td className="admin-cell-muted">{r.meta || ''}</td>
+                <td className="admin-cell-right"><strong>{som(r.amount)}</strong></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <TablePagination {...pg} />
+      </div>
+    </section>
+  );
+}
+
 
 const meCss = `
 .me-period-tag { margin-left: 8px; font-size: 12px; font-weight: 600; color: #4f46e5; background: #eef2ff; padding: 4px 10px; border-radius: 999px; }
@@ -543,4 +409,12 @@ const meCss = `
 .me-mini-tabs button:hover { color: #0f172a; }
 .me-mini-tabs button.active { background: #fff; color: #4f46e5; box-shadow: 0 1px 4px -1px rgba(0,0,0,.15); }
 .me-mini-date { height: 32px; padding: 4px 8px; font-size: 12.5px; max-width: 150px; }
+.me-kind { display: inline-block; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.me-kind-green  { color: #16a34a; background: #ecfdf5; }
+.me-kind-red    { color: #e11d48; background: #fef3f2; }
+.me-kind-orange { color: #ea580c; background: #fff7ed; }
+.me-kind-violet { color: #7c3aed; background: #f5f3ff; }
+.me-kind-cyan   { color: #0891b2; background: #ecfeff; }
+.me-kind-pink   { color: #db2777; background: #fdf2f8; }
+.me-kind-teal   { color: #0d9488; background: #f0fdfa; }
 `;
