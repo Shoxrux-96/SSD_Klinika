@@ -21,7 +21,8 @@ import { useNurseAssignments } from '../nurseAssignmentsStore';
 import { type Payment, paymentFromRow } from '../paymentsStore';
 import { usePayroll } from './AdminPayroll';
 import {
-  treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings, labReferralBonus, techReferralBonus,
+  treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings,
+  labReferralBonus, techReferralBonus, DEFAULT_LAB_BONUS,
 } from '../earnings';
 
 /* ---------------- Types & API glue ---------------- */
@@ -683,7 +684,7 @@ function HisoblashishPanel({
       const treat = treatShareFromPayments(payments, from, to, e.id, e.fullName, shareFor, stationaryIds);
       const stat = attributeStationaryEarnings(statEarnRows, from, to, e.id, e.fullName);
       const lab = labWorkEarnings(labTests, serviceByName, shareFor, from, to, e.id, e.fullName);
-      const labBonusPer = payroll[e.id]?.labBonus ?? 0;
+      const labBonusPer = payroll[e.id]?.labBonus ?? DEFAULT_LAB_BONUS;
       const labRef = labReferralBonus(labTests, from, to, e.id, e.fullName, labBonusPer);
       const nurse = nurseEarnings(nurseJobs, from, to, e.id);
       const tech = techShareFromPayments(payments, services, assignments, from, to, e.id);
@@ -741,7 +742,7 @@ function HisoblashishPanel({
     for (let d = new Date(start); d.getTime() <= end.getTime(); d.setDate(d.getDate() + 1)) {
       dates.push(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`);
     }
-    const bonusPer = payroll[emp.id]?.labBonus ?? 0;
+    const bonusPer = payroll[emp.id]?.labBonus ?? DEFAULT_LAB_BONUS;
     const techBonusPer = payroll[emp.id]?.techBonus ?? 0;
     return dates.map((day) => {
       const t = treatShareFromPayments(payments, day, day, emp.id, emp.fullName, shareFor, stationaryIds);
