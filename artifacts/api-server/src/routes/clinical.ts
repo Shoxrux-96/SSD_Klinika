@@ -11,6 +11,7 @@ import {
   servicesTable,
   serviceCategoriesTable,
   transactionsTable,
+  patientsTable,
 } from "@workspace/db";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { crudRouter } from "../lib/crud";
@@ -512,6 +513,28 @@ router.post("/lab-payments", async (req, res) => {
         .set({ paymentStatus: status })
         .where(eq(labResultsTable.id, labResultId))
         .returning();
+      // To'lov qatorida bemor/xizmat/shifokor ismlari ham JSON description ichida
+      // saqlansin — UI (paymentFromRow) description'dan o'qiydi. employeeId ga
+      // laborantga YO'NALTIRGAN shifokor ko'chiriladi, chunki boshqa to'lov turlari
+      // ham xuddi shunday yozadi (receipt/history to'g'ri ko'rinishi uchun).
+      let patientName = "";
+      if (row.patientId) {
+        const [pt] = await tx.select({ fullName: patientsTable.fullName })
+          .from(patientsTable).where(eq(patientsTable.id, row.patientId));
+        patientName = pt?.fullName ?? "";
+      }
+      let serviceName = row.testName ?? "";
+      if (row.serviceId) {
+        const [svc] = await tx.select({ name: servicesTable.name })
+          .from(servicesTable).where(eq(servicesTable.id, row.serviceId));
+        if (svc?.name) serviceName = svc.name;
+      }
+      let doctorName = "";
+      if (row.doctorId) {
+        const [doc] = await tx.select({ fullName: employeesTable.fullName })
+          .from(employeesTable).where(eq(employeesTable.id, row.doctorId));
+        doctorName = doc?.fullName ?? "";
+      }
       const [trx] = await tx.insert(transactionsTable).values({
         id: randomUUID(),
         type: "income",
@@ -520,9 +543,19 @@ router.post("/lab-payments", async (req, res) => {
         method,
         patientId: row.patientId,
         serviceId: row.serviceId ?? null,
-        employeeId: null,
+        employeeId: row.doctorId ?? null,
         labResultId,
-        description: JSON.stringify({ kind: "lab", labResultId, testName: row.testName }),
+        description: JSON.stringify({
+          kind: "lab",
+          labResultId,
+          testName: row.testName,
+          patientName,
+          serviceName,
+          doctorName,
+          amount,
+          discount: 0,
+          treatmentId: `lab:${labResultId}`,
+        }),
         date: new Date().toISOString().slice(0, 10),
         createdAt: Date.now(),
       }).returning();
