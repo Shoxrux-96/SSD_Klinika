@@ -903,7 +903,7 @@ export function SalaryModal({
 }) {
   const [baseSalary, setBaseSalary] = useState<number>(entry?.baseSalary ?? 0);
   const [currency, setCurrency] = useState<'som' | 'rubl' | 'dollar'>(entry?.currency ?? 'som');
-  const [labBonus, setLabBonus] = useState<number>(entry?.labBonus ?? 0);
+  const [labBonus, setLabBonus] = useState<number>(entry?.labBonus ?? 50000);
   const [techBonus, setTechBonus] = useState<number>(entry?.techBonus ?? 0);
   const [note, setNote] = useState(entry?.note ?? '');
 
