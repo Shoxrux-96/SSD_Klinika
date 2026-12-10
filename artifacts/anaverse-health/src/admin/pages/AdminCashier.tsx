@@ -853,8 +853,8 @@ function HisoblashishPanel({
           <strong className="cash-mini-val">{fmtSum(totals.chegirma)}</strong>
         </div>
         <div className="cash-mini cash-mini-pending">
-          <div className="cash-mini-top"><Receipt size={13} /><small>Shifokorlar ulushi</small></div>
-          <strong className="cash-mini-val">{fmtSum(totals.ulush)}</strong>
+          <div className="cash-mini-top"><Receipt size={13} /><small>{filterEmpId === 'all' ? "Hodimlarning kunlik umumiy daromadi" : "Hodimning kunlik umumiy daromadi"}</small></div>
+          <strong className="cash-mini-val">{fmtSum(staffEarnings.grand.total)}</strong>
         </div>
       </div>
 
