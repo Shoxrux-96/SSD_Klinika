@@ -144,6 +144,9 @@ export function AdminFinance() {
     let servicesRevenue = 0;
     let servicesCount = 0;
     const perService: Record<string, { count: number; revenue: number; share: number }> = {};
+    // Xizmat turlari (kategoriya) kesimidagi aylanma: kassa to'lovidagi xizmat nomini
+    // services.categoryId -> catNameById orqali kategoriya nomiga xaritalanadi.
+    const perCategory: Record<string, { count: number; revenue: number; share: number; services: Set<string> }> = {};
     for (const pay of statsDeps.payments) {
       const d = paymentYmd(pay.date);
       if (!d || !inDateRange(d)) continue;
@@ -156,6 +159,13 @@ export function AdminFinance() {
       const row = perService[name] ?? { count: 0, revenue: 0, share: 0 };
       row.count += 1; row.revenue += paid; row.share += (paid * pct) / 100;
       perService[name] = row;
+      // Kategoriya aggregasiyasi.
+      const svc = statsDeps.serviceByName.get(name);
+      const catName = (svc && statsDeps.catNameById.get(svc.categoryId)) || 'Boshqa';
+      const crow = perCategory[catName] ?? { count: 0, revenue: 0, share: 0, services: new Set<string>() };
+      crow.count += 1; crow.revenue += paid; crow.share += (paid * pct) / 100;
+      crow.services.add(name);
+      perCategory[catName] = crow;
     }
 
     // 2) Texnik buyurtmalar — hajm va tannarx.
@@ -224,7 +234,7 @@ export function AdminFinance() {
       salGross, salTax, salNet,
       totalIncome, totalOpExpense,
       opNet: totalIncome - totalOpExpense,
-      perService, perProduct, perEmployee,
+      perService, perProduct, perEmployee, perCategory,
     };
   }, [statsDeps, staffStats, shareFor, treatments, techByName, employees, payroll, range]);
 
@@ -441,6 +451,7 @@ export function AdminFinance() {
 
   const topProducts = Object.entries(ops.perProduct).sort((a, b) => b[1].sale - a[1].sale).slice(0, 10);
   const topServices = Object.entries(ops.perService).sort((a, b) => b[1].revenue - a[1].revenue).slice(0, 10);
+  const topCategories = Object.entries(ops.perCategory).sort((a, b) => b[1].revenue - a[1].revenue);
   const allEmployees = Object.values(ops.perEmployee)
     .filter((e) => e.total > 0 || e.works > 0)
     .sort((a, b) => b.total - a.total);
@@ -606,6 +617,30 @@ export function AdminFinance() {
       <td class="r">${fmt(topServices.reduce((s2, [, v]) => s2 + v.revenue, 0))} so'm</td>
       <td class="r">${fmt(topServices.reduce((s2, [, v]) => s2 + v.share, 0))} so'm</td>
       <td class="r">${fmt(topServices.reduce((s2, [, v]) => s2 + v.revenue - v.share, 0))} so'm</td></tr></tfoot>
+  </table>` : ''}
+
+  ${topCategories.length > 0 ? `
+  <h2>4b. Xizmat turlari (kategoriya) bo'yicha tushum</h2>
+  <table>
+    <thead><tr><th style="width:8%">#</th><th>Xizmat turi</th><th class="r">Xizmatlar</th><th class="r">Soni</th><th class="r">Tushum</th><th class="r">Ulush</th><th class="r">Klinikada</th></tr></thead>
+    <tbody>
+      ${topCategories.map(([name, v], i) => `
+        <tr>
+          <td>${i + 1}</td>
+          <td>${esc(name)}</td>
+          <td class="r">${v.services.size}</td>
+          <td class="r">${v.count}</td>
+          <td class="r chip-in">${fmt(v.revenue)} so'm</td>
+          <td class="r chip-out">${fmt(v.share)} so'm</td>
+          <td class="r">${fmt(v.revenue - v.share)} so'm</td>
+        </tr>
+      `).join('')}
+    </tbody>
+    <tfoot><tr><td colspan="3">JAMI</td>
+      <td class="r">${topCategories.reduce((s2, [, v]) => s2 + v.count, 0)}</td>
+      <td class="r">${fmt(topCategories.reduce((s2, [, v]) => s2 + v.revenue, 0))} so'm</td>
+      <td class="r">${fmt(topCategories.reduce((s2, [, v]) => s2 + v.share, 0))} so'm</td>
+      <td class="r">${fmt(topCategories.reduce((s2, [, v]) => s2 + v.revenue - v.share, 0))} so'm</td></tr></tfoot>
   </table>` : ''}
 
   ${topProducts.length > 0 ? `
@@ -819,6 +854,38 @@ export function AdminFinance() {
                   </tr>
                 ))}
               </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section className="admin-card">
+          <div className="admin-card-head">
+            <div><h2><Stethoscope size={16} /> Top xizmat turlari</h2><small>{range.label} · kategoriyalar reytingi</small></div>
+          </div>
+          <div className="admin-table-wrap">
+            <table className="admin-table">
+              <thead><tr><th>Xizmat turi</th><th style={{ textAlign: 'right' }}>Xizmatlar</th><th style={{ textAlign: 'right' }}>Son</th><th style={{ textAlign: 'right' }}>Daromad</th></tr></thead>
+              <tbody>
+                {topCategories.length === 0 && <tr><td colSpan={4} className="admin-cell-muted">Yo‘q.</td></tr>}
+                {topCategories.map(([name, v]) => (
+                  <tr key={name}>
+                    <td>{name}</td>
+                    <td style={{ textAlign: 'right' }}>{v.services.size}</td>
+                    <td style={{ textAlign: 'right' }}>{v.count}</td>
+                    <td style={{ textAlign: 'right', color: '#16a34a' }}>{fmt(v.revenue)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              {topCategories.length > 0 && (
+                <tfoot>
+                  <tr>
+                    <td><strong>JAMI</strong></td>
+                    <td style={{ textAlign: 'right' }}>{Array.from(new Set(topCategories.flatMap(([, v]) => Array.from(v.services)))).length}</td>
+                    <td style={{ textAlign: 'right' }}>{topCategories.reduce((s, [, v]) => s + v.count, 0)}</td>
+                    <td style={{ textAlign: 'right', color: '#16a34a' }}><strong>{fmt(topCategories.reduce((s, [, v]) => s + v.revenue, 0))}</strong></td>
+                  </tr>
+                </tfoot>
+              )}
             </table>
           </div>
         </section>

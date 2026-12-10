@@ -15,7 +15,7 @@ import {
   type PromoCode,
 } from '../../promoSettings';
 import { useContactSettings } from '../../contactSettings';
-import { LabPaymentsCard } from './LabPaymentsCard';
+import { useUnpaidLabOrders, payLabOrder, labRemaining, patientNameOf, type LabOrderRow } from '../labOrdersStore';
 import { useNurseJobs } from '../nurseStore';
 import { useNurseAssignments } from '../nurseAssignmentsStore';
 import { type Payment, paymentFromRow } from '../paymentsStore';
@@ -167,12 +167,15 @@ export function AdminCashier() {
 
   // Bajarilgan hamshira ishlari (nurse_jobs) — qarz hisobi va hisoblashishda ishlatiladi.
   const nurseJobs = useNurseJobs();
+  // Laboratoriya to'lov kutayotgan buyurtmalar — to'lanmagan ro'yxatiga qo'shish uchun.
+  const labUnpaidRaw = useUnpaidLabOrders();
   const [tab, setTab] = useState<Tab>('tolanmagan');
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [payPrefill, setPayPrefill] = useState<null | {
     patientId?: string; serviceId?: string; doctorId?: string;
     serviceName?: string; amount?: number; treatmentId?: string;
+    labResultId?: string;
   }>(null);
   // To'lov muvaffaqiyatli bo'lgach — shu to'lov uchun chek oynasi
   const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
@@ -342,6 +345,27 @@ export function AdminCashier() {
       });
     }
 
+    // Laboratoriya buyurtmalari — kutilayotgan to'lovlar ham shu ro'yxatga qo'shiladi.
+    // id = 'lab:<labResultId>'; to'lash onPayPartial'da labResultId bilan PaymentModal'ga uzatiladi.
+    for (const lr of labUnpaidRaw) {
+      const remaining = labRemaining(lr);
+      if (remaining <= 0) continue;
+      const pt = patients.find((p) => p.id === lr.patientId);
+      const patientName = pt?.fullName || patientNameOf(lr) || '—';
+      list.push({
+        id: `lab:${lr.id}`,
+        patient: patientName,
+        patientId: lr.patientId,
+        doctor: 'Laboratoriya',
+        date: lr.date,
+        services: [`Laboratoriya: ${lr.testName}`],
+        amount: lr.price,
+        paid: lr.paidAmount ?? 0,
+        debt: remaining,
+        overdue: lr.date < todayStr,
+      });
+    }
+
     list.sort((a, b) => (a.overdue === b.overdue ? b.debt - a.debt : a.overdue ? -1 : 1));
     const total = list.reduce((s, x) => s + x.debt, 0);
 
@@ -360,7 +384,7 @@ export function AdminCashier() {
     for (const agg of byPatient.values()) if (agg.paid > 0) partialCount++;
 
     return { list, count: list.length, total, debtorCount, partialCount };
-  }, [payments, treatments, stationary, nurseJobs, todayStr, techSaleByName]);
+  }, [payments, treatments, stationary, nurseJobs, todayStr, techSaleByName, labUnpaidRaw, patients]);
 
   const [debtDoctorFilter, setDebtDoctorFilter] = useState<string>('all');
 
@@ -407,8 +431,6 @@ export function AdminCashier() {
           <button className="admin-btn admin-btn-primary" onClick={() => setOpen(true)}>+ Yangi to‘lov</button>
         </div>
       </div>
-
-      <LabPaymentsCard />
 
       {/* 4 KPI cards */}
       <div className="cash-kpis">
@@ -543,17 +565,23 @@ export function AdminCashier() {
           doctorFilter={debtDoctorFilter}
           onDoctorFilter={setDebtDoctorFilter}
           onPayPartial={(r) => {
-            // Avval UUID bo'yicha, keyin ism bo'yicha — treatments.patient eski yozuvlarda UUID bo'lishi mumkin.
             const p = (r.patientId && patients.find((x) => x.id === r.patientId))
               || patients.find((x) => x.fullName === r.patient)
               || patients.find((x) => x.id === r.patient);
             const svcName = r.services[0] ?? '';
+            // Laboratoriya qatorlari — id 'lab:<labId>' prefiksi bilan keladi.
+            if (r.id.startsWith('lab:')) {
+              setPayPrefill({
+                patientId: p?.id,
+                serviceName: svcName,
+                amount: r.debt,
+                labResultId: r.id.slice(4),
+              });
+              setOpen(true);
+              return;
+            }
             const svc = services.find((s) => s.name === svcName);
             const doc = medicals.find((e) => e.fullName === r.doctor) || medicals.find((e) => e.id === r.doctor);
-            // "To'lov qilish" → "Yangi to'lov" modali shu bemorning qarz ma'lumotlari bilan
-            // to'ldirilgan holda ochiladi; to'lanadigan summa — qolgan qarz (r.debt).
-            // serviceName — birinchi xizmat nomi; shu nom shifokor ulushi izlashida ishlatiladi.
-            // Qo'shimcha xizmatlar description'da (notes) saqlanadi.
             setPayPrefill({
               patientId: p?.id,
               serviceId: svc?.id,
@@ -1637,11 +1665,12 @@ function PaymentModal({
   prefill?: {
     patientId?: string; serviceId?: string; doctorId?: string;
     serviceName?: string; amount?: number; treatmentId?: string;
+    labResultId?: string;
   };
 }) {
   // Qarzdorlik to'lovi rejimi — "To'lovlar ro'yxati"dan ochilganda qarz summasi (prefill.amount)
   // bo'yicha to'lov qabul qilinadi; bemor/xizmat qulflangan, treatmentId bog'lanadi.
-  const debtMode = (prefill?.amount ?? 0) > 0;
+  const debtMode = (prefill?.amount ?? 0) > 0 || !!prefill?.labResultId;
   const [patientId, setPatientId] = useState(prefill?.patientId ?? '');
   const [serviceId, setServiceId] = useState(prefill?.serviceId ?? '');
   const [doctorId, setDoctorId] = useState(prefill?.doctorId ?? '');
@@ -1674,7 +1703,7 @@ function PaymentModal({
     : 0;
   const total = Math.max(0, price - discount - promoDiscount);
   const remainingDebt = debtMode ? Math.max(0, fullAmount - price) : 0;
-  const canSubmit = !!patientId && total > 0 && (debtMode || !!serviceId);
+  const canSubmit = !!patientId && total > 0 && (debtMode || !!serviceId || !!prefill?.labResultId);
 
   const filteredPatients = useMemo(() => {
     const q = patientQuery.trim().toLowerCase();
@@ -1726,6 +1755,16 @@ function PaymentModal({
     const totalDiscount = discount + promoDiscount;
     setSubmitting(true);
     try {
+      // Laboratoriya to'lovi — alohida backend endpoint'i (lab_results.payment_status'ni
+      // ham yangilaydi). PaymentModal UI xuddi shu, lekin yozuv /api/lab-payments ga ketadi.
+      if (prefill?.labResultId) {
+        const labMethod: 'naqd' | 'karta' | 'transfer' =
+          method === 'plastik' ? 'karta' : method === 'bank' ? 'transfer' : 'naqd';
+        await payLabOrder(prefill.labResultId, labMethod, total);
+        if (appliedPromo) markPromoUsed(appliedPromo.id);
+        onClose();
+        return;
+      }
       const created = await addPayment({
         patientId: p.id, patientName: p.fullName,
         serviceId: svc?.id ?? prefill?.serviceId ?? '',
