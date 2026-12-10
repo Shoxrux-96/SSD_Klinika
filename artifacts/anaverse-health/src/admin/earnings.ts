@@ -23,6 +23,11 @@ import { labTestDate, type LabTestRecord } from './clinicalData';
 export type ShareFn = (name: string | null | undefined, serviceName: string) => number;
 
 /** Xizmat narxini so'mda beradi (valyuta maydonlarini hisobga olib). */
+// Admin har bir shifokor/stomatolog uchun labBonusni alohida belgilashi mumkin.
+// Agar belgilanmagan bo'lsa standart 50 000 so'm ishlatiladi (admin istalgan
+// vaqt AdminPayroll modalida tahrirlab 0 ga ham o'zgartirishi mumkin).
+export const DEFAULT_LAB_BONUS = 50000;
+
 export function servicePriceSom(svc: { currency?: string; price?: number; somValue?: number } | undefined): number {
   if (!svc) return 0;
   return svc.currency === 'som' ? (svc.price ?? 0) : (svc.somValue ?? svc.price ?? 0);

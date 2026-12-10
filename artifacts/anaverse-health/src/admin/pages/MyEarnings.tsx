@@ -6,7 +6,8 @@ import { useLabTests, labTestDate, useTreatments } from '../clinicalData';
 import { useStationaryEarnings, attributeStationaryEarnings, type StationaryEarningRow } from '../stationaryStore';
 import { usePaymentRows } from '../paymentsStore';
 import {
-  treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings, labReferralBonus, techReferralBonus,
+  treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings,
+  labReferralBonus, techReferralBonus, DEFAULT_LAB_BONUS,
 } from '../earnings';
 import { useNurseJobs } from '../nurseStore';
 import { usePayroll } from './AdminPayroll';
@@ -135,7 +136,7 @@ function StaffEarnings() {
     }));
 
     // 5) Laboratoriyaga yo'naltirishlar — soni x admin belgilagan bonus.
-    const labBonusPer = payroll[me.id]?.labBonus ?? 0;
+    const labBonusPer = payroll[me.id]?.labBonus ?? DEFAULT_LAB_BONUS;
     const labRef = labReferralBonus(labTests, from, to, me.id, me.fullName, labBonusPer);
     const labBonus = labRef.total;
     const techBonusPer = payroll[me.id]?.techBonus ?? 0;
@@ -196,9 +197,7 @@ function StaffEarnings() {
         key: `lr:${r.id}`,
         date: r.date, kind: 'Lab yo\'naltirish bonusi', tone: 'violet',
         patient: r.patientName || '—', detail: r.testType,
-        meta: labBonusPer > 0
-          ? (r.laborant ? `laborant: ${r.laborant}` : undefined)
-          : (r.laborant ? `laborant: ${r.laborant} · admin bonus belgilamagan` : 'admin bonus belgilamagan'),
+        meta: r.laborant ? `laborant: ${r.laborant}` : undefined,
         amount: labBonusPer,
       });
     }
@@ -325,11 +324,7 @@ function StaffEarnings() {
         <div className="me-card">
           <div className="me-ic" style={{ background: '#f5f3ff', color: '#7c3aed' }}><FlaskConical size={18} /></div>
           <div><small>Laboratoriyaga yo'naltirishlar</small><strong>{som(d.labBonus)}</strong>
-            <span><b>{d.labRows.length}</b> ta{d.labBonusPer > 0 ? ` × ${som(d.labBonusPer)}` : ''}
-              {d.labRows.length > 0 && d.labBonusPer === 0 && (
-                <em className="me-warn"> — admin bonus summasini belgilamagan</em>
-              )}
-            </span></div>
+            <span><b>{d.labRows.length}</b> ta{d.labBonusPer > 0 ? ` × ${som(d.labBonusPer)}` : ''}</span></div>
         </div>
         </>)}
         {d.labWorkRows.length > 0 && (

@@ -15,7 +15,7 @@ import { useStationaryEarnings, attributeStationaryEarnings } from '../stationar
 import { useNurseJobs } from '../nurseStore';
 import { usePaymentRows } from '../paymentsStore';
 import {
-  treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings, labReferralBonus, techReferralBonus,
+  treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings, labReferralBonus, techReferralBonus, DEFAULT_LAB_BONUS,
 } from '../earnings';
 
 type Period = 'daily' | 'monthly' | 'yearly';
@@ -258,7 +258,7 @@ export function AdminPayroll({
         // Statsionar — API, kassaga to'langan ulush asosida.
         const stat = attributeStationaryEarnings(statEarnRows, from, to, e.id, e.fullName);
         // Laboratoriyaga yo'naltirish bonusi.
-        const labRef = labReferralBonus(labTests, from, to, e.id, e.fullName, entry?.labBonus ?? 0);
+        const labRef = labReferralBonus(labTests, from, to, e.id, e.fullName, entry?.labBonus ?? DEFAULT_LAB_BONUS);
         const labBonus = labRef.total, labRefCount = labRef.count;
         // Laborant — o'zi bajargan lab tahlillari.
         const lab = labWorkEarnings(labTests, serviceByName, shareFor, from, to, e.id, e.fullName);
@@ -903,7 +903,7 @@ export function SalaryModal({
 }) {
   const [baseSalary, setBaseSalary] = useState<number>(entry?.baseSalary ?? 0);
   const [currency, setCurrency] = useState<'som' | 'rubl' | 'dollar'>(entry?.currency ?? 'som');
-  const [labBonus, setLabBonus] = useState<number>(entry?.labBonus ?? 50000);
+  const [labBonus, setLabBonus] = useState<number>(entry?.labBonus ?? DEFAULT_LAB_BONUS);
   const [techBonus, setTechBonus] = useState<number>(entry?.techBonus ?? 0);
   const [note, setNote] = useState(entry?.note ?? '');
 
