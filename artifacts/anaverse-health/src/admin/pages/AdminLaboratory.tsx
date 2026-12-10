@@ -20,6 +20,106 @@ function ModalPortal({ children }: { children: ReactNode }) {
   return createPortal(children, document.body);
 }
 
+// Hujjatni A4 formatdagi PDF ga chop etish — hujjat alohida iframe ichida
+// qayta yasaladi, barcha input/select qiymatlari matnga aylantiriladi, so'ngra
+// kontent balandligi A4 dan oshsa teng ko'lamda `transform: scale()` orqali
+// bitta sahifaga sig'diriladi. Sahifaning qolgan uslublari print ga ta'sir
+// qilmaydi, chunki iframe alohida hujjat.
+function printLabDocumentA4(src: HTMLElement) {
+  const clone = src.cloneNode(true) as HTMLElement;
+
+  // Input va select'larni static span bilan almashtiramiz — ularning joriy
+  // qiymatlari print'da ko'rinsin. cloneNode input qiymatlarini ko'chirmaydi,
+  // shuning uchun manba DOM'dagi tartibga mos ravishda bir martada boradik.
+  const srcFields = src.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select');
+  const dstFields = clone.querySelectorAll<HTMLElement>('input, select');
+  dstFields.forEach((dst, i) => {
+    const s = srcFields[i];
+    if (!s || !dst.parentElement) return;
+    const value = (s as HTMLInputElement | HTMLSelectElement).value || '';
+    const span = document.createElement('span');
+    span.className = dst.className || '';
+    const w = dst.style?.width;
+    if (w) span.style.width = w;
+    span.textContent = value;
+    dst.parentElement.replaceChild(span, dst);
+  });
+
+  // Asosiy hujjatning CSS uslublarini iframe ichiga ko'chiramiz (lab-doc-*).
+  const styleTags: string[] = [];
+  for (const s of Array.from(document.styleSheets)) {
+    try {
+      const rules = Array.from(s.cssRules).map((r) => r.cssText).join('\n');
+      if (rules) styleTags.push(`<style>${rules}</style>`);
+    } catch {
+      const node = (s as CSSStyleSheet).ownerNode as HTMLElement | null;
+      if (node && node.textContent) styleTags.push(`<style>${node.textContent}</style>`);
+    }
+  }
+
+  const html = `<!doctype html><html><head><meta charset="utf-8"/>
+    ${styleTags.join('\n')}
+    <style>
+      @page { size: A4 portrait; margin: 0; }
+      html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; }
+      body { width: 210mm; }
+      .lab-doc {
+        margin: 0 !important;
+        box-shadow: none !important;
+        max-height: none !important;
+        min-height: 0 !important;
+        height: auto !important;
+        width: 210mm !important;
+        padding: 8mm 10mm !important;
+        transform-origin: top left;
+        page-break-inside: avoid !important;
+        break-inside: avoid !important;
+      }
+      .lab-doc-input, .lab-doc-static, .lab-doc-cell-static {
+        border-bottom-color: #334155 !important;
+        background: transparent !important;
+      }
+    </style>
+  </head><body>${clone.outerHTML}</body></html>`;
+
+  const frame = document.createElement('iframe');
+  frame.setAttribute('aria-hidden', 'true');
+  frame.style.cssText =
+    'position:fixed;left:-10000px;top:0;width:210mm;height:420mm;border:0;visibility:hidden;';
+  document.body.appendChild(frame);
+
+  const trigger = () => {
+    const d = frame.contentDocument;
+    const w = frame.contentWindow;
+    if (!d || !w) return;
+    const docEl = d.querySelector('.lab-doc') as HTMLElement | null;
+    if (docEl) {
+      // Tabiiy balandlikni o'lchaymiz va A4 ga sig'ish uchun scale hisoblaymiz.
+      // 96dpi da 297mm = 1122.52px.
+      const A4 = 297 * (96 / 25.4);
+      const natural = docEl.scrollHeight;
+      if (natural > A4) {
+        const scale = Math.max(0.5, A4 / natural);
+        docEl.style.transform = `scale(${scale})`;
+      }
+    }
+    w.focus();
+    w.print();
+    setTimeout(() => frame.remove(), 1500);
+  };
+
+  // onload ba'zan srcdoc'dan oldin o'tib ketadi — ikki bosqichda tekshiramiz.
+  let fired = false;
+  const once = () => { if (fired) return; fired = true; trigger(); };
+  frame.onload = once;
+  frame.srcdoc = html;
+  // Zaxira: iframe hujjati tayyor bo'lgach ham chaqirtirib qo'yamiz.
+  setTimeout(() => {
+    if (frame.contentDocument?.readyState === 'complete') once();
+  }, 300);
+}
+
+
 type LabStatus = 'boshlash' | 'kutilmoqda' | 'jarayonda' | 'tayyor' | 'bekor';
 
 type LabTest = {
@@ -1002,11 +1102,8 @@ function DocInlineEditor({
   const saveDraft = () => { if (canSave) onDraft(buildPayload()); };
 
   const print = () => {
-    document.body.classList.add('is-printing');
-    setTimeout(() => {
-      window.print();
-      document.body.classList.remove('is-printing');
-    }, 50);
+    const el = document.querySelector('.lab-doc-modal .lab-doc') as HTMLElement | null;
+    if (el) printLabDocumentA4(el);
   };
 
   const Icon = tpl.icon;
@@ -1232,11 +1329,8 @@ function DocEditorModal({
   };
 
   const print = () => {
-    document.body.classList.add('is-printing');
-    setTimeout(() => {
-      window.print();
-      document.body.classList.remove('is-printing');
-    }, 50);
+    const el = document.querySelector('.lab-doc-modal .lab-doc') as HTMLElement | null;
+    if (el) printLabDocumentA4(el);
   };
 
   return (
@@ -1289,11 +1383,8 @@ function DocViewerModal({
 }: { test: LabTest; onClose: () => void; onEdit: () => void; readOnly?: boolean }) {
   const tpl = findTpl(test.templateId);
   const print = () => {
-    document.body.classList.add('is-printing');
-    setTimeout(() => {
-      window.print();
-      document.body.classList.remove('is-printing');
-    }, 50);
+    const el = document.querySelector('.lab-doc-modal .lab-doc') as HTMLElement | null;
+    if (el) printLabDocumentA4(el);
   };
 
   return (
