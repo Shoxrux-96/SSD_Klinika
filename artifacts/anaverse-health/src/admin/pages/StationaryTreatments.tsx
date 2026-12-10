@@ -395,14 +395,26 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                 </label>
                 <label className="tw-label">
                   <span>Olib boruvchi shifokor <b className="stat-req">*</b></span>
-                  <input type="text" list="stat-doctors" value={modal.doctorName} onChange={(e) => setModal({ ...modal, doctorName: e.target.value })} placeholder="Shifokor" />
+                  <select value={modal.doctorName} onChange={(e) => setModal({ ...modal, doctorName: e.target.value })}>
+                    <option value="">— Tanlang —</option>
+                    {doctors.map((d) => <option key={d} value={d}>{d}</option>)}
+                    {/* Eski yozuvlar uchun — joriy qiymat ro'yxatda bo'lmasa ham ko'rinsin */}
+                    {modal.doctorName && !doctors.includes(modal.doctorName) && (
+                      <option value={modal.doctorName} disabled>{modal.doctorName} (noto'g'ri — faqat shifokor/stomatolog)</option>
+                    )}
+                  </select>
                 </label>
                 <label className="tw-label">
                   <span>Yo'naltirgan shifokor <b className="stat-req">*</b></span>
-                  <input type="text" list="stat-doctors" value={modal.referrerName} onChange={(e) => setModal({ ...modal, referrerName: e.target.value })} placeholder="Ixtiyoriy" />
+                  <select value={modal.referrerName} onChange={(e) => setModal({ ...modal, referrerName: e.target.value })}>
+                    <option value="">— Tanlang —</option>
+                    {doctors.map((d) => <option key={d} value={d}>{d}</option>)}
+                    {modal.referrerName && !doctors.includes(modal.referrerName) && (
+                      <option value={modal.referrerName} disabled>{modal.referrerName} (noto'g'ri — faqat shifokor/stomatolog)</option>
+                    )}
+                  </select>
                 </label>
               </div>
-              <datalist id="stat-doctors">{doctors.map((d) => <option key={d} value={d} />)}</datalist>
 
               {modal.patientId && (
                 <div className="stat-history">

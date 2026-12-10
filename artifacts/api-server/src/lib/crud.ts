@@ -22,7 +22,7 @@ type CrudOpts<T extends PgTable> = {
   table: T;
   idColumn: any;
   defaults?: (body: any) => Record<string, unknown>;
-  beforeWrite?: (body: any) => Record<string, unknown>;
+  beforeWrite?: (body: any) => Record<string, unknown> | Promise<Record<string, unknown>>;
   orderBy?: SQL<any> | any;
   // Pagination settings (optional)
   pageSize?: number;
@@ -52,7 +52,7 @@ export function crudRouter<T extends PgTable>(opts: CrudOpts<T>): IRouter {
         ...(opts.defaults ? opts.defaults(req.body ?? {}) : {}),
         ...(req.body ?? {}),
       };
-      const row = opts.beforeWrite ? opts.beforeWrite(base) : base;
+      const row = opts.beforeWrite ? await opts.beforeWrite(base) : base;
       const [created] = (await db.insert(table as any).values(row).returning()) as any[];
       
       // Agar bu transactions jadvali bo'lsa va income turiga murojaat bo'lsa, navbatga avtomatik qo'shamiz
@@ -132,7 +132,7 @@ export function crudRouter<T extends PgTable>(opts: CrudOpts<T>): IRouter {
       if (Object.keys(patch).length === 0) {
         return res.status(400).json({ error: "No fields" });
       }
-      const final = opts.beforeWrite ? opts.beforeWrite(patch) : patch;
+      const final = opts.beforeWrite ? await opts.beforeWrite(patch) : patch;
       const [row] = await db
         .update(table as any)
         .set(final)

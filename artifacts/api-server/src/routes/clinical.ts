@@ -236,12 +236,38 @@ router.get("/stationary/:id", async (req, res, next) => {
 // --- Statsionar davolashlar — /stationary.
 // Kunlik narx klientdan qabul qilinmaydi: har doim admin belgilagan yagona kunlik to'lov.
 // Summa faqat kun soni yuborilganda qayta hisoblanadi (narx o'zgarishi /daily-fee orqali ommaviy yangilanadi).
+// Statsionar davolashga yo'naltirish va olib borish — faqat shifokor/stomatolog.
+// Boshqa rollar (registrator, hamshira, laborant, texnik ...) referrerId/doctorId sifatida kelsa, RAD etiladi.
+async function assertStationaryRole(empId: unknown, which: "doctor" | "referrer") {
+  if (empId === null || empId === undefined || empId === "") return;
+  const id = String(empId);
+  const [emp] = await db
+    .select({ id: employeesTable.id, role: employeesTable.role })
+    .from(employeesTable)
+    .where(eq(employeesTable.id, id));
+  const err = (msg: string) => {
+    const e: any = new Error(msg);
+    e.publicMessage = msg;
+    return e;
+  };
+  if (!emp) {
+    throw err(`Hodim topilmadi: ${which === "doctor" ? "olib boruvchi" : "yo'naltirgan"}`);
+  }
+  if (emp.role !== "shifokor" && emp.role !== "stomatolog") {
+    throw err(
+      `${which === "doctor" ? "Olib boruvchi" : "Yo'naltirgan"} faqat shifokor yoki stomatolog bo'lishi mumkin (hozirgi rol: ${emp.role})`,
+    );
+  }
+}
+
 router.use(crudRouter({
   path: "/stationary",
   table: stationaryTreatmentsTable,
   idColumn: stationaryTreatmentsTable.id,
   defaults: () => ({ createdAt: Date.now() }),
-  beforeWrite: (body) => {
+  beforeWrite: async (body) => {
+    await assertStationaryRole(body.doctorId, "doctor");
+    await assertStationaryRole(body.referrerId, "referrer");
     const out: Record<string, unknown> = { ...body, dailyPrice: statFeeCache };
     if (body.days !== undefined) {
       const days = Math.max(1, Math.round(Number(body.days)) || 1);
