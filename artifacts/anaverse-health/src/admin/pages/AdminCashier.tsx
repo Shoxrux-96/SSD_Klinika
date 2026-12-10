@@ -597,6 +597,7 @@ export function AdminCashier() {
 
       {open && (
         <PaymentModal
+          key={payPrefill?.labResultId || payPrefill?.treatmentId || 'new-payment'}
           onClose={() => { setOpen(false); setPayPrefill(null); }}
           onPaid={(p) => setReceiptPayment(p)}
           patients={patients}
