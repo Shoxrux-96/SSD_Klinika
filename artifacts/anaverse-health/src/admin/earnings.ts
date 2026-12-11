@@ -177,10 +177,11 @@ export type LabWorkRow = {
 export function labWorkEarnings(
   payments: Payment[],
   labTests: LabTestRecord[],
-  serviceByName: Map<string, any>,
+  _serviceByName: Map<string, any>,
   shareFor: ShareFn,
   from: string, to: string, empId: string, empName: string,
 ): { total: number; revenue: number; count: number; rows: LabWorkRow[] } {
+  // Lab testida qayd etilgan laborant (optional) -> aniqlashtirish uchun.
   const labById = new Map<string, any>();
   for (const l of labTests as any[]) labById.set(l.id, l);
 
@@ -189,20 +190,29 @@ export function labWorkEarnings(
   for (const p of payments) {
     const tid = p.treatmentId ?? '';
     if (!tid.startsWith('lab:')) continue;
-    const labId = tid.slice(4);
-    const l = labById.get(labId);
-    if (!l) continue;
-    if (l.laborant !== empName && l.laborant !== empId) continue;
     const d = paymentYmd(p.date);
     if (!inRange(d, from, to)) continue;
+
+    const labId = tid.slice(4);
+    const l = labById.get(labId);
+    // Agar lab testda konkret laborant yozilgan bo'lsa (l.laborant), FAQAT
+    // o'shanga daromad beramiz. Aks holda xizmat biriktirish (service_assignments)
+    // orqali: xodimning shu xizmatga ulushi > 0 bo'lgan laborantga daromad beradi.
+    // Bu ko'p laborantli tizimda ham to'g'ri ishlaydi — har laborantning o'z
+    // biriktirilgan ulush foiziga qarab mustaqil hisoblanadi.
+    if (l && l.laborant && l.laborant !== empName && l.laborant !== empId) continue;
+
+    const testType = l?.testType ?? p.serviceName;
+    const pct = shareFor(empName, testType);
+    if (pct <= 0) continue;
+
     const paid = Number(p.total) || 0;
-    const pct = shareFor(empName, l.testType);
     const share = (paid * pct) / 100;
     revenue += paid;
     total += share;
     rows.push({
-      id: p.id, date: d, patientName: l.patientName ?? p.patientName,
-      testType: l.testType, status: l.status, price: paid, pct, share,
+      id: p.id, date: d, patientName: l?.patientName ?? p.patientName,
+      testType, status: l?.status ?? 'tayyor', price: paid, pct, share,
     });
   }
   rows.sort((a, b) => b.date.localeCompare(a.date));
