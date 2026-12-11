@@ -34,12 +34,17 @@ export function triggerRefresh() {
 let ws: WebSocket | null = null;
 let reconnectId: number | undefined;
 let started = false;
+// Eksponensial backoff: 1s -> 2s -> 4s -> 8s -> ... -> maks 30s.
+// Ulanish muvaffaqiyatli bo'lganda 1s ga qaytadi.
+let reconnectDelay = 1000;
+const RECONNECT_MAX = 30000;
 
 function connect() {
   if (typeof window === 'undefined') return;
   try {
     const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
     ws = new WebSocket(`${proto}://${window.location.host}/api/ws`);
+    ws.onopen = () => { reconnectDelay = 1000; };
     ws.onmessage = () => triggerRefresh();
     ws.onclose = scheduleReconnect;
     ws.onerror = () => { try { ws?.close(); } catch { /* ignore */ } };
@@ -51,7 +56,9 @@ function connect() {
 function scheduleReconnect() {
   if (typeof window === 'undefined') return;
   window.clearTimeout(reconnectId);
-  reconnectId = window.setTimeout(connect, 3000);
+  const jitter = Math.floor(Math.random() * 500);
+  reconnectId = window.setTimeout(connect, reconnectDelay + jitter);
+  reconnectDelay = Math.min(reconnectDelay * 2, RECONNECT_MAX);
 }
 
 // Ilova yuklanganda bir marta chaqiriladi.
