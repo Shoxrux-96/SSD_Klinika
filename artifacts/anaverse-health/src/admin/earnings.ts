@@ -11,7 +11,7 @@
 //   * Statsionar        -> /stationary/earnings (to'lovga mutanosib),
 //                          attributeStationaryEarnings() orqali.
 //   * Texnik            -> tech_works: yakunlangan VA to'langan ishlar.
-//   * Laborant lab ishi -> xizmat katalogi narxi x ulush %.
+//   * Laborant lab ishi -> KASSA TO'LOVI × ulush % (yagona kassa).
 //   * Hamshira          -> nurse_jobs summasi.
 //   * Maosh             -> salaryInRange() (davomatga bog'langan).
 // ===========================================================================
@@ -84,6 +84,7 @@ export function treatShareFromPayments(
     if (!inRange(d, from, to)) continue;
     const tid = p.treatmentId ?? '';
     if (tid.startsWith('nj:')) continue;
+    if (tid.startsWith('lab:')) continue;
     if (tid && excludeTreatmentIds?.has(tid)) continue;
     const paid = Number(p.total) || 0;
     const pct = shareFor(empName, p.serviceName);
@@ -153,27 +154,54 @@ export type LabWorkRow = {
   status: string; price: number; pct: number; share: number;
 };
 
-/** Laborant daromadi: xizmat katalogi narxi x biriktirilgan ulush %. */
+/**
+ * Laborant daromadi — YAGONA KASSA TO'LOVIDAN.
+ *
+ * Avval laborant daromadi lab testi "tayyor" bo'lishiga qarab hisoblanardi
+ * (narx × ulush %). Endi yagona kassa tizimida lab testiga bemor kassada
+ * to'lov qilgandagina daromad qayd etiladi. Bir lab testi qisman to'langan
+ * bo'lsa (partial payment), laborant ulushi ham shunga mutanosib ko'payadi.
+ *
+ * Qoida:
+ *   * Payment.treatmentId === "lab:<labResultId>"  -> lab to'lovi
+ *   * labTests ichidan shu id orqali topamiz; laborant = empId/empName bo'lsa
+ *     share = paid × shareFor(empName, testType) / 100
+ *   * Sana: payment.date (kassa qabul qilgan sana)
+ *
+ * WebSocket (`ssd:data-changed`) ikkala `payments` va `labTests` store'larini
+ * qayta yuklaydi; bu funksiya `useMemo` ichida chaqiriladi, shuning uchun
+ * yangi to'lov tushganda admin va laborantning Mening daromadim sahifasida
+ * avtomatik yangilanadi (sahifani qo'lda yangilash shart emas).
+ */
 export function labWorkEarnings(
+  payments: Payment[],
   labTests: LabTestRecord[],
   serviceByName: Map<string, any>,
   shareFor: ShareFn,
   from: string, to: string, empId: string, empName: string,
 ): { total: number; revenue: number; count: number; rows: LabWorkRow[] } {
+  const labById = new Map<string, any>();
+  for (const l of labTests as any[]) labById.set(l.id, l);
+
   let total = 0, revenue = 0;
   const rows: LabWorkRow[] = [];
-  for (const l of labTests as any[]) {
+  for (const p of payments) {
+    const tid = p.treatmentId ?? '';
+    if (!tid.startsWith('lab:')) continue;
+    const labId = tid.slice(4);
+    const l = labById.get(labId);
+    if (!l) continue;
     if (l.laborant !== empName && l.laborant !== empId) continue;
-    const d = labTestDate(l);
+    const d = paymentYmd(p.date);
     if (!inRange(d, from, to)) continue;
-    const price = servicePriceSom(serviceByName.get(l.testType));
+    const paid = Number(p.total) || 0;
     const pct = shareFor(empName, l.testType);
-    const share = (price * pct) / 100;
-    revenue += price;
+    const share = (paid * pct) / 100;
+    revenue += paid;
     total += share;
     rows.push({
-      id: l.id, date: d as string, patientName: l.patientName ?? '',
-      testType: l.testType, status: l.status, price, pct, share,
+      id: p.id, date: d, patientName: l.patientName ?? p.patientName,
+      testType: l.testType, status: l.status, price: paid, pct, share,
     });
   }
   rows.sort((a, b) => b.date.localeCompare(a.date));

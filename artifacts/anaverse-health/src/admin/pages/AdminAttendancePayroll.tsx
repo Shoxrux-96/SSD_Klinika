@@ -218,7 +218,7 @@ export function AdminAttendancePayroll({
     const treat = treatShareFromPayments(payments, from, to, e.id, e.fullName, shareFor, statIds);
     const stat = attributeStationaryEarnings(statEarnRows, from, to, e.id, e.fullName);
     const labRef = labReferralBonus(labTests, from, to, e.id, e.fullName, payroll[e.id]?.labBonus ?? 0);
-    const lab = labWorkEarnings(labTests, serviceByName, shareFor, from, to, e.id, e.fullName);
+    const lab = labWorkEarnings(payments, labTests, serviceByName, shareFor, from, to, e.id, e.fullName);
     const nurse = nurseEarnings(nurseJobs, from, to, e.id);
     const tech = techShareFromPayments(payments, services, assignments, from, to, e.id);
     const techRef = techReferralBonus(treatments, from, to, e.id, e.fullName, payroll[e.id]?.techBonus ?? 0);

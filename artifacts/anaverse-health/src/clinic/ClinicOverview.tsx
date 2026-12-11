@@ -105,7 +105,7 @@ export function ClinicOverview() {
     const stat = attributeStationaryEarnings(statEarnRows, monthStart, monthEnd, me.id, me.fullName);
     const labBonusPer = payroll[me.id]?.labBonus ?? 0;
     const labRef = labReferralBonus(labTests, monthStart, monthEnd, me.id, me.fullName, labBonusPer);
-    const lab = labWorkEarnings(labTests, serviceByName, shareFor, monthStart, monthEnd, me.id, me.fullName);
+    const lab = labWorkEarnings(payments, labTests, serviceByName, shareFor, monthStart, monthEnd, me.id, me.fullName);
     const nurse = nurseEarnings(nurseJobs, monthStart, monthEnd, me.id);
     const tech = techShareFromPayments(payments, services, assignments, monthStart, monthEnd, me.id);
     const techBonusPer = payroll[me.id]?.techBonus ?? 0;

@@ -179,7 +179,7 @@ export function ShifokorDashboard() {
   }, [payroll, labTests, from, to, me]);
   const labWork = useMemo(() => {
     const sbn = new Map(services.map((s) => [s.name, s]));
-    return labWorkEarnings(labTests, sbn as any, shareFor, from, to, me.id, me.fullName).total;
+    return labWorkEarnings(payments, labTests, sbn as any, shareFor, from, to, me.id, me.fullName).total;
   }, [labTests, services, shareFor, from, to, me]);
   const nurseShare = useMemo(() => nurseEarnings(nurseJobs, from, to, me.id).total,
     [nurseJobs, from, to, me]);

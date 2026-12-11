@@ -152,7 +152,7 @@ export function computeStaffStats(d: StatsDeps, from: string, to: string): Staff
     const treat = treatShareFromPayments(d.payments, from, to, e.id, e.fullName, d.shareFor, d.stationaryIds);
     const stat = attributeStationaryEarnings(d.statEarnRows as any, from, to, e.id, e.fullName);
     const labRef = labReferralBonus(d.labTests, from, to, e.id, e.fullName, entry?.labBonus ?? 0);
-    const lab = labWorkEarnings(d.labTests, d.serviceByName as any, d.shareFor, from, to, e.id, e.fullName);
+    const lab = labWorkEarnings(d.payments, d.labTests, d.serviceByName as any, d.shareFor, from, to, e.id, e.fullName);
     const nurse = nurseEarnings(d.nurseJobs as any, from, to, e.id);
     const tech = techShareFromPayments(d.payments, d.services, d.assignments, from, to, e.id);
     const techRef = techReferralBonus(d.treatments as any, from, to, e.id, e.fullName, entry?.techBonus ?? 0);

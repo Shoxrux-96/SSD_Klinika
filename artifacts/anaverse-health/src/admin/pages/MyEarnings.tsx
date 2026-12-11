@@ -147,7 +147,7 @@ function StaffEarnings() {
     }));
 
     // 6) Laborant daromadi — o'zi bajargan lab tahlillari (narx x ulush %).
-    const lab = labWorkEarnings(labTests, serviceByName, shareFor, from, to, me.id, me.fullName);
+    const lab = labWorkEarnings(payments, labTests, serviceByName, shareFor, from, to, me.id, me.fullName);
     const labWork = lab.total;
     const labWorkRows: LabWorkRow[] = lab.rows.map((r) => ({
       date: r.date, patient: r.patientName, test: r.testType, status: r.status,

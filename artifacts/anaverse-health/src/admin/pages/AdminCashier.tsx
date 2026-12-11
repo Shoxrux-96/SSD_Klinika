@@ -683,7 +683,7 @@ function HisoblashishPanel({
       // Barcha hisoblar ../earnings.ts dagi YAGONA formulalardan.
       const treat = treatShareFromPayments(payments, from, to, e.id, e.fullName, shareFor, stationaryIds);
       const stat = attributeStationaryEarnings(statEarnRows, from, to, e.id, e.fullName);
-      const lab = labWorkEarnings(labTests, serviceByName, shareFor, from, to, e.id, e.fullName);
+      const lab = labWorkEarnings(payments, labTests, serviceByName, shareFor, from, to, e.id, e.fullName);
       const labBonusPer = payroll[e.id]?.labBonus ?? DEFAULT_LAB_BONUS;
       const labRef = labReferralBonus(labTests, from, to, e.id, e.fullName, labBonusPer);
       const nurse = nurseEarnings(nurseJobs, from, to, e.id);
@@ -747,7 +747,7 @@ function HisoblashishPanel({
     return dates.map((day) => {
       const t = treatShareFromPayments(payments, day, day, emp.id, emp.fullName, shareFor, stationaryIds);
       const st = attributeStationaryEarnings(statEarnRows, day, day, emp.id, emp.fullName);
-      const lb = labWorkEarnings(labTests, serviceByName, shareFor, day, day, emp.id, emp.fullName);
+      const lb = labWorkEarnings(payments, labTests, serviceByName, shareFor, day, day, emp.id, emp.fullName);
       const lr = labReferralBonus(labTests, day, day, emp.id, emp.fullName, bonusPer);
       const nu = nurseEarnings(nurseJobs, day, day, emp.id);
       const te = techShareFromPayments(payments, services, assignments, day, day, emp.id);

@@ -261,7 +261,7 @@ export function AdminPayroll({
         const labRef = labReferralBonus(labTests, from, to, e.id, e.fullName, entry?.labBonus ?? DEFAULT_LAB_BONUS);
         const labBonus = labRef.total, labRefCount = labRef.count;
         // Laborant — o'zi bajargan lab tahlillari.
-        const lab = labWorkEarnings(labTests, serviceByName, shareFor, from, to, e.id, e.fullName);
+        const lab = labWorkEarnings(payments, labTests, serviceByName, shareFor, from, to, e.id, e.fullName);
         const labWork = lab.total, labWorkCount = lab.count;
         // Hamshira — nurse_jobs.
         const nurse = nurseEarnings(nurseJobs, from, to, e.id);
@@ -315,7 +315,7 @@ export function AdminPayroll({
         const s = salaryInRange(e.id, gross, from, to);
 
         // ../earnings.ts — medicalRows bilan AYNI formulalar.
-        const lab = labWorkEarnings(labTests, serviceByName, shareFor, from, to, e.id, e.fullName);
+        const lab = labWorkEarnings(payments, labTests, serviceByName, shareFor, from, to, e.id, e.fullName);
         const nurse = nurseEarnings(nurseJobs, from, to, e.id);
         const tech = techShareFromPayments(payments, services, assignments, from, to, e.id);
         const labWork = lab.total, labWorkCount = lab.count;
