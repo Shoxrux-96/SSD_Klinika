@@ -59,6 +59,9 @@ const STEPS: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_transactions_lab_result_id   ON transactions (lab_result_id) WHERE lab_result_id IS NOT NULL`,
   // Audit log so'rovlari uchun indeks (vaqt bo'yicha tartib).
   `CREATE INDEX IF NOT EXISTS idx_audit_logs_at ON audit_logs (at DESC)`,
+  // Navbat statusini normallashtirish: eski 'yakunlandi' -> 'tugatildi'
+  // (TV va frontend 'tugatildi' ni kutadi; idempotent).
+  `UPDATE queue_items SET status = 'tugatildi' WHERE status = 'yakunlandi'`,
   // Schema versiyasini kuzatish — har deployda qaysi migration to'plami
   // qo'llangani yoziladi (traceability; drizzle-kit o'rnini bosmaydi).
   `CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -68,7 +71,7 @@ const STEPS: string[] = [
 ];
 
 // Har bir STEPS to'plami o'zgarganda bu versiyani oshiring (sana-tartib).
-const SCHEMA_VERSION = "2026-12-11.1";
+const SCHEMA_VERSION = "2026-12-11.2";
 
 export async function ensureSchema(): Promise<void> {
   for (const stmt of STEPS) {

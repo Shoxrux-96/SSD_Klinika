@@ -409,13 +409,30 @@ export async function enqueueToQueue(opts: {
 }
 
 export async function removeFromQueue(id: string) {
+  const snapshot = state.queue;
   set('queue', (prev) => prev.filter((q) => q.id !== id));
-  await api(`/queue/${id}`, { method: 'DELETE' });
+  try {
+    await api(`/queue/${id}`, { method: 'DELETE' });
+  } catch (e) {
+    // Server rad etsa — mahalliy holatni darhol serverdan tiklaymiz
+    // (bir lahzalik noto'g'ri ko'rinishni oldini oladi).
+    set('queue', () => snapshot);
+    refetchAll().catch(() => {});
+    throw e;
+  }
 }
 export async function setQueueStatus(id: string, status: QueueItem['status']) {
   const target = state.queue.find((q) => q.id === id);
+  const snapshot = state.queue;
   set('queue', (prev) => prev.map((q) => (q.id === id ? { ...q, status } : q)));
-  await api(`/queue/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
+  try {
+    await api(`/queue/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
+  } catch (e) {
+    // Server rad etsa — holatni darhol serverdan tiklaymiz.
+    set('queue', () => snapshot);
+    refetchAll().catch(() => {});
+    throw e;
+  }
   if (target && status === 'kabinetda') {
     // 1) Bemor klinika bemorlari jadvalida borligini tasdiqlaymiz (xavfsizlik).
     const confirmedId = await ensurePatientInTable(target);

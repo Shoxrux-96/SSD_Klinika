@@ -2,6 +2,7 @@ import app from "./app";
 import { logger } from "./lib/logger";
 import { initRealtime } from "./lib/realtime";
 import { ensureSchema } from "./lib/ensureSchema";
+import { startQueueCleanup } from "./lib/queueCleanup";
 
 if (
   process.env.NODE_ENV === "production" &&
@@ -35,6 +36,7 @@ if (Number.isNaN(port) || port <= 0) {
 
 (async () => {
   await ensureSchema();
+  startQueueCleanup();
 })().catch((err) => {
   logger.warn({ err }, "ensureSchema failed (continuing)");
 });

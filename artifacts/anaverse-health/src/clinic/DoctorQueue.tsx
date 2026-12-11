@@ -20,7 +20,8 @@ export function DoctorQueue() {
   const { user } = useAuth();
   const all = useQueue();
   const mine = useMemo(
-    () => all.filter((q) => q.doctor === user?.fullName),
+    // Faqat shu shifokorning bemorlari — doctorId (ishonchli) yoki ism bo'yicha.
+    () => all.filter((q) => (!!user?.id && q.doctorId === user.id) || q.doctor === user?.fullName),
     [all, user],
   );
   const [tvOpen, setTvOpen] = useState(false);
