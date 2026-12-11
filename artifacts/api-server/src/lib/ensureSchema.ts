@@ -51,7 +51,24 @@ const STEPS: string[] = [
     WHERE nj.stationary_id = st.id
       AND COALESCE(NULLIF(nj.patient_name, ''), NULL) IS NULL
       AND COALESCE(NULLIF(st.patient_name, ''), NULL) IS NOT NULL`,
+  // Transaction performance indekslari (#3) — kodda saqlanadi, yangi deployda
+  // ham avtomatik yaratiladi (ilgari qo'lda psql orqali qo'shilgan edi).
+  `CREATE INDEX IF NOT EXISTS idx_transactions_created_at_desc ON transactions (created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_transactions_type            ON transactions (type)`,
+  `CREATE INDEX IF NOT EXISTS idx_transactions_patient_id      ON transactions (patient_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_transactions_lab_result_id   ON transactions (lab_result_id) WHERE lab_result_id IS NOT NULL`,
+  // Audit log so'rovlari uchun indeks (vaqt bo'yicha tartib).
+  `CREATE INDEX IF NOT EXISTS idx_audit_logs_at ON audit_logs (at DESC)`,
+  // Schema versiyasini kuzatish — har deployda qaysi migration to'plami
+  // qo'llangani yoziladi (traceability; drizzle-kit o'rnini bosmaydi).
+  `CREATE TABLE IF NOT EXISTS schema_migrations (
+     version TEXT PRIMARY KEY,
+     applied_at BIGINT NOT NULL
+   )`,
 ];
+
+// Har bir STEPS to'plami o'zgarganda bu versiyani oshiring (sana-tartib).
+const SCHEMA_VERSION = "2026-12-11.1";
 
 export async function ensureSchema(): Promise<void> {
   for (const stmt of STEPS) {
@@ -60,5 +77,14 @@ export async function ensureSchema(): Promise<void> {
     } catch (err) {
       logger.warn({ err, stmt }, "ensureSchema step failed (continuing)");
     }
+  }
+  // Versiyani qayd etamiz (idempotent — allaqachon bor bo'lsa tegmaydi).
+  try {
+    await db.execute(sql`INSERT INTO schema_migrations (version, applied_at)
+      VALUES (${SCHEMA_VERSION}, ${Date.now()})
+      ON CONFLICT (version) DO NOTHING`);
+    logger.info({ version: SCHEMA_VERSION }, "schema ensured");
+  } catch (err) {
+    logger.warn({ err }, "schema_migrations stamp failed (continuing)");
   }
 }
