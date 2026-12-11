@@ -132,6 +132,7 @@ export function techShareFromPayments(
     if (!inRange(d, from, to)) continue;
     const tid = p.treatmentId ?? '';
     if (tid.startsWith('nj:')) continue;
+    if (tid.startsWith('lab:')) continue;
     const sid = serviceIdByName.get(p.serviceName);
     if (!sid) continue;
     const pct = myShareByServiceId.get(sid);

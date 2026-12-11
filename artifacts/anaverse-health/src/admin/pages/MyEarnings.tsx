@@ -124,7 +124,10 @@ function StaffEarnings() {
     const statRefCount = statRows.filter((r) => r.isRef).length;
 
     // 4) Texnik ishlar — tech_works: yakunlangan VA kassada to'langan ishlar.
-    const tech = techShareFromPayments(payments, services, assignments, from, to, me.id);
+    // Laborant texnik ulush olmaydi (u faqat laboratoriya xizmatlarini bajaradi).
+    const tech = isLaborant
+      ? { total: 0, count: 0, rows: [] as Array<{ date: string; serviceName: string; share: number; paymentId: string; patientName: string; paid: number; pct: number }> }
+      : techShareFromPayments(payments, services, assignments, from, to, me.id);
     const techAmount = tech.total;
     const techRows = tech.rows.map((r) => ({ date: r.date, service: r.serviceName, amount: r.share }));
 
@@ -140,7 +143,9 @@ function StaffEarnings() {
     const labRef = labReferralBonus(labTests, from, to, me.id, me.fullName, labBonusPer);
     const labBonus = labRef.total;
     const techBonusPer = payroll[me.id]?.techBonus ?? 0;
-    const techRefResult = techReferralBonus(treatments, from, to, me.id, me.fullName, techBonusPer);
+    const techRefResult = isLaborant
+      ? { total: 0, count: 0, rows: [] as Array<{ id: string; date: string; patientName: string; service: string }> }
+      : techReferralBonus(treatments, from, to, me.id, me.fullName, techBonusPer);
     const techRefBonus = techRefResult.total;
     const labRows = labRef.rows.map((r) => ({
       date: r.date, patient: r.patientName, test: r.testType, status: r.status, laborant: r.laborant,
