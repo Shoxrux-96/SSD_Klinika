@@ -25,13 +25,24 @@ export type AdmissionTests = {
 // --- Davolashning texnik qismi (bemor to'laydigan) — YAGONA manba ---
 // Texnik mahsulot: soni × sotuv narxi (salePrice).  Texnik buyurtma: hodim xizmati summasi.
 export function treatmentTechAmount(
-  t: { techOrderEnabled?: boolean; techOrderItems?: TechOrderItem[]; techStaffItems?: TechStaffItem[] } | null | undefined,
+  t: { techOrderEnabled?: boolean; techOrderItems?: TechOrderItem[] } | null | undefined,
   salePriceByName: Map<string, number>,
 ): number {
+  // Bemor to'lovidagi texnik qism — faqat mahsulotlar (toj, keramika).
+  // Texnik xodim summasi endi bemor to'loviga qo'shilmaydi: texnik xodim
+  // daromadi xizmat biriktirish (assignments) orqali kassa to'lovidan ulush
+  // sifatida keladi. techStaffItems maydoni eski yozuvlar uchun saqlanadi.
   if (!t || !t.techOrderEnabled) return 0;
-  const prod = (t.techOrderItems ?? []).reduce((s, it) => s + (Number(it.qty) || 0) * (salePriceByName.get(it.name) ?? 0), 0);
-  const staff = (t.techStaffItems ?? []).reduce((s, x) => s + (Number(x.amount) || 0), 0);
-  return prod + staff;
+  return (t.techOrderItems ?? []).reduce((s, it) => s + (Number(it.qty) || 0) * (salePriceByName.get(it.name) ?? 0), 0);
+}
+
+// Bemorning QARZI (to'lashi kerak bo'lgan qolgan summa): jami − laboratoriyada allaqachon to'langan qism.
+// Qarz hisobining yagona manbasi — kassa va bemor qarzlari shundan foydalanadi.
+export function treatmentPayable(
+  t: { amount?: number; labCredit?: number; techOrderEnabled?: boolean; techOrderItems?: TechOrderItem[]; techStaffItems?: TechStaffItem[] },
+  salePriceByName: Map<string, number>,
+): number {
+  return Math.max(0, treatmentGrandTotal(t, salePriceByName) - (Number(t.labCredit) || 0));
 }
 
 // Bemor to'laydigan jami = xizmatlar (amount) + texnik qism. Kassa, Davolash jadvali va chek shundan oladi.
@@ -43,6 +54,8 @@ export function treatmentGrandTotal(
 }
 export type Treatment = {
   id: string;
+  // Server hisoblaydi: shu davolash xizmatlari uchun allaqachon to'langan laboratoriya summasi (ikki marta to'lamaslik)
+  labCredit?: number;
   // Asosiy identifikator: patients.id (UUID). Eski yozuvlar uchun ism-familya bo'lishi mumkin.
   patientId?: string;
   // Qo'shimcha identifikator (xavfsizlik/legacy fallback)
@@ -90,6 +103,7 @@ function trFromApi(row: any): Treatment {
   const extra = row.notes ? safeJson(row.notes) : {};
   return {
     id: row.id,
+    labCredit: Number(row.labCredit) || 0,
     patientId: row.patientId ?? undefined,
     patientJshshir: row.patientJshshir ?? extra.patientJshshir,
     patient: extra.patientName ?? row.patientId ?? '', // ko'rsatish uchun
@@ -287,30 +301,7 @@ export function usePrescriptions(): Prescription[] {
   useEffect(() => { hydrateRx(); }, []);
   return useSyncExternalStore(subRx, () => rxState, () => rxState);
 }
-export async function addPrescription(p: Omit<Prescription, 'id'>): Promise<Prescription> {
-  const created = await api<any>('/prescriptions', {
-    method: 'POST',
-    body: JSON.stringify(rxToApi({ ...p, id: `RX-${Date.now().toString(36).toUpperCase()}` as any })),
-  });
-  const row = rxFromApi(created);
-  rxState = [row, ...rxState];
-  emitRx();
-  return row;
-}
-export async function updatePrescription(id: string, patch: Partial<Prescription>): Promise<Prescription | null> {
-  const updated = await api<any>(`/prescriptions/${id}`, {
-    method: 'PATCH', body: JSON.stringify(rxToApi(patch)),
-  });
-  const row = rxFromApi(updated);
-  rxState = rxState.map((p) => (p.id === id ? row : p));
-  emitRx();
-  return row;
-}
-export async function removePrescription(id: string) {
-  await api(`/prescriptions/${id}`, { method: 'DELETE' });
-  rxState = rxState.filter((p) => p.id !== id);
-  emitRx();
-}
+// Retsept yozish funksiyalari olib tashlangan — /prescriptions endpointi yo'q (modul deprecated).
 
 /* ---------------- Lab tests (read-only here; writes happen in Laboratory page) ---------------- */
 export type LabTestRecord = {

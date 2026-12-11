@@ -113,7 +113,9 @@ router.delete("/services/:id", async (req, res) => {
 });
 
 // --- Assignments ---
-router.get("/assignments", async (_req, res) => {
+router.get("/assignments", async (req, res) => {
+  // Anonim foydalanuvchi uchun bo'sh ro'yxat — ulush foizlari faqat xodimlarga.
+  if (!(req as any).authUser) return res.json([]);
   const rows = await db.select().from(serviceAssignmentsTable);
   res.json(rows);
 });

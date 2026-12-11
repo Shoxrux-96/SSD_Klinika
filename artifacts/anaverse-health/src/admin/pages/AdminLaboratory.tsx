@@ -4,7 +4,8 @@ import {
   CheckCircle2, Clock, Droplet, Eye, FileText, FlaskConical, Microscope,
   Printer, Save, Scan, Search, Trash2, X, XCircle, Zap, FileImage,
 } from 'lucide-react';
-import { usePatients, useEmployees, useQueue } from '../store';
+import { usePatients, useEmployees, useQueue, useServices, useServiceCategories } from '../store';
+import { LabOrderModal } from './LabOrderModal';
 import { usePagination, TablePagination } from '../components/TablePagination';
 import { registerRefetcher } from '../realtime';
 import { useAuth } from '../../auth/AuthContext';
@@ -19,6 +20,106 @@ function ModalPortal({ children }: { children: ReactNode }) {
   return createPortal(children, document.body);
 }
 
+// Hujjatni A4 formatdagi PDF ga chop etish — hujjat alohida iframe ichida
+// qayta yasaladi, barcha input/select qiymatlari matnga aylantiriladi, so'ngra
+// kontent balandligi A4 dan oshsa teng ko'lamda `transform: scale()` orqali
+// bitta sahifaga sig'diriladi. Sahifaning qolgan uslublari print ga ta'sir
+// qilmaydi, chunki iframe alohida hujjat.
+function printLabDocumentA4(src: HTMLElement) {
+  const clone = src.cloneNode(true) as HTMLElement;
+
+  // Input va select'larni static span bilan almashtiramiz — ularning joriy
+  // qiymatlari print'da ko'rinsin. cloneNode input qiymatlarini ko'chirmaydi,
+  // shuning uchun manba DOM'dagi tartibga mos ravishda bir martada boradik.
+  const srcFields = src.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select');
+  const dstFields = clone.querySelectorAll<HTMLElement>('input, select');
+  dstFields.forEach((dst, i) => {
+    const s = srcFields[i];
+    if (!s || !dst.parentElement) return;
+    const value = (s as HTMLInputElement | HTMLSelectElement).value || '';
+    const span = document.createElement('span');
+    span.className = dst.className || '';
+    const w = dst.style?.width;
+    if (w) span.style.width = w;
+    span.textContent = value;
+    dst.parentElement.replaceChild(span, dst);
+  });
+
+  // Asosiy hujjatning CSS uslublarini iframe ichiga ko'chiramiz (lab-doc-*).
+  const styleTags: string[] = [];
+  for (const s of Array.from(document.styleSheets)) {
+    try {
+      const rules = Array.from(s.cssRules).map((r) => r.cssText).join('\n');
+      if (rules) styleTags.push(`<style>${rules}</style>`);
+    } catch {
+      const node = (s as CSSStyleSheet).ownerNode as HTMLElement | null;
+      if (node && node.textContent) styleTags.push(`<style>${node.textContent}</style>`);
+    }
+  }
+
+  const html = `<!doctype html><html><head><meta charset="utf-8"/>
+    ${styleTags.join('\n')}
+    <style>
+      @page { size: A4 portrait; margin: 0; }
+      html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; }
+      body { width: 210mm; }
+      .lab-doc {
+        margin: 0 !important;
+        box-shadow: none !important;
+        max-height: none !important;
+        min-height: 0 !important;
+        height: auto !important;
+        width: 210mm !important;
+        padding: 8mm 10mm !important;
+        transform-origin: top left;
+        page-break-inside: avoid !important;
+        break-inside: avoid !important;
+      }
+      .lab-doc-input, .lab-doc-static, .lab-doc-cell-static {
+        border-bottom-color: #334155 !important;
+        background: transparent !important;
+      }
+    </style>
+  </head><body>${clone.outerHTML}</body></html>`;
+
+  const frame = document.createElement('iframe');
+  frame.setAttribute('aria-hidden', 'true');
+  frame.style.cssText =
+    'position:fixed;left:-10000px;top:0;width:210mm;height:420mm;border:0;visibility:hidden;';
+  document.body.appendChild(frame);
+
+  const trigger = () => {
+    const d = frame.contentDocument;
+    const w = frame.contentWindow;
+    if (!d || !w) return;
+    const docEl = d.querySelector('.lab-doc') as HTMLElement | null;
+    if (docEl) {
+      // Tabiiy balandlikni o'lchaymiz va A4 ga sig'ish uchun scale hisoblaymiz.
+      // 96dpi da 297mm = 1122.52px.
+      const A4 = 297 * (96 / 25.4);
+      const natural = docEl.scrollHeight;
+      if (natural > A4) {
+        const scale = Math.max(0.5, A4 / natural);
+        docEl.style.transform = `scale(${scale})`;
+      }
+    }
+    w.focus();
+    w.print();
+    setTimeout(() => frame.remove(), 1500);
+  };
+
+  // onload ba'zan srcdoc'dan oldin o'tib ketadi — ikki bosqichda tekshiramiz.
+  let fired = false;
+  const once = () => { if (fired) return; fired = true; trigger(); };
+  frame.onload = once;
+  frame.srcdoc = html;
+  // Zaxira: iframe hujjati tayyor bo'lgach ham chaqirtirib qo'yamiz.
+  setTimeout(() => {
+    if (frame.contentDocument?.readyState === 'complete') once();
+  }, 300);
+}
+
+
 type LabStatus = 'boshlash' | 'kutilmoqda' | 'jarayonda' | 'tayyor' | 'bekor';
 
 type LabTest = {
@@ -31,6 +132,7 @@ type LabTest = {
   doctorId?: string;
   doctorName?: string;
   templateId: string;
+  serviceId?: string;       // xizmat katalogidagi laboratoriya xizmati (narx shu yerdan)
   testType: string;
   priority: 'oddiy' | 'shoshilinch';
   status: LabStatus;
@@ -361,12 +463,13 @@ function labToRowBody(t: Partial<LabTest> & { id?: string }) {
   const {
     id, patientName, testType, status, docDate, labDoctor,
     patientId, patientJshshir, queueId, doctorId, doctorName, templateId, priority, docNumber,
-    patientBirth, patientAddress, sampleDate, laborant, results, resultNote, readyAt, price, paymentStatus,
+    patientBirth, patientAddress, sampleDate, laborant, results, resultNote, readyAt, price, paymentStatus, serviceId,
   } = t;
   // UUID bo'lsa UUID, aks holda ism — eski yozuvlar uchun fallback
   const dbPatientId = patientId ?? patientName;
   return {
     ...(id ? { id } : {}),
+    ...(serviceId ? { serviceId } : {}),
     ...(dbPatientId !== undefined ? { patientId: dbPatientId } : {}),
     ...(patientJshshir !== undefined ? { patientJshshir } : {}),
     ...(testType !== undefined ? { testName: testType } : {}),
@@ -485,6 +588,20 @@ export function AdminLaboratory() {
 
   const tests = useTests();
   const queue = useQueue();
+
+  // Shifokor/stomatolog — faqat o'zi yo'naltirgan (labDoctor = me) tahlillarni ko'radi.
+  // Admin, laborant, kassir, registrator, hamshira — barcha yozuvlarni ko'radi.
+  const myTests = useMemo(() => {
+    const r = role;
+    if (r !== 'shifokor' && r !== 'stomatolog') return tests;
+    const myId = auth.user?.id;
+    const myName = auth.user?.fullName;
+    return tests.filter((t) => {
+      const ref = t.labDoctor;
+      return !!ref && (ref === myId || ref === myName);
+    });
+  }, [tests, role, auth.user]);
+
   const patients = usePatients().filter((p) => !p.archived);
   const allEmployees = useEmployees().filter((e) => !e.archived);
   const employees = allEmployees.filter((e) => e.category === 'medical');
@@ -515,13 +632,14 @@ export function AdminLaboratory() {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<LabStatus | 'all'>('all');
   const [picker, setPicker] = useState<null | { patientId?: string; patientName?: string; queueId?: string }>(null);
+  const [orderOpen, setOrderOpen] = useState(false);
   const [previewTpl, setPreviewTpl] = useState<LabTemplate | null>(null);
   const [editing, setEditing] = useState<LabTest | null>(null);
   const [viewing, setViewing] = useState<LabTest | null>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return tests.filter((t) => {
+    return myTests.filter((t) => {
       if (filter !== 'all' && t.status !== filter) return false;
       if (!q) return true;
       return (
@@ -531,16 +649,16 @@ export function AdminLaboratory() {
         (t.patientJshshir ?? '').toLowerCase().includes(q)
       );
     });
-  }, [tests, query, filter]);
+  }, [myTests, query, filter]);
 
   const pg = usePagination(filtered, [query, filter, filtered.length]);
 
   const stats = useMemo(() => ({
-    pending: tests.filter((t) => t.status === 'kutilmoqda').length + pendingFromQueue.length,
-    progress: tests.filter((t) => t.status === 'jarayonda').length,
-    ready: tests.filter((t) => t.status === 'tayyor').length,
-    total: tests.length + pendingFromQueue.length,
-  }), [tests, pendingFromQueue]);
+    pending: myTests.filter((t) => t.status === 'kutilmoqda').length + pendingFromQueue.length,
+    progress: myTests.filter((t) => t.status === 'jarayonda').length,
+    ready: myTests.filter((t) => t.status === 'tayyor').length,
+    total: myTests.length + pendingFromQueue.length,
+  }), [myTests, pendingFromQueue]);
 
   return (
     <div className="admin-page">
@@ -682,7 +800,11 @@ export function AdminLaboratory() {
                   <td><span className={`admin-chip ${statusChip[t.status]}`}>{statusLabel[t.status]}</span></td>
                   <td>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      {canEdit && !readOnly && (
+                      {/* To'lov qilinmagan narxli tahlil — kassa to'lamaguncha boshlanmaydi */}
+                      {canEdit && !readOnly && t.price > 0 && t.paymentStatus !== 'paid' && t.status === 'kutilmoqda' && (
+                        <span className="admin-chip chip-wait">To'lov kutilmoqda</span>
+                      )}
+                      {canEdit && !readOnly && !(t.price > 0 && t.paymentStatus !== 'paid' && t.status === 'kutilmoqda') && (
                         <button
                           className="admin-btn admin-btn-primary"
                           style={{ padding: '4px 8px', fontSize: 12 }}
@@ -729,7 +851,8 @@ export function AdminLaboratory() {
         </div>
       </section>
 
-      {picker && (
+      {orderOpen && <LabOrderModal onClose={() => setOrderOpen(false)} />}
+            {picker && (
         <DocPickerModal
           initialPatientId={picker.patientId}
           initialPatientName={picker.patientName}
@@ -920,6 +1043,17 @@ function DocInlineEditor({
   const [doctorId, setDoctorId] = useState('');
   const [priority, setPriority] = useState<'oddiy' | 'shoshilinch'>('oddiy');
 
+  // Laboratoriya xizmati (narx shu xizmatdan). Shablon nomi bilan mos xizmat avtomatik tanlanadi.
+  const catalogServices = useServices();
+  const catalogCats = useServiceCategories();
+  const labServices = useMemo(() => {
+    const ids = new Set(catalogCats.filter((c) => /lab/i.test(c.name ?? '')).map((c) => c.id));
+    return catalogServices.filter((s) => !s.archived && ids.has(s.categoryId ?? ''));
+  }, [catalogServices, catalogCats]);
+  const [serviceId, setServiceId] = useState<string>(() =>
+    labServices.find((s) => s.name.trim().toLowerCase() === tpl.title.trim().toLowerCase())?.id ?? '');
+  const pickedService = labServices.find((s) => s.id === serviceId);
+
   const [docNumber, setDocNumber] = useState('');
   const [docDate, setDocDate] = useState(todayStr());
   const [patientName, setPatientName] = useState(initialPatientName ?? '');
@@ -948,7 +1082,9 @@ function DocInlineEditor({
   };
 
   const chosenName = patientName.trim() || selectedPatient?.fullName || '';
-  const canSave = chosenName.length > 0;
+  // Xizmat katalogda bo'lsa — tanlash majburiy (aks holda tahlil to'lovsiz o'tib ketadi).
+  const serviceOk = labServices.length === 0 || !!serviceId;
+  const canSave = chosenName.length > 0 && serviceOk;
 
   const buildPayload = (): NewTestPayload => {
     const doc = employees.find((e) => e.id === doctorId);
@@ -967,7 +1103,8 @@ function DocInlineEditor({
       docNumber, docDate, patientBirth, patientAddress, sampleDate,
       labDoctor, laborant,
       results: values,
-      price: 0, // Default price, can be updated later
+      serviceId: serviceId || undefined,
+      price: 0, // server katalogdan hisoblaydi (klient narxi e'tiborga olinmaydi)
       paymentStatus: "unpaid",
     };
   };
@@ -976,11 +1113,8 @@ function DocInlineEditor({
   const saveDraft = () => { if (canSave) onDraft(buildPayload()); };
 
   const print = () => {
-    document.body.classList.add('is-printing');
-    setTimeout(() => {
-      window.print();
-      document.body.classList.remove('is-printing');
-    }, 50);
+    const el = document.querySelector('.lab-doc-modal .lab-doc') as HTMLElement | null;
+    if (el) printLabDocumentA4(el);
   };
 
   const Icon = tpl.icon;
@@ -1086,6 +1220,22 @@ function DocInlineEditor({
                 </button>
               </div>
             </section>
+
+            <section className="lab-section">
+              <div className="lab-section-head">
+                <div className="lab-section-dot" style={{ background: '#0ea5a3' }}><FlaskConical size={14} /></div>
+                <div><strong>Xizmat va to'lov</strong><small>Narx xizmat katalogidan olinadi</small></div>
+              </div>
+              <label className="tw-label" style={{ display: 'block' }}>
+                <span>Laboratoriya xizmati</span>
+                <select value={serviceId} onChange={(e) => setServiceId(e.target.value)}>
+                  <option value="">— tanlang —</option>
+                  {labServices.map((s) => <option key={s.id} value={s.id}>{s.name} — {new Intl.NumberFormat('uz-UZ').format(s.price)} so'm</option>)}
+                </select>
+              </label>
+              {labServices.length === 0 && <small style={{ color: '#b45309' }}>Laboratoriya xizmatlari katalogda yo'q — avval Xizmatlar bo'limida qo'shing.</small>}
+              {pickedService && <small style={{ color: '#475569' }}>Summa: <strong>{new Intl.NumberFormat('uz-UZ').format(pickedService.price)} so'm</strong> — bemor davolashida bo'lsa, qayta hisoblanmaydi.</small>}
+            </section>
           </div>
 
           <LabDocument
@@ -1190,11 +1340,8 @@ function DocEditorModal({
   };
 
   const print = () => {
-    document.body.classList.add('is-printing');
-    setTimeout(() => {
-      window.print();
-      document.body.classList.remove('is-printing');
-    }, 50);
+    const el = document.querySelector('.lab-doc-modal .lab-doc') as HTMLElement | null;
+    if (el) printLabDocumentA4(el);
   };
 
   return (
@@ -1247,11 +1394,8 @@ function DocViewerModal({
 }: { test: LabTest; onClose: () => void; onEdit: () => void; readOnly?: boolean }) {
   const tpl = findTpl(test.templateId);
   const print = () => {
-    document.body.classList.add('is-printing');
-    setTimeout(() => {
-      window.print();
-      document.body.classList.remove('is-printing');
-    }, 50);
+    const el = document.querySelector('.lab-doc-modal .lab-doc') as HTMLElement | null;
+    if (el) printLabDocumentA4(el);
   };
 
   return (

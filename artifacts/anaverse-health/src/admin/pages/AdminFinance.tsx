@@ -11,6 +11,8 @@ import { useTechProducts } from '../techStore';
 import { usePayroll } from './AdminPayroll';
 import { salaryInRange } from '../attendanceStore';
 import { usePagination, TablePagination } from '../components/TablePagination';
+import { useStatsDeps, computeStaffStats, type StaffStat } from '../analytics';
+import { paymentYmd } from '../paymentsStore';
 
 type Txn = {
   id: string;
@@ -124,116 +126,117 @@ export function AdminFinance() {
   const shareFor = useMemo(() => makeShareLookup(employees, services, assignments), [employees, services, assignments]);
   const techByName = useMemo(() => new Map(techProducts.map((p) => [p.name, p])), [techProducts]);
 
-  // --- Operatsion hisob (hisoblanadi, boshqa sahifalardagi ma'lumotlardan)
+  // --- Operatsion hisob — YAGONA MANBA (admin/analytics.ts + earnings.ts)
+  // Kirim: kassaga REAL tushgan to'lovlar (/transactions income). Shunga ko'ra
+  // xizmat, laboratoriya, statsionar va texnik buyurtma to'lovlari bir marta
+  // hisoblanadi (bemor to'lovi = xizmat + texnik qism, treatmentGrandTotal).
+  // Chiqim: xodim ulushlari + davomatga bog'langan netto maosh + texnik tannarx.
+  const statsDeps = useStatsDeps();
+  const staffStats = useMemo(
+    () => computeStaffStats(statsDeps, range.fromDate, range.toDate),
+    [statsDeps, range.fromDate, range.toDate],
+  );
 
   const ops = useMemo(() => {
     const inDateRange = (dateStr: string) => dateStr >= range.fromDate && dateStr <= range.toDate;
 
-    // 1) Xizmatlar daromadi — YAKUNLANGAN DAVOLASHLARDAN (billable birlik = davolash).
-    // Qabul ("ko'rik") alohida daromad/ulush bermaydi: bemorга faqat davolash hisoblanadi
-    // (kassa/qarz) — korxona daromadi va shifokor ulushi ham shundan (barcha sahifa izchil).
+    // 1) KIRIM — kassa to'lovlari (xizmat nomi bo'yicha guruhlanadi)
     let servicesRevenue = 0;
     let servicesCount = 0;
-    let doctorShareExpense = 0;
     const perService: Record<string, { count: number; revenue: number; share: number }> = {};
-    for (const t of treatments) {
-      if (t.status !== 'yakunlandi') continue;
-      if (!inDateRange(t.date)) continue;
-      const svcName = t.service ?? t.services?.[0] ?? '';
-      const price = Number(t.amount) || 0;
-      if (price <= 0) continue;
-      servicesRevenue += price;
+    // Xizmat turlari (kategoriya) kesimidagi aylanma: kassa to'lovidagi xizmat nomini
+    // services.categoryId -> catNameById orqali kategoriya nomiga xaritalanadi.
+    const perCategory: Record<string, { count: number; revenue: number; share: number; services: Set<string> }> = {};
+    for (const pay of statsDeps.payments) {
+      const d = paymentYmd(pay.date);
+      if (!d || !inDateRange(d)) continue;
+      const paid = Number(pay.total) || 0;
+      if (paid <= 0) continue;
+      servicesRevenue += paid;
       servicesCount += 1;
-      const sh = price * (shareFor(t.doctor, svcName) / 100);
-      doctorShareExpense += sh;
-      const row = perService[svcName] ?? { count: 0, revenue: 0, share: 0 };
-      row.count += 1; row.revenue += price; row.share += sh;
-      perService[svcName] = row;
+      const name = (pay.serviceName || '').trim() || 'Boshqa xizmat';
+      const pct = pay.doctorName ? shareFor(pay.doctorName, name) : 0;
+      const row = perService[name] ?? { count: 0, revenue: 0, share: 0 };
+      row.count += 1; row.revenue += paid; row.share += (paid * pct) / 100;
+      perService[name] = row;
+      // Kategoriya aggregasiyasi.
+      const svc = statsDeps.serviceByName.get(name);
+      const catName = (svc && statsDeps.catNameById.get(svc.categoryId)) || 'Boshqa';
+      const crow = perCategory[catName] ?? { count: 0, revenue: 0, share: 0, services: new Set<string>() };
+      crow.count += 1; crow.revenue += paid; crow.share += (paid * pct) / 100;
+      crow.services.add(name);
+      perCategory[catName] = crow;
     }
 
-    // 2) Texnik buyurtmalar — davolashdan tavsiya etilgan mahsulotlar
-    let techSales = 0;       // daromad (sotish narxi × soni)
-    let techCogs = 0;        // tannarx (xarajat)
-    let techQty = 0;
+    // 2) Texnik buyurtmalar — hajm va tannarx.
+    // DIQQAT: sotuv summasi bemor to'loviga kiradi, shuning uchun kirimga QAYTA
+    // qo'shilmaydi; chiqim tomonda faqat tannarx (COGS) hisoblanadi.
+    let techSales = 0, techCogs = 0, techQty = 0;
     const perProduct: Record<string, { qty: number; sale: number; cost: number }> = {};
     for (const t of treatments) {
       if (!inDateRange(t.date)) continue;
-      const items = t.techOrderItems ?? [];
-      for (const it of items) {
-        const p = techByName.get(it.name);
-        if (!p) continue;
-        const sale = (it.qty || 0) * p.salePrice;
-        const cost = (it.qty || 0) * p.costPrice;
-        techSales += sale;
-        techCogs += cost;
-        techQty += it.qty || 0;
+      if (!t.techOrderEnabled) continue;
+      for (const it of (t.techOrderItems ?? [])) {
+        const prod = techByName.get(it.name);
+        if (!prod) continue;
+        const qty = Number(it.qty) || 0;
+        const sale = qty * prod.salePrice;
+        const cost = qty * prod.costPrice;
+        techSales += sale; techCogs += cost; techQty += qty;
         const row = perProduct[it.name] ?? { qty: 0, sale: 0, cost: 0 };
-        row.qty += it.qty || 0; row.sale += sale; row.cost += cost;
+        row.qty += qty; row.sale += sale; row.cost += cost;
         perProduct[it.name] = row;
       }
     }
 
-    // 3) Oylik maosh — tibbiy xodimlar (bazaviy), xizmat xodimlari (davomat asosida)
-    let medBase = 0;
-    let svcGross = 0;
-    let svcTax = 0;
-    let svcNet = 0;
-    const perEmployee: Record<string, { name: string; position: string; kind: string; gross: number; net: number; tax: number; worked?: number }> = {};
+    // 3) Xodim ulushlari va maoshlari — analytics (barcha sahifalarda bir xil)
+    let shareTreat = 0, shareStat = 0, shareLabWork = 0, shareLabBonus = 0, shareNurse = 0, shareTech = 0;
+    let salGross = 0, salTax = 0, salNet = 0;
+    const perEmployee: Record<string, {
+      name: string; position: string; kind: string;
+      gross: number; net: number; tax: number; share: number; total: number; works: number;
+    }> = {};
+    for (const st of staffStats) {
+      shareTreat += st.parts.treat;
+      shareStat += st.parts.stationary;
+      shareLabWork += st.parts.labWork;
+      shareLabBonus += st.parts.labBonus;
+      shareNurse += st.parts.nurse;
+      shareTech += st.parts.tech;
+      salNet += st.salary;
+      perEmployee[st.id] = {
+        name: st.name, position: st.position, kind: st.roleLabel,
+        gross: 0, net: st.salary, tax: 0, share: st.share,
+        total: st.salary + st.share, works: st.workCount,
+      };
+    }
+    // Brutto/soliq — maosh yozuvidan (netto analytics'dan, izchil)
     for (const e of employees) {
-      const entry = payroll[e.id];
-      const base = entry?.baseSalary ?? 0;
-      if (e.category === 'medical') {
-        const gross = base * range.months;
-        const tax = gross * 0.12;
-        const net = gross - tax;
-        medBase += net;
-        perEmployee[e.id] = {
-          name: e.fullName, position: e.position,
-          kind: 'Shifokor', gross, net, tax,
-        };
-      } else {
-        const s = salaryInRange(e.id, base, range.fromDate, range.toDate);
-        svcGross += s.gross ?? 0;
-        svcTax += s.tax ?? 0;
-        svcNet += s.net ?? 0;
-        perEmployee[e.id] = {
-          name: e.fullName, position: e.position,
-          kind: 'Xizmat', gross: s.gross ?? 0, net: s.net ?? 0, tax: s.tax ?? 0,
-          worked: s.worked ?? 0,
-        };
-      }
+      const base = payroll[e.id]?.baseSalary ?? 0;
+      const sal = salaryInRange(e.id, base, range.fromDate, range.toDate);
+      salGross += sal.gross ?? 0;
+      salTax += sal.tax ?? 0;
+      const row = perEmployee[e.id];
+      if (row) { row.gross = sal.gross ?? 0; row.tax = sal.tax ?? 0; }
     }
 
-    // 4) Statsionar (yotib davolanish)
-    const statAgg = stationaryTotals(stationary, range.fromDate, range.toDate);
-    const statRevenue = statAgg.revenue;        // korxona daromadi
-    const statDoctorExpense = statAgg.doctorPayout; // shifokorlarga to'lov (ulush, to'liq)
+    const doctorShareExpense = shareTreat + shareStat + shareLabWork + shareLabBonus + shareNurse + shareTech;
+    const totalIncome = servicesRevenue;
+    const totalOpExpense = doctorShareExpense + salNet + techCogs;
 
-    // 5) Laboratoriyaga yo'naltirish bonusi — har shifokorning o'z stavkasi bo'yicha
-    let labBonusExpense = 0;
-    for (const l of labTests) {
-      const ref = l.labDoctor;
-      if (!ref) continue;
-      const d = labTestDate(l);
-      if (!d || !inDateRange(d)) continue;
-      const emp = employees.find((e) => e.id === ref || e.fullName === ref);
-      const per = emp ? (payroll[emp.id]?.labBonus ?? 0) : 0;
-      labBonusExpense += per;
-    }
-
-    const totalIncome = servicesRevenue + techSales + statRevenue;
-    const totalOpExpense = doctorShareExpense + techCogs + medBase + svcNet + statDoctorExpense + labBonusExpense;
     return {
       servicesRevenue, servicesCount,
       doctorShareExpense,
+      shareTreat, shareStat, shareLabWork, shareLabBonus, shareNurse, shareTech,
       techSales, techCogs, techQty,
-      statRevenue, statDoctorExpense, labBonusExpense,
-      medBase, svcGross, svcTax, svcNet,
+      statRevenue: 0, statDoctorExpense: shareStat, labBonusExpense: shareLabBonus,
+      medBase: 0, svcGross: salGross, svcTax: salTax, svcNet: salNet,
+      salGross, salTax, salNet,
       totalIncome, totalOpExpense,
       opNet: totalIncome - totalOpExpense,
-      perService, perProduct, perEmployee,
+      perService, perProduct, perEmployee, perCategory,
     };
-  }, [appointments, serviceByName, shareFor, treatments, techByName, employees, payroll, range, stationary, labTests]);
+  }, [statsDeps, staffStats, shareFor, treatments, techByName, employees, payroll, range]);
 
   // --- Qo'lda yozilgan tranzaksiyalar (modal + kassa)
 
@@ -277,121 +280,70 @@ export function AdminFinance() {
   };
   const ledger: Row[] = useMemo(() => {
     const rows: Row[] = [];
-    const inDate = (s: string) => s >= range.fromDate && s <= range.toDate;
+    const inDate = (x: string) => x >= range.fromDate && x <= range.toDate;
 
-    // 1) Har bir yakunlangan davolash — xizmat daromadi + shifokor ulushi (alohida qatorlar)
-    for (const t of treatments) {
-      if (t.status !== 'yakunlandi' || !inDate(t.date)) continue;
-      const svcName = t.service ?? t.services?.[0] ?? '';
-      const price = Number(t.amount) || 0;
-      if (price <= 0) continue;
+    // 1) KIRIM — har bir kassa to'lovi (real tushgan pul)
+    for (const pay of statsDeps.payments) {
+      const d = paymentYmd(pay.date);
+      if (!d || !inDate(d)) continue;
+      const paid = Number(pay.total) || 0;
+      if (paid <= 0) continue;
       rows.push({
-        date: t.date, kind: 'income', source: 'Davolash',
-        label: svcName || 'Davolash',
-        sub: `${t.patient || '—'}${t.doctor ? ' • ' + t.doctor : ''}`,
-        amount: price,
+        date: d, kind: 'income', source: 'Kassa',
+        label: pay.serviceName || 'Xizmat',
+        sub: `${pay.patientName || '—'}${pay.doctorName ? ' • ' + pay.doctorName : ''} • ${pay.method}`,
+        amount: paid,
       });
-      const sh = price * (shareFor(t.doctor, svcName) / 100);
-      if (sh > 0) {
-        rows.push({
-          date: t.date, kind: 'expense', source: 'Ulush',
-          label: `Shifokor ulushi — ${t.doctor || '—'}`,
-          sub: `${svcName} • ${shareFor(t.doctor, svcName)}% × ${fmt(price)}`,
-          amount: sh,
-        });
-      }
     }
 
-    // 2) Har bir texnik buyurtma elementi — sotuv + tannarx
+    // 2) CHIQIM — xodim ulushi (har bir xodim uchun bitta jamlangan qator)
+    for (const st of staffStats) {
+      if (st.share <= 0) continue;
+      const parts: string[] = [];
+      if (st.parts.treat > 0) parts.push(`davolash ${fmt(st.parts.treat)}`);
+      if (st.parts.stationary > 0) parts.push(`statsionar ${fmt(st.parts.stationary)}`);
+      if (st.parts.labWork > 0) parts.push(`lab ishi ${fmt(st.parts.labWork)}`);
+      if (st.parts.labBonus > 0) parts.push(`lab bonus ${fmt(st.parts.labBonus)}`);
+      if (st.parts.nurse > 0) parts.push(`hamshira ${fmt(st.parts.nurse)}`);
+      if (st.parts.tech > 0) parts.push(`texnik ${fmt(st.parts.tech)}`);
+      rows.push({
+        date: range.toDate, kind: 'expense', source: 'Ulush',
+        label: `${st.name} — ish ulushi`,
+        sub: `${st.roleLabel} • ${st.workCount} ta xizmat • ${parts.join(', ')}`,
+        amount: st.share,
+      });
+    }
+
+    // 3) CHIQIM — netto maosh (davomat asosida)
+    for (const st of staffStats) {
+      if (st.salary <= 0) continue;
+      const row = ops.perEmployee[st.id];
+      rows.push({
+        date: range.toDate, kind: 'expense', source: 'Maosh',
+        label: `${st.name} — netto maosh`,
+        sub: `${st.position} • brutto ${fmt(row?.gross ?? 0)} − soliq ${fmt(row?.tax ?? 0)}`,
+        amount: st.salary,
+      });
+    }
+
+    // 4) CHIQIM — texnik mahsulot tannarxi (sotuv summasi bemor to'lovida)
     for (const t of treatments) {
-      if (!inDate(t.date)) continue;
+      if (!inDate(t.date) || !t.techOrderEnabled) continue;
       for (const it of (t.techOrderItems ?? [])) {
         const prod = techByName.get(it.name);
         if (!prod) continue;
-        const sale = (it.qty || 0) * prod.salePrice;
-        const cost = (it.qty || 0) * prod.costPrice;
-        if (sale > 0) rows.push({
-          date: t.date, kind: 'income', source: 'Texnik buyurtma',
-          label: `${it.name} (sotuv)`,
-          sub: `${t.patient} • ${it.qty} dona × ${fmt(prod.salePrice)}${t.doctor ? ' • ' + t.doctor : ''}`,
-          amount: sale,
-        });
+        const qty = Number(it.qty) || 0;
+        const cost = qty * prod.costPrice;
         if (cost > 0) rows.push({
-          date: t.date, kind: 'expense', source: 'Texnik buyurtma',
+          date: t.date, kind: 'expense', source: 'Texnik tannarx',
           label: `${it.name} (tannarx)`,
-          sub: `${t.patient} • ${it.qty} dona × ${fmt(prod.costPrice)}`,
+          sub: `${t.patient} • ${qty} dona × ${fmt(prod.costPrice)}`,
           amount: cost,
         });
       }
     }
 
-    // 2b) Statsionar — daromad + shifokorlar ulushi
-    for (const st of stationary) {
-      const d = statEffectiveDate(st);
-      if (!inDate(d)) continue;
-      const c = computeStationary(st);
-      if (c.total > 0) rows.push({
-        date: d, kind: 'income', source: 'Statsionar',
-        label: `Statsionar — ${st.patientName}`,
-        sub: `${st.days} kun × ${fmt(st.dailyPrice)}${st.doctorName ? ' • ' + st.doctorName : ''}`,
-        amount: c.total,
-      });
-      if (c.doctorNet > 0) rows.push({
-        date: d, kind: 'expense', source: 'Statsionar',
-        label: `Shifokor ulushi — ${st.doctorName || '—'}`,
-        sub: `${st.doctorSharePercent}% ulush${c.referrerPay > 0 ? ' (yo\'naltirganga ayirilgan)' : ''}`,
-        amount: c.doctorNet,
-      });
-      if (c.referrerPay > 0) rows.push({
-        date: d, kind: 'expense', source: 'Statsionar',
-        label: `Yo'naltirgan shifokor — ${st.referrerName || '—'}`,
-        sub: `${st.patientName}`,
-        amount: c.referrerPay,
-      });
-    }
-
-    // 2c) Laboratoriyaga yo'naltirish bonuslari
-    for (const l of labTests) {
-      const ref = l.labDoctor;
-      if (!ref) continue;
-      const d = labTestDate(l);
-      if (!d || !inDate(d)) continue;
-      const emp = employees.find((e) => e.id === ref || e.fullName === ref);
-      const per = emp ? (payroll[emp.id]?.labBonus ?? 0) : 0;
-      if (per > 0) rows.push({
-        date: d, kind: 'expense', source: 'Lab bonus',
-        label: `Lab yo'naltirish — ${emp?.fullName || ref}`,
-        sub: `${l.patientName} • ${l.testType}`,
-        amount: per,
-      });
-    }
-
-    // 3) Har bir xodim maoshi — alohida qator
-    for (const e of employees) {
-      const entry = payroll[e.id];
-      const base = entry?.baseSalary ?? 0;
-      if (!base) continue;
-      if (e.category === 'medical') {
-        const gross = base * range.months;
-        const net = gross * 0.88;
-        if (net > 0) rows.push({
-          date: range.toDate, kind: 'expense', source: 'Maosh',
-          label: `${e.fullName} — bazaviy maosh (netto)`,
-          sub: `${e.position} • ${range.months === 12 ? '×12 oy' : range.months === 1 ? '1 oy' : 'kunlik proporsiya'} • brutto ${fmt(gross)} − soliq 12%`,
-          amount: net,
-        });
-      } else {
-        const s = salaryInRange(e.id, base, range.fromDate, range.toDate);
-        if ((s.net ?? 0) > 0) rows.push({
-          date: range.toDate, kind: 'expense', source: 'Maosh',
-          label: `${e.fullName} — netto maosh`,
-          sub: `${e.position} • ishga chiqqan ${s.worked} kun • soliq ${fmt(s.tax)}`,
-          amount: s.net,
-        });
-      }
-    }
-
-    // 4) Qo'lda kiritilgan tranzaksiyalar — har biri
+    // 5) Qo'lda kiritilgan tranzaksiyalar
     for (const t of manualTxns) {
       const d = parseDesc(t.description);
       rows.push({
@@ -408,7 +360,7 @@ export function AdminFinance() {
       if (a.date === b.date) return a.kind === b.kind ? 0 : a.kind === 'income' ? -1 : 1;
       return a.date < b.date ? 1 : -1;
     });
-  }, [appointments, serviceByName, shareFor, treatments, techByName, employees, payroll, manualTxns, range, stationary, labTests]);
+  }, [statsDeps, staffStats, ops, treatments, techByName, manualTxns, range]);
 
   const ledgerFiltered = useMemo(() => {
     if (filter === 'all') return ledger;
@@ -417,45 +369,32 @@ export function AdminFinance() {
 
   const ledgerPg = usePagination(ledgerFiltered, [filter, range.from, range.to, ledgerFiltered.length]);
 
-  // Snapshot hisobotlar (operatsion summalar bilan)
-  const periodSnapshot = (p: Period, anc: Date) => {
-    const r = periodRange(p, anc);
-    const inDate = (s: string) => s >= r.fromDate && s <= r.toDate;
+  // Snapshot hisobotlar — asosiy hisob bilan bir xil manbadan
+  const periodSnapshot = (pr: Period, anc: Date) => {
+    const r = periodRange(pr, anc);
+    const inDate = (x: string) => x >= r.fromDate && x <= r.toDate;
     let inc = 0, exp = 0;
-    for (const t of treatments) {
-      if (t.status !== 'yakunlandi' || !inDate(t.date)) continue;
-      const svcName = t.service ?? t.services?.[0] ?? '';
-      const price = Number(t.amount) || 0;
-      if (price <= 0) continue;
-      inc += price;
-      exp += price * (shareFor(t.doctor, svcName) / 100);
+    for (const pay of statsDeps.payments) {
+      const d = paymentYmd(pay.date);
+      if (d && inDate(d)) inc += Number(pay.total) || 0;
     }
+    for (const st of computeStaffStats(statsDeps, r.fromDate, r.toDate)) exp += st.share + st.salary;
     for (const t of treatments) {
-      if (!inDate(t.date)) continue;
+      if (!inDate(t.date) || !t.techOrderEnabled) continue;
       for (const it of (t.techOrderItems ?? [])) {
         const prod = techByName.get(it.name);
-        if (!prod) continue;
-        inc += (it.qty || 0) * prod.salePrice;
-        exp += (it.qty || 0) * prod.costPrice;
+        if (prod) exp += (Number(it.qty) || 0) * prod.costPrice;
       }
     }
-    for (const e of employees) {
-      const entry = payroll[e.id];
-      const base = entry?.baseSalary ?? 0;
-      if (!base) continue;
-      if (e.category === 'medical') { exp += base * r.months; }
-      else { const s = salaryInRange(e.id, base, r.fromDate, r.toDate); exp += s.net ?? 0; }
-    }
-    // manual from DB (bir xil qoida: income — faqat manual_income; expense — doctor_share'dan tashqari barchasi)
     const manual = txns.filter((t) => t.createdAt >= r.from && t.createdAt < r.to);
-    const mi = manual.filter((t) => t.type === 'income' && parseDesc(t.description).kind === 'manual_income').reduce((s, t) => s + t.amount, 0);
-    const me = manual.filter((t) => t.type === 'expense' && parseDesc(t.description).kind !== 'doctor_share').reduce((s, t) => s + t.amount, 0);
+    const mi = manual.filter((t) => t.type === 'income' && parseDesc(t.description).kind === 'manual_income').reduce((a, t) => a + t.amount, 0);
+    const me = manual.filter((t) => t.type === 'expense' && parseDesc(t.description).kind !== 'doctor_share').reduce((a, t) => a + t.amount, 0);
     return { income: inc + mi, expense: exp + me, net: inc + mi - exp - me };
   };
   const now = new Date();
-  const todaySnap = useMemo(() => periodSnapshot('daily', now), [appointments, serviceByName, shareFor, treatments, techByName, employees, payroll, txns]); // eslint-disable-line
-  const monthSnap = useMemo(() => periodSnapshot('monthly', now), [appointments, serviceByName, shareFor, treatments, techByName, employees, payroll, txns]); // eslint-disable-line
-  const yearSnap = useMemo(() => periodSnapshot('yearly', now), [appointments, serviceByName, shareFor, treatments, techByName, employees, payroll, txns]); // eslint-disable-line
+  const todaySnap = useMemo(() => periodSnapshot('daily', now), [statsDeps, treatments, techByName, txns]); // eslint-disable-line
+  const monthSnap = useMemo(() => periodSnapshot('monthly', now), [statsDeps, treatments, techByName, txns]); // eslint-disable-line
+  const yearSnap = useMemo(() => periodSnapshot('yearly', now), [statsDeps, treatments, techByName, txns]); // eslint-disable-line
 
   function openExpenseModal() {
     setModal({
@@ -512,15 +451,16 @@ export function AdminFinance() {
 
   const topProducts = Object.entries(ops.perProduct).sort((a, b) => b[1].sale - a[1].sale).slice(0, 10);
   const topServices = Object.entries(ops.perService).sort((a, b) => b[1].revenue - a[1].revenue).slice(0, 10);
-  const allEmployees = Object.values(ops.perEmployee).sort((a, b) => {
-    if (a.kind !== b.kind) return a.kind === 'Shifokor' ? -1 : 1;
-    return b.net - a.net;
-  });
+  const topCategories = Object.entries(ops.perCategory).sort((a, b) => b[1].revenue - a[1].revenue);
+  const allEmployees = Object.values(ops.perEmployee)
+    .filter((e) => e.total > 0 || e.works > 0)
+    .sort((a, b) => b.total - a.total);
 
   // A4 PDF chop etish — barcha moliyaviy ko'rsatkichlar jadval shaklida
   function printPdf() {
     const now = new Date();
     const printedAt = `${ymd(now)} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    const periodWord = period === 'daily' ? 'kunlik' : period === 'yearly' ? 'yillik' : 'oylik';
     const esc = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const expensesByCat = CATEGORIES.map((c) => {
       const sum = inRangeTxns
@@ -532,7 +472,7 @@ export function AdminFinance() {
     const html = `<!doctype html><html lang="uz"><head><meta charset="utf-8"/>
 <title>SSD Klinika — Moliya hisobot (${esc(range.label)})</title>
 <style>
-  @page { size: A4; margin: 14mm 12mm; }
+  @page { size: A4; margin: 14mm 12mm 20mm; }
   * { box-sizing: border-box; }
   body { font-family: 'DM Sans', Arial, sans-serif; color: #0f172a; font-size: 10.5pt; line-height: 1.35; margin: 0; }
   h1 { font-size: 18pt; margin: 0 0 4pt; letter-spacing: -0.3pt; }
@@ -540,10 +480,10 @@ export function AdminFinance() {
   .head { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2.5pt solid #0f172a; padding-bottom: 8pt; margin-bottom: 10pt; }
   .head .meta { font-size: 9pt; color: #475569; text-align: right; }
   .head .meta strong { display: block; color: #0f172a; font-size: 11pt; margin-bottom: 2pt; }
-  .kpi { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8pt; margin-bottom: 10pt; }
-  .kpi > div { border: 1pt solid #cbd5e1; border-radius: 4pt; padding: 8pt; }
+  .kpi { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8pt; margin-bottom: 10pt; }
+  .kpi > div { border: 1pt solid #cbd5e1; border-radius: 4pt; padding: 8pt; min-width: 0; overflow: hidden; }
   .kpi small { display: block; font-size: 8.5pt; color: #64748b; text-transform: uppercase; letter-spacing: 0.3pt; font-weight: 600; margin-bottom: 3pt; }
-  .kpi strong { font-size: 14pt; font-variant-numeric: tabular-nums; }
+  .kpi strong { font-size: 12.5pt; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .kpi .ok { color: #047857; }
   .kpi .bad { color: #b91c1c; }
   table { width: 100%; border-collapse: collapse; margin-top: 4pt; font-size: 9.5pt; }
@@ -552,16 +492,19 @@ export function AdminFinance() {
   tr:nth-child(even) td { background: #fafbfc; }
   td.r, th.r { text-align: right; }
   tfoot td { font-weight: 700; background: #e2e8f0; border-top: 1pt solid #0f172a; }
-  .footer { position: fixed; bottom: 6mm; left: 0; right: 0; font-size: 8pt; color: #94a3b8; text-align: center; }
+  .footer { margin-top: 10pt; padding-top: 5pt; border-top: 0.5pt solid #cbd5e1; font-size: 8pt; color: #94a3b8; text-align: center; page-break-inside: avoid; }
   .page-break { page-break-before: always; }
+  .sign-row { display: flex; justify-content: space-between; margin-top: 18pt; page-break-inside: avoid; }
+  .sign-row div { width: 62mm; border-top: 0.8pt solid #0f172a; padding-top: 4pt; text-align: center; font-size: 9.5pt; }
+  h2 { page-break-after: avoid; break-after: avoid; }
   .muted { color: #64748b; }
   .chip-in { color: #047857; font-weight: 700; }
   .chip-out { color: #b91c1c; font-weight: 700; }
 </style></head><body>
   <div class="head">
     <div>
-      <h1>SSD Klinika — Moliyaviy hisobot</h1>
-      <div class="muted">Sirius Stoma Dent Diagnostika markazi · ssdclinic.uz</div>
+      <h1>Korxona ${esc(periodWord)} hisoboti</h1>
+      <div class="muted">SSD Klinika · Sirius Stoma Dent Diagnostika markazi · ssdclinic.uz</div>
     </div>
     <div class="meta">
       <strong>${esc(range.label)}</strong>
@@ -575,26 +518,70 @@ export function AdminFinance() {
     <div><small>Jami chiqim</small><strong class="bad">${fmt(total.expense)} so'm</strong></div>
     <div><small>Sof foyda</small><strong class="${total.net >= 0 ? 'ok' : 'bad'}">${fmt(total.net)} so'm</strong></div>
   </div>
+  <div class="kpi">
+    <div><small>Rentabellik</small><strong>${total.income > 0 ? ((total.net / total.income) * 100).toFixed(1) : '0.0'}%</strong></div>
+    <div><small>To'lovlar soni</small><strong>${ops.servicesCount} ta</strong></div>
+    <div><small>O'rtacha chek</small><strong>${ops.servicesCount > 0 ? fmt(ops.servicesRevenue / ops.servicesCount) : 0} so'm</strong></div>
+  </div>
 
-  <h2>1. Operatsion ko'rsatkichlar</h2>
+  <h2>1. Korxona kirim-chiqimi (umumiy xulosa)</h2>
   <table>
-    <thead><tr><th>Ko'rsatkich</th><th class="r">Qiymat</th></tr></thead>
+    <thead><tr><th style="width:56%">Moddalar</th><th class="r">Summa</th><th class="r">Ulushi</th></tr></thead>
     <tbody>
-      <tr><td>Xizmat daromadi (qabullardan)</td><td class="r chip-in">${fmt(ops.servicesRevenue)} so'm</td></tr>
-      <tr><td>Texnik mahsulot sotuvi</td><td class="r chip-in">${fmt(ops.techSales)} so'm</td></tr>
-      <tr><td>Shifokor ulushi (chiqim)</td><td class="r chip-out">${fmt(ops.doctorShareExpense)} so'm</td></tr>
-      <tr><td>Mahsulot tannarxi (COGS)</td><td class="r chip-out">${fmt(ops.techCogs)} so'm</td></tr>
-      <tr><td>Hodimlar oyligi (netto)</td><td class="r chip-out">${fmt(ops.medBase + ops.svcNet)} so'm</td></tr>
-      <tr><td>Qo'lda kiritilgan kirim</td><td class="r chip-in">${fmt(manualIncome)} so'm</td></tr>
-      <tr><td>Qo'lda kiritilgan chiqim</td><td class="r chip-out">${fmt(manualExpense)} so'm</td></tr>
+      <tr><td colspan="3" style="background:#ecfdf5;font-weight:700">KIRIM</td></tr>
+      <tr><td>Kassa tushumi — xizmatlar, laboratoriya, statsionar, texnik (${ops.servicesCount} ta to'lov)</td>
+          <td class="r chip-in">${fmt(ops.servicesRevenue)} so'm</td>
+          <td class="r">${total.income > 0 ? ((ops.servicesRevenue / total.income) * 100).toFixed(1) : '0'}%</td></tr>
+      <tr><td class="muted" style="padding-left:16pt">shundan texnik buyurtmalar (${ops.techQty} dona) — bemor to'lovi tarkibida</td>
+          <td class="r muted">${fmt(ops.techSales)} so'm</td><td class="r muted">—</td></tr>
+      <tr><td>Qo'lda kiritilgan boshqa kirimlar</td>
+          <td class="r chip-in">${fmt(manualIncome)} so'm</td>
+          <td class="r">${total.income > 0 ? ((manualIncome / total.income) * 100).toFixed(1) : '0'}%</td></tr>
+      <tr style="font-weight:700"><td>JAMI KIRIM</td><td class="r chip-in">${fmt(total.income)} so'm</td><td class="r">100%</td></tr>
+
+      <tr><td colspan="3" style="background:#fef2f2;font-weight:700">CHIQIM</td></tr>
+      <tr><td>Xodimlar ish ulushi (shifokor, stomatolog, laborant, hamshira, texnik)</td>
+          <td class="r chip-out">${fmt(ops.doctorShareExpense)} so'm</td>
+          <td class="r">${total.expense > 0 ? ((ops.doctorShareExpense / total.expense) * 100).toFixed(1) : '0'}%</td></tr>
+      <tr><td>Oylik maosh (netto, davomat asosida) · brutto ${fmt(ops.salGross)} − soliq ${fmt(ops.salTax)}</td>
+          <td class="r chip-out">${fmt(ops.salNet)} so'm</td>
+          <td class="r">${total.expense > 0 ? ((ops.salNet / total.expense) * 100).toFixed(1) : '0'}%</td></tr>
+      <tr><td>Texnik mahsulot tannarxi (COGS)</td>
+          <td class="r chip-out">${fmt(ops.techCogs)} so'm</td>
+          <td class="r">${total.expense > 0 ? ((ops.techCogs / total.expense) * 100).toFixed(1) : '0'}%</td></tr>
+      <tr><td>Operatsion xarajatlar (ijara, kommunal, soliq va boshqalar)</td>
+          <td class="r chip-out">${fmt(manualExpense)} so'm</td>
+          <td class="r">${total.expense > 0 ? ((manualExpense / total.expense) * 100).toFixed(1) : '0'}%</td></tr>
+      <tr style="font-weight:700"><td>JAMI CHIQIM</td><td class="r chip-out">${fmt(total.expense)} so'm</td><td class="r">100%</td></tr>
     </tbody>
     <tfoot>
-      <tr><td>SOF FOYDA</td><td class="r">${fmt(total.net)} so'm</td></tr>
+      <tr><td>SOF FOYDA (kirim − chiqim)</td>
+          <td class="r ${total.net >= 0 ? 'chip-in' : 'chip-out'}">${fmt(total.net)} so'm</td>
+          <td class="r">${total.income > 0 ? ((total.net / total.income) * 100).toFixed(1) : '0'}%</td></tr>
     </tfoot>
   </table>
 
+  <h2>2. Xodimlar ulushi tarkibi</h2>
+  <table>
+    <thead><tr><th>Yo'nalish</th><th class="r">Summa</th><th class="r">Ulushi</th></tr></thead>
+    <tbody>
+      ${[
+        ['Davolash xizmatlari ulushi', ops.shareTreat],
+        ['Statsionar ulushi', ops.shareStat],
+        ['Laboratoriya ishi (laborant)', ops.shareLabWork],
+        ["Laboratoriyaga yo'naltirish bonusi", ops.shareLabBonus],
+        ['Hamshira muolajalari', ops.shareNurse],
+        ['Texnik ishlar', ops.shareTech],
+      ].filter(([, v]) => (v as number) > 0).map(([label, v]) => `
+        <tr><td>${esc(label)}</td><td class="r chip-out">${fmt(v as number)} so'm</td>
+        <td class="r">${ops.doctorShareExpense > 0 ? (((v as number) / ops.doctorShareExpense) * 100).toFixed(1) : '0'}%</td></tr>
+      `).join('')}
+    </tbody>
+    <tfoot><tr><td>JAMI ULUSH</td><td class="r">${fmt(ops.doctorShareExpense)} so'm</td><td class="r">100%</td></tr></tfoot>
+  </table>
+
   ${expensesByCat.length > 0 ? `
-  <h2>2. Chiqimlar kategoriyalar bo'yicha</h2>
+  <h2>3. Operatsion xarajatlar kategoriyalar bo'yicha</h2>
   <table>
     <thead><tr><th>Kategoriya</th><th class="r">Summa</th><th class="r">Ulush (%)</th></tr></thead>
     <tbody>
@@ -606,13 +593,13 @@ export function AdminFinance() {
         </tr>
       `).join('')}
     </tbody>
-    <tfoot><tr><td>JAMI</td><td class="r">${fmt(expensesByCat.reduce((s, e) => s + e.sum, 0))} so'm</td><td class="r">100%</td></tr></tfoot>
+    <tfoot><tr><td>JAMI</td><td class="r">${fmt(expensesByCat.reduce((s2, e) => s2 + e.sum, 0))} so'm</td><td class="r">—</td></tr></tfoot>
   </table>` : ''}
 
   ${topServices.length > 0 ? `
-  <h2>3. Top xizmatlar (daromad bo'yicha)</h2>
+  <h2>4. Eng ko'p tushum keltirgan xizmatlar</h2>
   <table>
-    <thead><tr><th style="width:8%">#</th><th>Xizmat</th><th class="r">Soni</th><th class="r">Daromad</th></tr></thead>
+    <thead><tr><th style="width:8%">#</th><th>Xizmat</th><th class="r">Soni</th><th class="r">Tushum</th><th class="r">Ulush</th><th class="r">Klinikada</th></tr></thead>
     <tbody>
       ${topServices.map(([name, v], i) => `
         <tr>
@@ -620,16 +607,46 @@ export function AdminFinance() {
           <td>${esc(name)}</td>
           <td class="r">${v.count}</td>
           <td class="r chip-in">${fmt(v.revenue)} so'm</td>
+          <td class="r chip-out">${fmt(v.share)} so'm</td>
+          <td class="r">${fmt(v.revenue - v.share)} so'm</td>
         </tr>
       `).join('')}
     </tbody>
-    <tfoot><tr><td colspan="3">JAMI</td><td class="r">${fmt(topServices.reduce((s, [, v]) => s + v.revenue, 0))} so'm</td></tr></tfoot>
+    <tfoot><tr><td colspan="2">JAMI (top ${topServices.length})</td>
+      <td class="r">${topServices.reduce((s2, [, v]) => s2 + v.count, 0)}</td>
+      <td class="r">${fmt(topServices.reduce((s2, [, v]) => s2 + v.revenue, 0))} so'm</td>
+      <td class="r">${fmt(topServices.reduce((s2, [, v]) => s2 + v.share, 0))} so'm</td>
+      <td class="r">${fmt(topServices.reduce((s2, [, v]) => s2 + v.revenue - v.share, 0))} so'm</td></tr></tfoot>
+  </table>` : ''}
+
+  ${topCategories.length > 0 ? `
+  <h2>4b. Xizmat turlari (kategoriya) bo'yicha tushum</h2>
+  <table>
+    <thead><tr><th style="width:8%">#</th><th>Xizmat turi</th><th class="r">Xizmatlar</th><th class="r">Soni</th><th class="r">Tushum</th><th class="r">Ulush</th><th class="r">Klinikada</th></tr></thead>
+    <tbody>
+      ${topCategories.map(([name, v], i) => `
+        <tr>
+          <td>${i + 1}</td>
+          <td>${esc(name)}</td>
+          <td class="r">${v.services.size}</td>
+          <td class="r">${v.count}</td>
+          <td class="r chip-in">${fmt(v.revenue)} so'm</td>
+          <td class="r chip-out">${fmt(v.share)} so'm</td>
+          <td class="r">${fmt(v.revenue - v.share)} so'm</td>
+        </tr>
+      `).join('')}
+    </tbody>
+    <tfoot><tr><td colspan="3">JAMI</td>
+      <td class="r">${topCategories.reduce((s2, [, v]) => s2 + v.count, 0)}</td>
+      <td class="r">${fmt(topCategories.reduce((s2, [, v]) => s2 + v.revenue, 0))} so'm</td>
+      <td class="r">${fmt(topCategories.reduce((s2, [, v]) => s2 + v.share, 0))} so'm</td>
+      <td class="r">${fmt(topCategories.reduce((s2, [, v]) => s2 + v.revenue - v.share, 0))} so'm</td></tr></tfoot>
   </table>` : ''}
 
   ${topProducts.length > 0 ? `
-  <h2>4. Top texnik mahsulotlar (sotuv bo'yicha)</h2>
+  <h2>5. Texnik buyurtmalar (mahsulotlar)</h2>
   <table>
-    <thead><tr><th style="width:8%">#</th><th>Mahsulot</th><th class="r">Soni</th><th class="r">Sotuv summasi</th></tr></thead>
+    <thead><tr><th style="width:8%">#</th><th>Mahsulot</th><th class="r">Soni</th><th class="r">Sotuv</th><th class="r">Tannarx</th><th class="r">Marja</th></tr></thead>
     <tbody>
       ${topProducts.map(([name, v], i) => `
         <tr>
@@ -637,53 +654,52 @@ export function AdminFinance() {
           <td>${esc(name)}</td>
           <td class="r">${v.qty}</td>
           <td class="r chip-in">${fmt(v.sale)} so'm</td>
+          <td class="r chip-out">${fmt(v.cost)} so'm</td>
+          <td class="r">${fmt(v.sale - v.cost)} so'm</td>
         </tr>
       `).join('')}
     </tbody>
+    <tfoot><tr><td colspan="2">JAMI</td>
+      <td class="r">${ops.techQty}</td>
+      <td class="r">${fmt(ops.techSales)} so'm</td>
+      <td class="r">${fmt(ops.techCogs)} so'm</td>
+      <td class="r">${fmt(ops.techSales - ops.techCogs)} so'm</td></tr></tfoot>
   </table>` : ''}
 
   ${allEmployees.length > 0 ? `
-  <h2>5. Hodimlar bo'yicha hisob-kitob</h2>
+  <h2>6. Xodimlar bo'yicha hisob-kitob (maosh + ish ulushi)</h2>
   <table>
-    <thead><tr><th>F.I.Sh.</th><th>Lavozim</th><th>Rol</th><th class="r">Brutto</th><th class="r">Soliq (12%)</th><th class="r">Netto</th></tr></thead>
+    <thead><tr><th>F.I.Sh.</th><th>Rol</th><th class="r">Xizmat</th><th class="r">Brutto</th><th class="r">Soliq</th><th class="r">Netto maosh</th><th class="r">Ish ulushi</th><th class="r">Jami</th></tr></thead>
     <tbody>
       ${allEmployees.map((e) => `
         <tr>
           <td>${esc(e.name)}</td>
-          <td class="muted">${esc(e.position)}</td>
           <td class="muted">${esc(e.kind)}</td>
-          <td class="r">${fmt(e.gross)} so'm</td>
-          <td class="r chip-out">${fmt(e.tax)} so'm</td>
-          <td class="r chip-in">${fmt(e.net)} so'm</td>
+          <td class="r">${e.works || '—'}</td>
+          <td class="r">${fmt(e.gross)}</td>
+          <td class="r muted">${fmt(e.tax)}</td>
+          <td class="r chip-out">${fmt(e.net)}</td>
+          <td class="r chip-out">${fmt(e.share)}</td>
+          <td class="r"><b>${fmt(e.total)}</b></td>
         </tr>
       `).join('')}
     </tbody>
     <tfoot>
       <tr>
-        <td colspan="3">JAMI</td>
-        <td class="r">${fmt(allEmployees.reduce((s, e) => s + e.gross, 0))} so'm</td>
-        <td class="r">${fmt(allEmployees.reduce((s, e) => s + e.tax, 0))} so'm</td>
-        <td class="r">${fmt(allEmployees.reduce((s, e) => s + e.net, 0))} so'm</td>
+        <td colspan="2">JAMI (${allEmployees.length} ta xodim)</td>
+        <td class="r">${allEmployees.reduce((s2, e) => s2 + e.works, 0)}</td>
+        <td class="r">${fmt(allEmployees.reduce((s2, e) => s2 + e.gross, 0))}</td>
+        <td class="r">${fmt(allEmployees.reduce((s2, e) => s2 + e.tax, 0))}</td>
+        <td class="r">${fmt(allEmployees.reduce((s2, e) => s2 + e.net, 0))}</td>
+        <td class="r">${fmt(allEmployees.reduce((s2, e) => s2 + e.share, 0))}</td>
+        <td class="r">${fmt(allEmployees.reduce((s2, e) => s2 + e.total, 0))}</td>
       </tr>
     </tfoot>
   </table>` : ''}
 
-  ${ledgerFiltered.length > 0 ? `
-  <h2 class="page-break">6. Tranzaksiyalar jurnal (${ledgerFiltered.length} ta)</h2>
-  <table>
-    <thead><tr><th style="width:12%">Sana</th><th>Manba</th><th>Tavsif</th><th class="r">Summa</th></tr></thead>
-    <tbody>
-      ${ledgerFiltered.slice(0, 200).map((r) => `
-        <tr>
-          <td>${esc(r.date)}</td>
-          <td class="muted">${esc(r.source)}</td>
-          <td>${esc(r.label)}${r.sub ? ` <span class="muted">· ${esc(r.sub)}</span>` : ''}</td>
-          <td class="r ${r.kind === 'income' ? 'chip-in' : 'chip-out'}">${r.kind === 'income' ? '+' : '−'}${fmt(r.amount)} so'm</td>
-        </tr>
-      `).join('')}
-    </tbody>
-    ${ledgerFiltered.length > 200 ? `<tfoot><tr><td colspan="4" class="muted">... va yana ${ledgerFiltered.length - 200} ta yozuv (to'liq ro'yxat CSV orqali)</td></tr></tfoot>` : ''}
-  </table>` : ''}
+  <div class="sign-row">
+    <div>Direktor</div><div>Bosh hisobchi</div>
+  </div>
 
   <div class="footer">SSD Klinika · Moliya hisoboti · ${esc(printedAt)} · ssdclinic.uz</div>
   <script>
@@ -719,6 +735,7 @@ export function AdminFinance() {
           <h1>Moliya</h1>
           <p>
             Korxona kirim-chiqimi — xizmatlar, texnik buyurtmalar, oylik maosh va shifokor ulushi birlashtirildi.
+            Kirim kassaga real tushgan to‘lovlardan, ulush va maosh esa daromad hisobining yagona manbasidan olinadi.
           </p>
         </div>
         <div className="admin-page-actions" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -748,7 +765,7 @@ export function AdminFinance() {
               onChange={(e) => setAnchor(new Date(Number(e.target.value || new Date().getFullYear()), 0, 1))} />
           )}
           <button className="admin-btn admin-btn-ghost" onClick={printPdf} title="A4 formatda PDF hujjatga chop etish">
-            <Printer size={14} /> Chop etish (PDF A4)
+            <Printer size={14} /> Oylik hisobot (A4 PDF)
           </button>
           <button className="admin-btn admin-btn-ghost" onClick={exportCsv}>CSV yuklab olish</button>
           <button className="admin-btn admin-btn-primary" onClick={openExpenseModal}>+ Yangi to‘lov</button>
@@ -761,7 +778,7 @@ export function AdminFinance() {
           <div className="admin-stat-copy">
             <small>Jami kirim ({range.label})</small>
             <strong style={{ color: '#16a34a' }}>{fmt(total.income)} soʻm</strong>
-            <span className="admin-stat-trend trend-up"><ArrowUpRight size={13} /> xizmat + texnik</span>
+            <span className="admin-stat-trend trend-up"><ArrowUpRight size={13} /> kassa to‘lovlari + qo‘lda kirim</span>
           </div>
         </div>
         <div className="admin-stat-card">
@@ -843,6 +860,38 @@ export function AdminFinance() {
 
         <section className="admin-card">
           <div className="admin-card-head">
+            <div><h2><Stethoscope size={16} /> Top xizmat turlari</h2><small>{range.label} · kategoriyalar reytingi</small></div>
+          </div>
+          <div className="admin-table-wrap">
+            <table className="admin-table">
+              <thead><tr><th>Xizmat turi</th><th style={{ textAlign: 'right' }}>Xizmatlar</th><th style={{ textAlign: 'right' }}>Son</th><th style={{ textAlign: 'right' }}>Daromad</th></tr></thead>
+              <tbody>
+                {topCategories.length === 0 && <tr><td colSpan={4} className="admin-cell-muted">Yo‘q.</td></tr>}
+                {topCategories.map(([name, v]) => (
+                  <tr key={name}>
+                    <td>{name}</td>
+                    <td style={{ textAlign: 'right' }}>{v.services.size}</td>
+                    <td style={{ textAlign: 'right' }}>{v.count}</td>
+                    <td style={{ textAlign: 'right', color: '#16a34a' }}>{fmt(v.revenue)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              {topCategories.length > 0 && (
+                <tfoot>
+                  <tr>
+                    <td><strong>JAMI</strong></td>
+                    <td style={{ textAlign: 'right' }}>{Array.from(new Set(topCategories.flatMap(([, v]) => Array.from(v.services)))).length}</td>
+                    <td style={{ textAlign: 'right' }}>{topCategories.reduce((s, [, v]) => s + v.count, 0)}</td>
+                    <td style={{ textAlign: 'right', color: '#16a34a' }}><strong>{fmt(topCategories.reduce((s, [, v]) => s + v.revenue, 0))}</strong></td>
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+        </section>
+
+        <section className="admin-card">
+          <div className="admin-card-head">
             <div><h2>Top texnik mahsulotlar</h2><small>sotuv va tannarx bo‘yicha</small></div>
           </div>
           <div className="admin-table-wrap">
@@ -872,14 +921,16 @@ export function AdminFinance() {
             <table className="admin-table">
               <thead><tr>
                 <th>Xodim</th>
-                <th>Tur</th>
-                <th style={{ textAlign: 'center' }}>Kun</th>
+                <th>Rol</th>
+                <th style={{ textAlign: 'center' }}>Xizmat</th>
                 <th style={{ textAlign: 'right' }}>Brutto</th>
                 <th style={{ textAlign: 'right' }}>Soliq</th>
-                <th style={{ textAlign: 'right' }}>Netto</th>
+                <th style={{ textAlign: 'right' }}>Netto maosh</th>
+                <th style={{ textAlign: 'right' }}>Ish ulushi</th>
+                <th style={{ textAlign: 'right' }}>Jami</th>
               </tr></thead>
               <tbody>
-                {allEmployees.length === 0 && <tr><td colSpan={6} className="admin-cell-muted">Yo‘q.</td></tr>}
+                {allEmployees.length === 0 && <tr><td colSpan={8} className="admin-cell-muted">Yo‘q.</td></tr>}
                 {allEmployees.map((r) => (
                   <tr key={r.name}>
                     <td>
@@ -887,19 +938,21 @@ export function AdminFinance() {
                       <div style={{ fontSize: 11, color: '#64748b' }}>{r.position}</div>
                     </td>
                     <td className="admin-cell-muted" style={{ fontSize: 12 }}>{r.kind}</td>
-                    <td style={{ textAlign: 'center', fontVariantNumeric: 'tabular-nums' }}>
-                      {r.kind === 'Xizmat' ? (r.worked ?? 0) : '—'}
-                    </td>
+                    <td style={{ textAlign: 'center', fontVariantNumeric: 'tabular-nums' }}>{r.works || '—'}</td>
                     <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{fmt(r.gross)}</td>
                     <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: '#64748b' }}>{fmt(r.tax)}</td>
                     <td style={{ textAlign: 'right', color: '#dc2626', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{fmt(r.net)}</td>
+                    <td style={{ textAlign: 'right', color: '#dc2626', fontVariantNumeric: 'tabular-nums' }}>{fmt(r.share)}</td>
+                    <td style={{ textAlign: 'right', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{fmt(r.total)}</td>
                   </tr>
                 ))}
               </tbody>
               {allEmployees.length > 0 && (() => {
-                const g = allEmployees.reduce((s, r) => s + r.gross, 0);
-                const t = allEmployees.reduce((s, r) => s + r.tax, 0);
-                const n = allEmployees.reduce((s, r) => s + r.net, 0);
+                const g = allEmployees.reduce((s2, r) => s2 + r.gross, 0);
+                const t = allEmployees.reduce((s2, r) => s2 + r.tax, 0);
+                const n = allEmployees.reduce((s2, r) => s2 + r.net, 0);
+                const sh = allEmployees.reduce((s2, r) => s2 + r.share, 0);
+                const tot = allEmployees.reduce((s2, r) => s2 + r.total, 0);
                 return (
                   <tfoot>
                     <tr style={{ fontWeight: 700, background: '#f1f5f9' }}>
@@ -907,6 +960,8 @@ export function AdminFinance() {
                       <td style={{ textAlign: 'right' }}>{fmt(g)}</td>
                       <td style={{ textAlign: 'right' }}>{fmt(t)}</td>
                       <td style={{ textAlign: 'right', color: '#dc2626' }}>{fmt(n)}</td>
+                      <td style={{ textAlign: 'right', color: '#dc2626' }}>{fmt(sh)}</td>
+                      <td style={{ textAlign: 'right' }}>{fmt(tot)}</td>
                     </tr>
                   </tfoot>
                 );

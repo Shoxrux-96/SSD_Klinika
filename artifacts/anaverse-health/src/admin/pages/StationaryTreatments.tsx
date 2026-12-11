@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { BedDouble, Edit, FolderOpen, Plus, Save, Search, Trash2, X } from 'lucide-react';
+import { BedDouble, CheckCircle2, Edit, Eye, FolderOpen, Plus, Save, Search, Trash2, X } from 'lucide-react';
 import { CalendarField } from '../../components/ui/CalendarField';
 import { useEmployees, usePatients } from '../store';
 import { useTreatments } from '../clinicalData';
@@ -9,6 +9,11 @@ import {
   addStationary, computeStationary, daysBetween, removeStationary, updateStationary,
   useStationary, useStationaryDailyFee, setStationaryDailyFee, type StationaryTreatment,
 } from '../stationaryStore';
+import { useNurseServices } from '../nurseStore';
+import {
+  useNurseAssignments, addNurseAssignment, removeNurseAssignment, updateNurseAssignment,
+} from '../nurseAssignmentsStore';
+import { addNurseJob } from '../nurseStore';
 
 function som(n: number): string {
   return new Intl.NumberFormat('uz-UZ').format(Math.round(n || 0)) + " so'm";
@@ -46,8 +51,29 @@ const emptyForm = (): FormState => ({
   doctorSharePercent: '40', referrerAmount: '50000', status: 'yotibdi', note: '',
 });
 
-export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoctor?: string; readOnly?: boolean } = {}) {
+export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoctor?: { id: string; name: string }; readOnly?: boolean } = {}) {
+  // Shifokor/stomatolog uchun o'zinikilarni id va ism bo'yicha tanlaymiz:
+  // backend doctor_id ustunini ba'zan id, ba'zan ism bilan to'ldirgan.
+  const matchesMe = (r: { doctorId?: string | null; doctorName?: string | null; referrerId?: string | null; referrerName?: string | null }) => {
+    if (!onlyDoctor) return true;
+    const { id, name } = onlyDoctor;
+    const idMatch = !!id && (r.doctorId === id || r.referrerId === id);
+    const nameMatch = !!name && (r.doctorName === name || r.referrerName === name);
+    return idMatch || nameMatch;
+  };
   const { user } = useAuth();
+  const role = user?.role;
+  const canEditPlan = role === 'admin' || role === 'shifokor' || role === 'stomatolog';
+  const canCompletePlan = role === 'hamshira';
+  const nurseServices = useNurseServices();
+  const assignments = useNurseAssignments();
+  const [naSvcId, setNaSvcId] = useState<string>('');
+  const [naDate, setNaDate] = useState<string>(todayIso());
+  const [naNurseId, setNaNurseId] = useState<string>('');
+  const [naBulkFrom, setNaBulkFrom] = useState<string>('');
+  const [naBulkTo, setNaBulkTo] = useState<string>('');
+  const [naTimesPerDay, setNaTimesPerDay] = useState<string>('1');
+  const [naNote, setNaNote] = useState<string>('');
   const isAdmin = user?.role === 'admin';
   const rows = useStationary();
   // Yagona kunlik to'lov — admin belgilaydi, barcha bemorlarga bir xil qo'llanadi.
@@ -72,8 +98,13 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
   const employees = useEmployees();
   const treatments = useTreatments();
   const [cardPatientId, setCardPatientId] = useState<string | null>(null);
+  // Shifokor + stomatolog — ikkalasi ham olib boruvchi yoki yo'naltirgan bo'la oladi.
   const doctors = useMemo(
-    () => employees.filter((e) => !e.archived && e.category === 'medical').map((e) => e.fullName).sort(),
+    () => employees
+      .filter((e) => !e.archived && (e.category === 'medical' || e.role === 'shifokor' || e.role === 'stomatolog'))
+      .filter((e) => e.role === 'shifokor' || e.role === 'stomatolog')
+      .map((e) => e.fullName)
+      .sort(),
     [employees],
   );
 
@@ -86,7 +117,7 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return rows.filter((r) => {
-      if (onlyDoctor && r.doctorName !== onlyDoctor && r.referrerName !== onlyDoctor) return false;
+      if (onlyDoctor && !matchesMe(r)) return false;
       if (statusFilter !== 'all' && r.status !== statusFilter) return false;
       if (!needle) return true;
       return r.patientName.toLowerCase().includes(needle) || r.doctorName.toLowerCase().includes(needle);
@@ -94,7 +125,7 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
   }, [rows, q, statusFilter, onlyDoctor]);
 
   const scopedRows = useMemo(
-    () => (onlyDoctor ? rows.filter((r) => r.doctorName === onlyDoctor || r.referrerName === onlyDoctor) : rows),
+    () => (onlyDoctor ? rows.filter((r) => matchesMe(r)) : rows),
     [rows, onlyDoctor],
   );
   const totals = useMemo(() => {
@@ -324,10 +355,14 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                   </td>
                   <td><span className={`admin-chip chip-${r.status === 'chiqarildi' ? 'ok' : 'wait'}`}>{r.status}</span></td>
                   <td className="admin-cell-right">
-                    {!readOnly && <>
-                      <button className="admin-icon-btn sm" aria-label="Tahrirlash" onClick={() => openEdit(r)}><Edit size={14} /></button>
-                      <button className="admin-icon-btn sm" aria-label="O'chirish" onClick={() => handleDelete(r)}><Trash2 size={14} /></button>
-                    </>}
+                    {!readOnly ? (
+                      <>
+                        <button className="admin-icon-btn sm" aria-label="Tahrirlash" onClick={() => openEdit(r)}><Edit size={14} /></button>
+                        <button className="admin-icon-btn sm" aria-label="O'chirish" onClick={() => handleDelete(r)}><Trash2 size={14} /></button>
+                      </>
+                    ) : (
+                      <button className="admin-icon-btn sm" aria-label="Ko'rish" title={canCompletePlan ? "Kunlik topshiriqlarni ko'rish va bajarilganini belgilash" : "Ko'rish"} onClick={() => openEdit(r)}><Eye size={14} /></button>
+                    )}
                   </td>
                 </tr>
               );
@@ -344,40 +379,51 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
               <button className="admin-icon-btn sm" onClick={close} aria-label="Yopish"><X size={16} /></button>
             </div>
             <div className="tw-body">
-              {/* Bemor */}
-              <label className="tw-label" style={{ position: 'relative' }}>
-                <span>Bemor <b className="stat-req">*</b></span>
-                <input
-                  type="text"
-                  value={patientQ}
-                  onChange={(e) => { setPatientQ(e.target.value); setModal({ ...modal, patientName: e.target.value, patientId: '', patientJshshir: undefined }); }}
-                  placeholder="Bemor ismini yozing..."
-                />
-                {patientSuggestions.length > 0 && modal.patientName !== patientSuggestions[0]?.fullName && (
-                  <div className="stat-suggest">
-                    {patientSuggestions.map((p) => (
-                      <button key={p.id} type="button" onClick={() => {
-                        setPatientQ(p.fullName);
-                        setModal({ ...modal, patientId: p.id, patientName: p.fullName, patientJshshir: p.jshshir });
-                      }}>
-                        <strong>{p.fullName}</strong>{p.phone ? <small> · {p.phone}</small> : null}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </label>
-
               <div className="appt-modal-row">
+                {/* Bemor */}
+                <label className="tw-label" style={{ position: 'relative' }}>
+                  <span>Bemor <b className="stat-req">*</b></span>
+                  <input
+                    type="text"
+                    value={patientQ}
+                    onChange={(e) => { setPatientQ(e.target.value); setModal({ ...modal, patientName: e.target.value, patientId: '', patientJshshir: undefined }); }}
+                    placeholder="Bemor ismini yozing..."
+                  />
+                  {patientSuggestions.length > 0 && modal.patientName !== patientSuggestions[0]?.fullName && (
+                    <div className="stat-suggest">
+                      {patientSuggestions.map((p) => (
+                        <button key={p.id} type="button" onClick={() => {
+                          setPatientQ(p.fullName);
+                          setModal({ ...modal, patientId: p.id, patientName: p.fullName, patientJshshir: p.jshshir });
+                        }}>
+                          <strong>{p.fullName}</strong>{p.phone ? <small> · {p.phone}</small> : null}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </label>
                 <label className="tw-label">
                   <span>Olib boruvchi shifokor <b className="stat-req">*</b></span>
-                  <input type="text" list="stat-doctors" value={modal.doctorName} onChange={(e) => setModal({ ...modal, doctorName: e.target.value })} placeholder="Shifokor" />
+                  <select value={modal.doctorName} onChange={(e) => setModal({ ...modal, doctorName: e.target.value })}>
+                    <option value="">— Tanlang —</option>
+                    {doctors.map((d) => <option key={d} value={d}>{d}</option>)}
+                    {/* Eski yozuvlar uchun — joriy qiymat ro'yxatda bo'lmasa ham ko'rinsin */}
+                    {modal.doctorName && !doctors.includes(modal.doctorName) && (
+                      <option value={modal.doctorName} disabled>{modal.doctorName} (noto'g'ri — faqat shifokor/stomatolog)</option>
+                    )}
+                  </select>
                 </label>
                 <label className="tw-label">
                   <span>Yo'naltirgan shifokor <b className="stat-req">*</b></span>
-                  <input type="text" list="stat-doctors" value={modal.referrerName} onChange={(e) => setModal({ ...modal, referrerName: e.target.value })} placeholder="Ixtiyoriy" />
+                  <select value={modal.referrerName} onChange={(e) => setModal({ ...modal, referrerName: e.target.value })}>
+                    <option value="">— Tanlang —</option>
+                    {doctors.map((d) => <option key={d} value={d}>{d}</option>)}
+                    {modal.referrerName && !doctors.includes(modal.referrerName) && (
+                      <option value={modal.referrerName} disabled>{modal.referrerName} (noto'g'ri — faqat shifokor/stomatolog)</option>
+                    )}
+                  </select>
                 </label>
               </div>
-              <datalist id="stat-doctors">{doctors.map((d) => <option key={d} value={d} />)}</datalist>
 
               {modal.patientId && (
                 <div className="stat-history">
@@ -415,11 +461,11 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                 </div>
               )}
 
-              <label className="tw-label">
-                <span>Tashxis (statsionar uchun) <b className="stat-req">*</b></span>
-                <textarea className="stat-dx-input" rows={2} value={modal.diagnosis} onChange={(e) => setModal({ ...modal, diagnosis: e.target.value })} placeholder={historyFor.dx.length ? 'Tarixdagi tashxisni bosing yoki to\'liq yozing...' : 'Tashxisni to\'liq yozing...'} />
-              </label>
               <div className="appt-modal-row">
+                <label className="tw-label" style={{ flex: '2 1 0' }}>
+                  <span>Tashxis <b className="stat-req">*</b></span>
+                  <textarea className="stat-dx-input" rows={2} value={modal.diagnosis} onChange={(e) => setModal({ ...modal, diagnosis: e.target.value })} placeholder={historyFor.dx.length ? 'Tarixdagi tashxisni bosing yoki to\'liq yozing...' : 'Tashxisni to\'liq yozing...'} />
+                </label>
                 <label className="tw-label">
                   <span>Bo'lim</span>
                   <input type="text" list="stat-dept" value={modal.department} onChange={(e) => setModal({ ...modal, department: e.target.value })} placeholder="Ixtiyoriy" />
@@ -444,6 +490,13 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                   <span>Kun soni <small className="stat-auto">(avto)</small></span>
                   <div className="stat-days">{Number(modal.days) || 0} <em>kun</em></div>
                 </label>
+                <label className="tw-label" style={{ maxWidth: 160 }}>
+                  <span>Holat</span>
+                  <select value={modal.status} onChange={(e) => setModal({ ...modal, status: e.target.value as any })}>
+                    <option value="yotibdi">Yotibdi</option>
+                    <option value="chiqarildi">Chiqarildi</option>
+                  </select>
+                </label>
               </div>
 
               <div className="stat-pricing">
@@ -458,7 +511,7 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                   </label>
                   {isAdmin && (<>
                     <label className="tw-label" style={{ maxWidth: 140 }}>
-                      <span>Shifokor ulushi (%)</span>
+                      <span>Shifokorlar ulushi (%)</span>
                       <input type="number" min={0} max={100} value={modal.doctorSharePercent} onChange={(e) => setModal({ ...modal, doctorSharePercent: e.target.value })} />
                     </label>
                     <label className="tw-label">
@@ -469,19 +522,7 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                 </div>
               </div>
 
-              <div className="appt-modal-row">
-                <label className="tw-label" style={{ maxWidth: 160 }}>
-                  <span>Holat</span>
-                  <select value={modal.status} onChange={(e) => setModal({ ...modal, status: e.target.value as any })}>
-                    <option value="yotibdi">Yotibdi</option>
-                    <option value="chiqarildi">Chiqarildi</option>
-                  </select>
-                </label>
-                <label className="tw-label">
-                  <span>Izoh (ixtiyoriy)</span>
-                  <input type="text" value={modal.note} onChange={(e) => setModal({ ...modal, note: e.target.value })} />
-                </label>
-              </div>
+              
 
               {calc && (
                 <div className="stat-calc">
@@ -493,16 +534,286 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                 </div>
               )}
 
+              {modal.id && (
+                <div className="stat-nurse-plan">
+                  <div className="stat-pricing-head">
+                    <span>Kunlik hamshira xizmatlari</span>
+                    <small>{canEditPlan ? 'shifokor rejalashtiradi, hamshira bajaradi' : canCompletePlan ? 'bajarganingizni belgilang' : 'faqat ko\'rish'}</small>
+                  </div>
+                  {canEditPlan && (
+                    <div className="appt-modal-row stat-na-form">
+                      <label className="tw-label">
+                        <span>Xizmat</span>
+                        <select value={naSvcId} onChange={(e) => setNaSvcId(e.target.value)}>
+                          <option value="">— tanlang —</option>
+                          {nurseServices.filter((x) => x.active).map((x) => (
+                            <option key={x.id} value={x.id}>{x.name} — {som(x.price)} ({x.nurseShare}%)</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="tw-label" style={{ maxWidth: 160 }}>
+                        <span>Dan</span>
+                        <CalendarField value={naBulkFrom || naDate} onChange={(v) => { setNaBulkFrom(v); setNaDate(v); }} />
+                      </label>
+                      <label className="tw-label" style={{ maxWidth: 160 }}>
+                        <span>Gacha <small style={{ color: '#64748b' }}>(ixtiyoriy)</small></span>
+                        <CalendarField value={naBulkTo} onChange={setNaBulkTo} />
+                      </label>
+                      <label className="tw-label" style={{ maxWidth: 110 }}>
+                        <span>Kuniga <small style={{ color: '#64748b' }}>(mahal)</small></span>
+                        <input type="number" min={1} max={12} value={naTimesPerDay} onChange={(e) => setNaTimesPerDay(e.target.value)} />
+                      </label>
+                      <label className="tw-label">
+                        <span>Hamshira <small style={{ color: '#64748b' }}>(ixtiyoriy)</small></span>
+                        <select value={naNurseId} onChange={(e) => setNaNurseId(e.target.value)}>
+                          <option value="">Har qaysi hamshira</option>
+                          {employees.filter((e) => !e.archived && e.role === 'hamshira').map((e) => (
+                            <option key={e.id} value={e.id}>{e.fullName}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="tw-label" style={{ flex: '2 1 100%' }}>
+                        <span>Izoh — dori va qo'llanish tartibi <small style={{ color: '#64748b' }}>(ixtiyoriy)</small></span>
+                        <input type="text" value={naNote} onChange={(e) => setNaNote(e.target.value)} placeholder="Masalan: Ketorol 1 ml mushak ichiga, Furosemid 40 mg og'iz orqali, ovqatdan keyin..." />
+                      </label>
+                      <button type="button" className="admin-btn admin-btn-primary" disabled={!naSvcId || !(naBulkFrom || naDate)}
+                        onClick={async () => {
+                          const svc = nurseServices.find((x) => x.id === naSvcId);
+                          if (!svc || !modal.id) return;
+                          const from = naBulkFrom || naDate;
+                          const to = naBulkTo || from;
+                          const d1 = new Date(from); const d2 = new Date(to);
+                          if (isNaN(d1.getTime()) || isNaN(d2.getTime()) || d2 < d1) return;
+                          const times = Math.max(1, Math.min(12, Math.round(Number(naTimesPerDay) || 1)));
+                          for (let d = new Date(d1); d <= d2; d.setDate(d.getDate() + 1)) {
+                            const iso = d.toISOString().slice(0, 10);
+                            for (let k = 0; k < times; k += 1) {
+                              const mahal = times > 1 ? `${k + 1}/${times} mahal` : '';
+                              const noteText = [mahal, naNote.trim()].filter(Boolean).join(' — ');
+                              await addNurseAssignment({
+                                stationaryId: modal.id,
+                                patientId: modal.patientId || null,
+                                patientName: modal.patientName.trim(),
+                                serviceId: svc.id,
+                                serviceName: svc.name,
+                                servicePrice: svc.price,
+                                nurseShare: svc.nurseShare,
+                                date: iso,
+                                assignedNurseId: naNurseId || null,
+                                note: noteText,
+                              });
+                            }
+                          }
+                          setNaSvcId(''); setNaBulkFrom(''); setNaBulkTo(''); setNaDate(todayIso()); setNaTimesPerDay('1'); setNaNote('');
+                        }}>
+                        <Plus size={14} /> Qo'shish
+                      </button>
+                    </div>
+                  )}
+                  {(() => {
+                    const rows = assignments.filter((a) => a.stationaryId === modal.id).sort((a, b) => a.date.localeCompare(b.date));
+                    if (rows.length === 0) return <div style={{ color: '#64748b', fontSize: 12, padding: 6 }}>Hali topshiriq yo'q.</div>;
+                    const sumSvc = rows.reduce((x, r) => x + r.servicePrice, 0);
+                    const sumNurse = rows.reduce((x, r) => x + Math.round(r.servicePrice * r.nurseShare / 100), 0);
+                    const sumClinic = sumSvc - sumNurse;
+                    const done = rows.filter((r) => r.status === 'bajarildi').length;
+                    // Xizmat bo'yicha guruhlab rejalashtirilgan sanalarni ko'rsatamiz (admin/shifokor/stomotolog/hamshira ko'radi)
+                    // Har xizmat uchun: sana -> {total, done}; izohlar unikal to'planadi
+                    const byService = new Map<string, { name: string; unitPrice: number; share: number; dates: Map<string, { total: number; done: number }>; notes: Set<string> }>();
+                    for (const r of rows) {
+                      const g = byService.get(r.serviceName) || { name: r.serviceName, unitPrice: r.servicePrice, share: r.nurseShare, dates: new Map(), notes: new Set<string>() };
+                      const cur = g.dates.get(r.date) || { total: 0, done: 0 };
+                      cur.total += 1;
+                      if (r.status === 'bajarildi') cur.done += 1;
+                      g.dates.set(r.date, cur);
+                      const raw = (r.note || '').replace(/^\d+\/\d+\s+mahal(\s+—\s+)?/, '').trim();
+                      if (raw) g.notes.add(raw);
+                      byService.set(r.serviceName, g);
+                    }
+                    const fmtD = (iso: string) => {
+                      const d = new Date(iso); const p = (x: number) => String(x).padStart(2, '0');
+                      return `${p(d.getDate())}.${p(d.getMonth() + 1)}`;
+                    };
+                    const totalMahal = rows.length;
+                    const totalUniqueDays = new Set(rows.map((r) => r.date)).size;
+                    const totalPaidDone = rows.filter((r) => r.status === 'bajarildi').reduce((x, r) => x + r.servicePrice, 0);
+                    const totalPaidDoneNurse = rows.filter((r) => r.status === 'bajarildi').reduce((x, r) => x + Math.round(r.servicePrice * r.nurseShare / 100), 0);
+                    const totalPlanned = rows.reduce((x, r) => x + r.servicePrice, 0);
+                    return (
+                      <>
+                        <div className="stat-na-summary">
+                          <div><small>Jami kun</small><strong>{totalUniqueDays}</strong></div>
+                          <div><small>Jami mahal (ish)</small><strong>{totalMahal}</strong></div>
+                          <div><small>Bajarildi</small><strong style={{ color: '#047857' }}>{done}/{totalMahal}</strong></div>
+                          <div><small>Rejalashtirilgan summa</small><strong>{som(totalPlanned)}</strong></div>
+                          <div><small>Kassaga tushdi (bajarilgan)</small><strong style={{ color: '#047857' }}>{som(totalPaidDone)}</strong></div>
+                          <div><small>Hamshiralarga (bajarilgan)</small><strong style={{ color: '#0ea5e9' }}>{som(totalPaidDoneNurse)}</strong></div>
+                        </div>
+                        <div className="stat-na-dates">
+                          {Array.from(byService.values()).map((g) => (
+                            <div key={g.name} className="stat-na-dates-row">
+                              <strong className="stat-na-svc">{g.name}</strong>
+                              <span className="stat-na-dates-list">
+                                {Array.from(g.dates.entries()).sort((a, b) => a[0].localeCompare(b[0])).map(([date, info]) => {
+                                  const allDone = info.done >= info.total;
+                                  return (
+                                    <span key={date} className={'stat-na-date-chip' + (allDone ? ' is-done' : info.done > 0 ? ' is-partial' : '')}
+                                      title={info.total > 1 ? `${info.done}/${info.total} mahal bajarildi` : ''}>
+                                      {fmtD(date)}{info.total > 1 ? <sup> ×{info.total}</sup> : null}
+                                    </span>
+                                  );
+                                })}
+                              </span>
+                              <span className="stat-na-count">{(() => {
+                                const dayCount = g.dates.size;
+                                const totalMahal = Array.from(g.dates.values()).reduce((x, v) => x + v.total, 0);
+                                const perDayCounts = Array.from(g.dates.values()).map((v) => v.total);
+                                const avgPerDay = dayCount > 0 ? (totalMahal / dayCount) : 0;
+                                const uniform = perDayCounts.every((n) => n === perDayCounts[0]);
+                                const perDay = uniform ? perDayCounts[0] : avgPerDay;
+                                const dailySum = Math.round(perDay) * g.unitPrice;
+                                const total = totalMahal * g.unitPrice;
+                                const nurse = Math.round(total * g.share / 100);
+                                const clinic = total - nurse;
+                                return (
+                                  <>
+                                    <strong>{dayCount} kun × {uniform ? perDayCounts[0] : `~${avgPerDay.toFixed(1)}`} mahal</strong> = <strong>{totalMahal} ish</strong>
+                                    <span className="stat-na-break">
+                                      <span>kuniga: <strong>{som(dailySum)}</strong></span>
+                                      <span>jami ({totalMahal} × {som(g.unitPrice)}): <strong style={{ color: '#0f172a' }}>{som(total)}</strong></span>
+                                      <span style={{ color: '#047857' }}>hamshiraga: <strong>{som(nurse)}</strong></span>
+                                      <span style={{ color: '#1d4ed8' }}>klinikaga: <strong>{som(clinic)}</strong></span>
+                                    </span>
+                                  </>
+                                );
+                              })()}</span>
+                              {g.notes.size > 0 && (
+                                <div className="stat-na-notes">
+                                  {Array.from(g.notes).map((n, i) => (
+                                    <div key={i} className="stat-na-note">💊 {n}</div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                        <div className="stat-na-table-wrap">
+                          <table className="admin-table stat-na-table">
+                            <thead>
+                              <tr><th>Sana</th><th>Xizmat</th><th>Mahal</th><th>Izoh (dori · qo'llanish)</th><th>Hamshira</th><th className="admin-cell-right">Narx</th><th className="admin-cell-right">Ulush %</th><th className="admin-cell-right">Hamshiraga</th><th>Status</th><th></th></tr>
+                            </thead>
+                            <tbody>
+                              {(() => {
+                                // Qatorlarni (sana + xizmat) bo'yicha guruhlaymiz — har kun × xizmat uchun BITTA qator
+                                type Grp = { key: string; date: string; serviceName: string; serviceId: string | null; nurseShare: number; unitPrice: number; assignedNurseId: string | null; izoh: string; members: typeof rows };
+                                const groups = new Map<string, Grp>();
+                                for (const r of rows) {
+                                  const key = `${r.date}|${r.serviceName}`;
+                                  const izoh = (r.note || '').replace(/^\d+\/\d+\s+mahal(\s+—\s+)?/, '').trim();
+                                  const g = groups.get(key) || { key, date: r.date, serviceName: r.serviceName, serviceId: r.serviceId, nurseShare: r.nurseShare, unitPrice: r.servicePrice, assignedNurseId: r.assignedNurseId, izoh, members: [] as typeof rows };
+                                  g.members.push(r);
+                                  if (izoh && !g.izoh) g.izoh = izoh;
+                                  groups.set(key, g);
+                                }
+                                const groupArr = Array.from(groups.values()).sort((a, b) => a.date.localeCompare(b.date) || a.serviceName.localeCompare(b.serviceName));
+                                return groupArr.map((g) => {
+                                  const total = g.members.length;
+                                  const doneCnt = g.members.filter((x) => x.status === 'bajarildi').length;
+                                  const dailySum = total * g.unitPrice;
+                                  const dailyNurse = Math.round(dailySum * g.nurseShare / 100);
+                                  const nurse = employees.find((e) => e.id === g.assignedNurseId);
+                                  const nextPending = g.members.find((x) => x.status !== 'bajarildi' && (!x.assignedNurseId || x.assignedNurseId === user?.id));
+                                  const anyPending = g.members.some((x) => x.status !== 'bajarildi');
+                                  return (
+                                    <tr key={g.key}>
+                                      <td>{g.date}</td>
+                                      <td>{g.serviceName}</td>
+                                      <td><span className="admin-chip chip-info">{doneCnt}/{total}</span></td>
+                                      <td style={{ maxWidth: 280, fontSize: 12, color: '#4c1d95' }}>{g.izoh ? <>💊 {g.izoh}</> : <span style={{ color: '#94a3b8' }}>—</span>}</td>
+                                      <td>{nurse?.fullName || <span style={{ color: '#64748b' }}>— har qaysi —</span>}</td>
+                                      <td className="admin-cell-right">{som(g.unitPrice)} × {total}</td>
+                                      <td className="admin-cell-right">{g.nurseShare}%</td>
+                                      <td className="admin-cell-right" style={{ color: '#047857' }}>{som(dailyNurse)}<div style={{ fontSize: 10, color: '#64748b' }}>jami {som(dailySum)}</div></td>
+                                      <td>
+                                        {doneCnt === 0
+                                          ? <span className="admin-chip chip-wait">kutilmoqda</span>
+                                          : doneCnt === total
+                                            ? <span className="admin-chip chip-ok">bajarildi</span>
+                                            : <span className="admin-chip chip-info">{doneCnt}/{total} bajarildi</span>}
+                                      </td>
+                                      <td>
+                                        {canEditPlan && anyPending && (
+                                          <button className="admin-icon-btn sm" onClick={async () => {
+                                            // Guruhdagi barcha kutilayotganlarni o'chirish
+                                            for (const m of g.members.filter((x) => x.status !== 'bajarildi')) {
+                                              await removeNurseAssignment(m.id);
+                                            }
+                                          }} aria-label="O'chirish"><Trash2 size={13} /></button>
+                                        )}
+                                        {canCompletePlan && nextPending && (
+                                          <button className="admin-btn admin-btn-primary" style={{ padding: '4px 8px', fontSize: 11 }} onClick={async () => {
+                                            if (!user?.id) return;
+                                            const r = nextPending;
+                                            const nurseAmt = Math.round(r.servicePrice * r.nurseShare / 100);
+                                            try {
+                                              const row: any = await addNurseJob({
+                                                employeeId: user.id,
+                                                serviceId: r.serviceId,
+                                                serviceName: r.serviceName,
+                                                servicePrice: r.servicePrice,
+                                                nurseShare: r.nurseShare,
+                                                amount: nurseAmt,
+                                                patientId: null,
+                                                patientName: modal.patientName || '',
+                                                stationaryId: r.stationaryId,
+                                                assignmentId: r.id,
+                                                date: r.date,
+                                                note: '',
+                                              } as any);
+                                              await updateNurseAssignment(r.id, {
+                                                status: 'bajarildi',
+                                                completedByNurseId: user.id,
+                                                completedAt: Date.now(),
+                                                nurseJobId: row?.id ?? null,
+                                              });
+                                            } catch (e) { console.error(e); alert("Xatolik"); }
+                                          }}><CheckCircle2 size={13} /> Bajardim {total > 1 ? `(${doneCnt + 1}/${total})` : ''}</button>
+                                        )}
+                                      </td>
+                                    </tr>
+                                  );
+                                });
+                              })()}
+                            </tbody>
+                            <tfoot>
+                              <tr>
+                                <td colSpan={5}><strong>Jami ({rows.length} ta · {done} bajarildi)</strong></td>
+                                <td className="admin-cell-right"><strong>{som(sumSvc)}</strong></td>
+                                <td />
+                                <td className="admin-cell-right" style={{ color: '#047857' }}><strong>{som(sumNurse)}</strong></td>
+                                <td className="admin-cell-right" style={{ color: '#1d4ed8' }} colSpan={2}><strong>klinikaga {som(sumClinic)}</strong></td>
+                              </tr>
+                            </tfoot>
+                          </table>
+                        </div>
+                      </>
+                    );
+                  })()}
+                </div>
+              )}
+
               {err && <div style={{ color: '#b91c1c', fontSize: 13 }}>{err}</div>}
             </div>
             {!valid && (
               <div className="stat-missing">To'ldirilishi shart: {missing.join(', ')}</div>
             )}
             <div className="tw-foot">
-              <button type="button" className="admin-btn admin-btn-ghost" onClick={close}>Bekor qilish</button>
-              <button type="button" className="admin-btn admin-btn-primary" onClick={save} disabled={!valid}>
-                <Save size={15} /> Saqlash
-              </button>
+              <button type="button" className="admin-btn admin-btn-ghost" onClick={close}>{readOnly ? 'Yopish' : 'Bekor qilish'}</button>
+              {!readOnly && (
+                <button type="button" className="admin-btn admin-btn-primary" onClick={save} disabled={!valid}>
+                  <Save size={15} /> Saqlash
+                </button>
+              )}
             </div>
           </div>
         </div>

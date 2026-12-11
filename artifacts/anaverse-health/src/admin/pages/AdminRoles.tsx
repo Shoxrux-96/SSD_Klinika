@@ -22,7 +22,7 @@ const ROLES: RoleCard[] = [
   { id: 'registrator', name: 'Registrator',   bg: '#ea580c', home: '/reception', icon: UserCog,      desc: 'Qabul, navbat, kassa, bemor, call-markaz, davomat' },
   { id: 'kassir',      name: 'Kassir',        bg: '#0891b2', home: '/cashier',   icon: Wallet,       desc: 'Moliya, kassa, hodimlar daromadi va davomati' },
   { id: 'hamshira',    name: 'Hamshira',      bg: '#db2777', home: '/clinic',    icon: Syringe,      desc: 'Hamshira ishlari, bemor, o‘z daromadi' },
-  { id: 'texnik',      name: 'Texnik xodim',  bg: '#0d9488', home: '/admin/tech-works', icon: Wrench, desc: 'Faqat texnik ishlar (ko‘rish) va o‘z daromadi' },
+  { id: 'texnik',      name: 'Texnik xodim',  bg: '#0d9488', home: '/admin/my-earnings', icon: Wrench, desc: 'Xizmat biriktirish orqali ulush oladi; o‘z daromadi va davomat' },
   { id: 'hodim',       name: 'Hodim',         bg: '#64748b', home: '—',          icon: UserX,        desc: 'Tizimga kirish huquqi yo‘q' },
 ];
 

@@ -1,14 +1,15 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { Edit, Edit3, Eye, FileHeart, MapPin, Phone, Plus, X } from 'lucide-react';
+import { Edit, Edit3, Eye, FileHeart, MapPin, Phone, Plus, Printer, X } from 'lucide-react';
 import { CalendarField } from '../../components/ui/CalendarField';
 import { updatePatient, usePatients, type Patient } from '../store';
-import { labTestDate, useLabTests, useTreatments, treatmentGrandTotal, treatmentTechAmount, type LabTestRecord, type Treatment } from '../clinicalData';
+import { labTestDate, useLabTests, useTreatments, treatmentGrandTotal, treatmentTechAmount, treatmentPayable, type LabTestRecord, type Treatment } from '../clinicalData';
 import { useTechProducts } from '../techStore';
 import { useAuth, getAuthToken } from '../../auth/AuthContext';
 import { MedicalCardModal, PatientProfileModal, calcAge, fmtDate } from './AdminPatients';
 import { TreatmentWizard } from './TreatmentWizard';
 import { Form003View } from './Form003View';
+import { PatientCardA4 } from './PatientCardA4';
 import { DentalChart } from '../components/DentalChart';
 
 type Tab = 'visits' | 'formula' | 'teeth' | 'payments' | 'calls';
@@ -62,9 +63,11 @@ export function AdminPatientPage({ patientId, embedded }: { patientId?: string; 
   const canEditTeeth = DENTAL_EDIT_ROLES.includes(user?.role ?? '');
   // Davolash yozuvini yaratish/tahrirlash — faqat shifokor rollari. Hamshira/laborant: faqat ko'rish.
   const canEditTreatment = ['admin', 'shifokor', 'stomatolog'].includes(role);
+  const canEditPatient = role !== 'hamshira'; // hamshira faqat ko'radi
 
   const [tab, setTab] = useState<Tab>('visits');
   const [cardOpen, setCardOpen] = useState(false);
+  const [a4Open, setA4Open] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [viewing, setViewing] = useState<Treatment | null>(null);
@@ -163,7 +166,7 @@ export function AdminPatientPage({ patientId, embedded }: { patientId?: string; 
   // Qarz = bemorning davolash jami (xizmat + texnik) − to'langan; manfiy bo'lsa 0.
   const patientTreatTotal = treatments
     .filter((t) => (t.patientId ? t.patientId === patient.id : t.patient === patient.fullName))
-    .reduce((s, t) => s + (t.amount ?? 0) + treatmentTechAmount(t, techSaleByName), 0);
+    .reduce((s, t) => s + treatmentPayable(t, techSaleByName), 0);
   const debtSum = Math.max(0, patientTreatTotal - paid);
   const promoCodes = promoCodesFor(promos, patient.id);
 
@@ -191,9 +194,14 @@ export function AdminPatientPage({ patientId, embedded }: { patientId?: string; 
           <button className="admin-btn admin-btn-ghost pp-form-btn" onClick={() => setCardOpen(true)}>
             <FileHeart size={14} /> 043-forma
           </button>
-          <button className="admin-btn admin-btn-ghost" onClick={() => setEditOpen(true)}>
-            <Edit3 size={14} /> Tahrirlash
+          <button className="admin-btn admin-btn-ghost pp-form-btn" onClick={() => setA4Open(true)} title="Barcha tashriflar — A4 PDF">
+            <Printer size={14} /> Tibbiy karta (A4 PDF)
           </button>
+          {canEditPatient && (
+            <button className="admin-btn admin-btn-ghost" onClick={() => setEditOpen(true)}>
+              <Edit3 size={14} /> Tahrirlash
+            </button>
+          )}
         </div>
       </div>
 
@@ -487,6 +495,7 @@ export function AdminPatientPage({ patientId, embedded }: { patientId?: string; 
       {viewing && <Form003View treatment={viewing} onClose={() => setViewing(null)} />}
       {labViewing && <LabViewModal lab={labViewing} onClose={() => setLabViewing(null)} />}
       {cardOpen && <MedicalCardModal patient={patient} onClose={() => setCardOpen(false)} />}
+      {a4Open && <PatientCardA4 patient={patient} onClose={() => setA4Open(false)} />}
       {editOpen && (
         <PatientProfileModal
           patient={patient}

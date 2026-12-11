@@ -1,4 +1,9 @@
-import { useEffect, useSyncExternalStore } from 'react';
+// ESLATMA: statsionar daromadi FAQAT /stationary/earnings API orqali hisoblanadi
+// (useStationaryEarnings + attributeStationaryEarnings). Avval shu faylda to'lovga
+// bog'lanmagan lokal hisoblagichlar ham bor edi — ular ba'zi sahifalarda to'lanmagan
+// ulushni to'liq ko'rsatib, summalar sahifalar orasida farq qilishiga olib kelgan.
+// Yangi lokal hisob qo'shmang — API ni ishlating.
+import { useEffect, useSyncExternalStore , useState} from 'react';
 import { registerRefetcher } from './realtime';
 
 // Statsionar (yotib davolanish) yozuvi.
@@ -84,22 +89,6 @@ export function stationaryTotals(rows: StationaryTreatment[], from: string, to: 
 // Bitta shifokorning davr ichidagi statsionar daromadi:
 //  - olib boruvchi sifatida: ulushdan yo'naltirganga berilgani chegirilgan qism (doctorNet)
 //  - yo'naltirgan sifatida: belgilangan summa (referrerPay)
-export function stationaryDoctorEarnings(
-  rows: StationaryTreatment[], from: string, to: string, empId: string, empName: string,
-) {
-  let attendingNet = 0, referrerPay = 0;
-  const records: StationaryTreatment[] = [];
-  for (const s of stationaryInRange(rows, from, to)) {
-    const c = computeStationary(s);
-    const isAttending = (!!empId && s.doctorId === empId) || (!!s.doctorName && s.doctorName === empName);
-    const isReferrer = (!!empId && s.referrerId === empId) || (!!s.referrerName && s.referrerName === empName);
-    if (isAttending) attendingNet += c.doctorNet;
-    if (isReferrer) referrerPay += c.referrerPay;
-    if (isAttending || isReferrer) records.push(s);
-  }
-  return { attendingNet, referrerPay, total: attendingNet + referrerPay, records };
-}
-
 function fromApi(r: any): StationaryTreatment {
   const days = Number(r.days) || 0;
   const dailyPrice = Number(r.dailyPrice) || 0;
@@ -198,4 +187,83 @@ export async function removeStationary(id: string) {
   await api(`/stationary/${id}`, { method: 'DELETE' });
   state = state.filter((s) => s.id !== id);
   emit();
+}
+
+// === API orqali statsionar daromadi (/stationary/earnings) ============================
+// Server kassaga to'langan ulush asosida (paid/total) olib boruvchi va yo'naltirgan
+// ulushlarini hisoblab beradi. Bu — hisoblashish sahifalari uchun yagona manba.
+export type StationaryEarningRow = {
+  id: string;
+  patientId: string | null;
+  patientName: string;
+  doctorId: string | null;
+  doctorName: string;
+  referrerId: string | null;
+  referrerName: string;
+  department: string | null;
+  admitDate: string;
+  dischargeDate: string | null;
+  effectiveDate: string;
+  status: string;
+  days: number;
+  dailyPrice: number;
+  doctorSharePercent: number;
+  referrerAmount: number;
+  total: number;
+  doctorShareGross: number;
+  referrerPay: number;
+  doctorNet: number;
+  paid: number;
+  paidRatio: number;
+  earnedAttending: number;
+  earnedReferrer: number;
+  earned: number;
+};
+
+let statEarnState: StationaryEarningRow[] = [];
+const statEarnListeners = new Set<() => void>();
+function statEarnEmit() { statEarnListeners.forEach((l) => l()); }
+function statEarnSub(l: () => void) { statEarnListeners.add(l); return () => statEarnListeners.delete(l); }
+let statEarnLoaded = false;
+async function loadStatEarnings() {
+  try {
+    const res = await fetch('/api/stationary/earnings');
+    if (!res.ok) return;
+    const data = await res.json();
+    statEarnState = Array.isArray(data?.rows) ? data.rows : [];
+    statEarnEmit();
+  } catch { /* ignore */ }
+}
+export function useStationaryEarnings(): StationaryEarningRow[] {
+  useEffect(() => {
+    if (!statEarnLoaded) { statEarnLoaded = true; loadStatEarnings(); }
+    const onChange = () => loadStatEarnings();
+    window.addEventListener('ssd:data-changed', onChange);
+    return () => window.removeEventListener('ssd:data-changed', onChange);
+  }, []);
+  return useSyncExternalStore(statEarnSub, () => statEarnState, () => statEarnState);
+}
+
+// Bitta xodim uchun davr ichidagi statsionar daromadi — server hisoblagan qiymatlardan.
+// Sana — effectiveDate (chiqarilgan sana, bo'lmasa yotgan sana).
+export function attributeStationaryEarnings(
+  rows: StationaryEarningRow[], from: string, to: string, empId: string, empName: string,
+) {
+  let attendingNet = 0, referrerPay = 0;
+  const records: Array<StationaryEarningRow & { role: string }> = [];
+  for (const r of rows) {
+    const d = r.effectiveDate;
+    if (!d || d < from || d > to) continue;
+    const isAttending = (!!empId && r.doctorId === empId) || (!!r.doctorName && r.doctorName === empName);
+    const isReferrer  = (!!empId && r.referrerId === empId) || (!!r.referrerName && r.referrerName === empName);
+    if (!isAttending && !isReferrer) continue;
+    const a = isAttending ? r.earnedAttending : 0;
+    const rp = isReferrer ? r.earnedReferrer : 0;
+    attendingNet += a;
+    referrerPay += rp;
+    const role = isAttending && isReferrer ? 'both' : isAttending ? 'attending' : 'referrer';
+    records.push({ ...r, role });
+  }
+  records.sort((a, b) => (b.effectiveDate || '').localeCompare(a.effectiveDate || ''));
+  return { attendingNet, referrerPay, total: attendingNet + referrerPay, records };
 }

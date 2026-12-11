@@ -77,6 +77,7 @@ export const labResultsTable = pgTable(
     price: integer("price").notNull().default(0),
     paymentStatus: text("payment_status").notNull().default("unpaid"), // unpaid | paid | partial
     queueItemId: text("queue_item_id"), // Qaysi navbatdan kelyotgani
+    serviceId: text("service_id"), // Xizmat katalogi ID (narx va davolash bog'lanishi shu orqali)
   },
   (t) => ({
     byPatient: index("lab_patient_idx").on(t.patientId),

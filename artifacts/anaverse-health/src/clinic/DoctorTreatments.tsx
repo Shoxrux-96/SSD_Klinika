@@ -24,12 +24,17 @@ export function DoctorTreatments() {
   const allTreatments = useTreatments();
   const queue = useQueue();
 
+  // Faqat shu shifokor/stomatologga tegishli davolashlar va navbat —
+  // backend doctor maydoniga id yoki ism yozishi mumkin (legacy), shuning
+  // uchun ikkala formatni ham tekshiramiz.
+  const mine = (ref: string | null | undefined) =>
+    !!ref && (ref === user?.id || ref === user?.fullName);
   const treatments = useMemo(
-    () => allTreatments.filter((t) => t.doctor === user?.fullName),
+    () => allTreatments.filter((t) => mine(t.doctor)),
     [allTreatments, user],
   );
   const myQueue = useMemo(
-    () => queue.filter((q) => q.doctor === user?.fullName && q.status !== 'tugatildi'),
+    () => queue.filter((q) => mine(q.doctor) && q.status !== 'tugatildi'),
     [queue, user],
   );
   // Qabulga avval "kabinetda" bo'lganlar, keyin "navbatda" turganlar

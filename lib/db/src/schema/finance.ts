@@ -10,6 +10,7 @@ export const transactionsTable = pgTable("transactions", {
   serviceId: text("service_id"),
   employeeId: text("employee_id"),
   description: text("description"),
+  labResultId: text("lab_result_id"), // laboratoriya to'lovi bo'lsa — buyurtma ID si (qisman to'lovlar shu orqali)
   date: text("date").notNull(),
   createdAt: bigint("created_at", { mode: "number" }).notNull(),
 });

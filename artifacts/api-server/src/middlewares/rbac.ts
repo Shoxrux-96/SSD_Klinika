@@ -33,7 +33,7 @@ const DOCTOR_WRITE: Role[] = ["admin", "shifokor"];                        // da
 const LAB_WRITE: Role[] = ["admin", "laborant"];                           // lab natija yozish
 const REGISTRAR_PLUS_DOCTOR: Role[] = ["admin", "registrator", "shifokor"]; // qabul boshqarish
 // Hamshira ishlari nazorati: hamshira o'zi kiritadi, admin va registrator nazorat qiladi.
-const NURSE_OVERSIGHT: Role[] = ["admin", "registrator", "hamshira"];
+const NURSE_OVERSIGHT: Role[] = ["admin", "kassir", "registrator", "hamshira"];
 
 const RULES: Rule[] = [
   // --- Tizim boshqaruvi (faqat admin) ---
@@ -75,7 +75,8 @@ const RULES: Rule[] = [
   { path: "/services",          methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ADMIN_ONLY },
   { path: "/service-categories", methods: ["GET"], roles: ALL_STAFF },
   { path: "/service-categories", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ADMIN_ONLY },
-  { path: "/assignments",       methods: ["GET"], roles: ALL_STAFF },
+  // GET /assignments: anonim → bo'sh ro'yxat (services.ts); xodim → to'liq.
+  { path: "/assignments",       methods: ["GET"], roles: [...ALL_STAFF, "texnik", "hodim"] },
   { path: "/assignments",       methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ADMIN_ONLY },
 
   // --- Klinik yozuvlar (ko'rish — hamma, yozish — shifokor/laborant alohida) ---
@@ -94,6 +95,9 @@ const RULES: Rule[] = [
   { path: "/prescriptions", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: DOCTOR_WRITE },
 
   // Laboratoriya — ko'rish hamma, yozish faqat laborant (shifokor faqat ko'radi)
+  // Laboratoriya buyurtmasi (laborant qabulda xizmat tanlaydi) va kassa to'lovi
+  { path: "/lab-results/order", methods: ["POST"], roles: LAB_WRITE },
+  { path: "/lab-payments", methods: ["POST"], roles: FINANCE_PLUS_REG },
   { path: "/lab-results", methods: ["GET"], roles: ALL_STAFF },
   { path: "/lab-results", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: LAB_WRITE },
 
@@ -101,6 +105,8 @@ const RULES: Rule[] = [
 
   // --- Moliya (kassir — yagona to'liq moliya roli; registrator kassada ishlaydi) ---
   // To'lov tarixini shifokor ham o'qiydi (bemor sahifasidagi "To'lovlar" tabi uchun) — faqat GET.
+  // O'z to'lovlari (daromad hisobi uchun) — barcha xodimlar; findRule eng uzun prefiksni tanlaydi.
+  { path: "/transactions/mine", methods: ["GET"], roles: [...ALL_STAFF, "stomatolog", "texnik"] },
   { path: "/transactions", methods: ["GET"], roles: FINANCE_PLUS_REG },
   { path: "/transactions", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: FINANCE_PLUS_REG },
   // Har bir xodim o'z oyligini ko'ra oladi (crud'dan oldin, aniqroq prefiks).
@@ -130,13 +136,6 @@ const RULES: Rule[] = [
   { path: "/tech-products", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ADMIN_ONLY },
   { path: "/tech-orders",   methods: ["GET"], roles: ["admin", "shifokor", "kassir"] },
   { path: "/tech-orders",   methods: ["POST", "PUT", "PATCH", "DELETE"], roles: DOCTOR_WRITE },
-  { path: "/tech-jobs",     methods: ["GET"], roles: ["admin", "shifokor", "kassir", "texnik"] },
-  { path: "/tech-jobs",     methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ADMIN_ONLY },
-  // Texnik ish topshiriqlari — texnik hodim ko'radi/boshlaydi/yakunlaydi; shifokor yaratadi; kassir to'lovni belgilaydi.
-  { path: "/tech-works",    methods: ["GET"], roles: ["admin", "shifokor", "kassir", "texnik", "registrator"] },
-  { path: "/tech-works",    methods: ["POST"], roles: ["admin", "shifokor"] },
-  { path: "/tech-works",    methods: ["PATCH"], roles: ["admin", "shifokor", "kassir", "texnik", "registrator"] },
-  { path: "/tech-works",    methods: ["PUT", "DELETE"], roles: ADMIN_ONLY },
 
   // --- Hamshira xizmatlari katalogi — admin yaratadi/narxlaydi; hamshira va registrator ko'radi.
   { path: "/nurse-services", methods: ["GET"], roles: ["admin", "hamshira", "registrator", "kassir"] },
@@ -144,6 +143,11 @@ const RULES: Rule[] = [
   // --- Hamshira ishlari jurnali — hamshira o'zi kiritadi; admin/registrator nazorat qiladi.
   { path: "/nurse-jobs",    methods: ["GET"], roles: NURSE_OVERSIGHT },
   { path: "/nurse-jobs",    methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ["admin", "hamshira"] },
+  // --- Statsionar kunlik hamshira topshiriqlari — shifokor/stomatolog rejalashtiradi, hamshira bajaradi.
+  { path: "/nurse-assignments", methods: ["GET"], roles: ["admin", "shifokor", "hamshira", "registrator", "kassir"] },
+  { path: "/nurse-assignments", methods: ["POST", "PUT", "DELETE"], roles: ["admin", "shifokor"] },
+  // PATCH — shifokor rejani o'zgartirishi yoki hamshira "bajardim" deb belgilashi uchun.
+  { path: "/nurse-assignments", methods: ["PATCH"], roles: ["admin", "shifokor", "hamshira"] },
 
   // --- Tish kartasi: hamma ko'radi; yozish — admin, shifokor (stomatolog), texnik ---
   { path: "/dental-chart", methods: ["GET"], roles: [...ALL_STAFF, "texnik"] },
@@ -160,6 +164,7 @@ const RULES: Rule[] = [
 const PUBLIC_PREFIXES = ["/healthz", "/docs", "/openapi", "/auth/", "/public/", "/geo/"];
 
 // Bosh sahifa uchun public GET endpoints (auth.ts'ga mos)
+// /employees — anonim uchun faqat publicProfile (doctors.ts); /assignments — ichki (ulush foizlari), faqat xodimlarga.
 const PUBLIC_GET = new Set(["/employees", "/services", "/service-categories", "/assignments"]);
 const PUBLIC_SETTING_KEYS = new Set(["ssd-contact-settings", "ssd-promo-settings", "ssd-clinic-info"]);
 

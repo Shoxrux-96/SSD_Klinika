@@ -7,7 +7,11 @@ import {
   BarChart, LineChart, PeriodTabs, StatTile, usePeriod, bucketize, dashboardCss, fmtSom, fmtNumber,
   TopList, DonutChart, type TopRow,
 } from '../components/DashboardCharts';
-import { Award, Microscope, PackageOpen } from 'lucide-react';
+import { Award, Microscope, PackageOpen, Crown, HeartPulse, Wrench, Layers, Building2 } from 'lucide-react';
+import {
+  useStatsDeps, computeStaffStats, computeServiceStats, computeDirectionStats,
+  roleStats, topStaff, topServicesBy,
+} from '../analytics';
 import {
   useAppointments, usePatients, useQueue, useEmployees, useServices,
 } from '../store';
@@ -50,6 +54,16 @@ export function AdminOverview() {
 
   const { from: periodFrom } = useMemo(() => periodWindow(period), [period]);
 
+  // Reyting bloklari — YAGONA analitika manbasidan (admin/analytics.ts), ya'ni
+  // AdminPayroll va "Mening daromadim" bilan bir xil formulalar.
+  const rangeFrom = useMemo(() => new Date(periodFrom).toISOString().slice(0, 10), [periodFrom]);
+  const rangeTo = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const statsDeps = useStatsDeps();
+  const staffStats = useMemo(() => computeStaffStats(statsDeps, rangeFrom, rangeTo), [statsDeps, rangeFrom, rangeTo]);
+  const svcStats = useMemo(() => computeServiceStats(statsDeps, rangeFrom, rangeTo), [statsDeps, rangeFrom, rangeTo]);
+  const dirStats = useMemo(() => computeDirectionStats(statsDeps, rangeFrom, rangeTo), [statsDeps, rangeFrom, rangeTo]);
+  const roleRows = useMemo(() => roleStats(staffStats), [staffStats]);
+
   // Davrga mos tranzaksiyalar/davolashlar (tile'lar davr bo'yicha filtr qilinsin)
   const incomes = useMemo(
     () => txns.filter((t) => t.type === 'income' && t.createdAt >= periodFrom),
@@ -84,79 +98,35 @@ export function AdminOverview() {
   const treatmentSeries = useMemo(() => bucketize(treatments, (t) => t.date, () => 1, period), [treatments, period]);
   const treatmentAmtSeries = useMemo(() => bucketize(treatments, (t) => t.date, (t) => t.amount ?? 0, period), [treatments, period]);
 
-  const isLabName = (name?: string) => !!name && /lab|tahlil|analiz|anali[zs]/i.test(name);
+  const topServices = useMemo(() => topServicesBy(svcStats, 'revenue'), [svcStats]);
+  const topServicesByCount = useMemo(() => topServicesBy(svcStats, 'count'), [svcStats]);
+  const topDoctors = useMemo(() => topStaff(staffStats, ['shifokor'], 'share'), [staffStats]);
+  const topDentists = useMemo(() => topStaff(staffStats, ['stomatolog'], 'share'), [staffStats]);
+  const topLaborants = useMemo(() => topStaff(staffStats, ['laborant'], 'share'), [staffStats]);
+  const topNurses = useMemo(() => topStaff(staffStats, ['hamshira'], 'share'), [staffStats]);
+  const topTechs = useMemo(() => topStaff(staffStats, ['texnik'], 'share'), [staffStats]);
+  const topEarners = useMemo(() => topStaff(staffStats, null, 'total'), [staffStats]);
 
-  // --- Top services (by revenue and by count) ---
-  const topServices = useMemo<TopRow[]>(() => {
-    const map = new Map<string, { count: number; revenue: number }>();
-    for (const t of treatments) {
-      const name = t.service ?? (t.services?.[0] ?? '—');
-      if (!name) continue;
-      const cur = map.get(name) ?? { count: 0, revenue: 0 };
-      cur.count += 1;
-      cur.revenue += t.amount ?? 0;
-      map.set(name, cur);
-    }
-    return [...map.entries()]
-      .sort((a, b) => b[1].revenue - a[1].revenue)
-      .slice(0, 10)
-      .map(([label, v]) => ({ label, value: v.revenue, sub: `${v.count} marta` }));
-  }, [treatments]);
-
-  const topServicesByCount = useMemo<TopRow[]>(() => {
-    const map = new Map<string, number>();
-    for (const t of treatments) {
-      const name = t.service ?? (t.services?.[0] ?? '—');
-      if (!name) continue;
-      map.set(name, (map.get(name) ?? 0) + 1);
-    }
-    return [...map.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 10)
-      .map(([label, value]) => ({ label, value }));
-  }, [treatments]);
-
-  // --- Top doctors (shifokorlar) ---
-  const topDoctors = useMemo<TopRow[]>(() => {
-    const map = new Map<string, { count: number; revenue: number }>();
-    for (const t of treatments) {
-      if (!t.doctor) continue;
-      if (isLabName(t.service)) continue; // exclude lab services
-      const cur = map.get(t.doctor) ?? { count: 0, revenue: 0 };
-      cur.count += 1;
-      cur.revenue += t.amount ?? 0;
-      map.set(t.doctor, cur);
-    }
-    return [...map.entries()]
-      .sort((a, b) => b[1].revenue - a[1].revenue)
-      .slice(0, 10)
-      .map(([label, v]) => ({ label, value: v.revenue, sub: `${v.count} ta bemor` }));
-  }, [treatments]);
-
-  // --- Top laborants (laboratoriya xizmatlarini bajargan shifokorlar/laborantlar) ---
-  const topLaborants = useMemo<TopRow[]>(() => {
-    const map = new Map<string, { count: number; revenue: number }>();
-    for (const t of treatments) {
-      if (!isLabName(t.service)) continue;
-      const key = t.doctor || '—';
-      const cur = map.get(key) ?? { count: 0, revenue: 0 };
-      cur.count += 1;
-      cur.revenue += t.amount ?? 0;
-      map.set(key, cur);
-    }
-    return [...map.entries()]
-      .sort((a, b) => b[1].revenue - a[1].revenue)
-      .slice(0, 10)
-      .map(([label, v]) => ({ label, value: v.revenue, sub: `${v.count} ta tahlil` }));
-  }, [treatments]);
-
-  // --- Service revenue donut (top 9 + others) ---
+  // Xizmatlar bo'yicha tushum ulushi (top 9 + qolganlari)
   const serviceDonut = useMemo<TopRow[]>(() => {
     if (!topServices.length) return [];
     if (topServices.length <= 10) return topServices;
-    const rest = topServices.slice(9).reduce((s, r) => s + r.value, 0);
+    const rest = topServices.slice(9).reduce((s2, r) => s2 + r.value, 0);
     return [...topServices.slice(0, 9), { label: 'Boshqalar', value: rest }];
   }, [topServices]);
+
+  const roleDonut = useMemo<TopRow[]>(
+    () => roleRows.filter((r) => r.total > 0).map((r) => ({ label: r.label, value: Math.round(r.total) })),
+    [roleRows],
+  );
+  const dirDonut = useMemo<TopRow[]>(
+    () => dirStats.map((d) => ({ label: d.name, value: Math.round(d.revenue), sub: `${d.count} marta` })),
+    [dirStats],
+  );
+  const staffTotals = useMemo(() => staffStats.reduce(
+    (a, r) => ({ work: a.work + r.workCount, share: a.share + r.share, salary: a.salary + r.salary }),
+    { work: 0, share: 0, salary: 0 },
+  ), [staffStats]);
 
   return (
     <section className="admin-page">
@@ -243,7 +213,7 @@ export function AdminOverview() {
       <div className="dc-period-head" style={{ marginTop: 28 }}>
         <div>
           <h3>Top ko‘rsatkichlar</h3>
-          <p>Eng daromadli xizmatlar, shifokorlar va laborantlar reytingi — kamida 10 element</p>
+          <p>Xizmatlar, shifokorlar, stomatologlar, laborantlar, hamshiralar, texnik xodimlar va rollar bo'yicha reyting — daromad hisobi bilan bir manbadan</p>
         </div>
       </div>
 
@@ -280,12 +250,98 @@ export function AdminOverview() {
           <TopList rows={topLaborants} color="#0891b2" format={fmtSom} />
         </div>
 
+        <div className="dc-panel">
+          <div className="dc-panel-head">
+            <h4><Award size={14} style={{ verticalAlign: '-2px', marginRight: 6 }} />Top stomatologlar</h4>
+            <small>{topDentists.length} ta</small>
+          </div>
+          <TopList rows={topDentists} color="#0d9488" format={fmtSom} />
+        </div>
+
+        <div className="dc-panel">
+          <div className="dc-panel-head">
+            <h4><HeartPulse size={14} style={{ verticalAlign: '-2px', marginRight: 6 }} />Top hamshiralar</h4>
+            <small>{topNurses.length} ta</small>
+          </div>
+          <TopList rows={topNurses} color="#db2777" format={fmtSom} />
+        </div>
+
+        <div className="dc-panel">
+          <div className="dc-panel-head">
+            <h4><Wrench size={14} style={{ verticalAlign: '-2px', marginRight: 6 }} />Top texnik xodimlar</h4>
+            <small>{topTechs.length} ta</small>
+          </div>
+          <TopList rows={topTechs} color="#ea580c" format={fmtSom} />
+        </div>
+
+        <div className="dc-panel">
+          <div className="dc-panel-head">
+            <h4><Crown size={14} style={{ verticalAlign: '-2px', marginRight: 6 }} />Top daromadli xodimlar</h4>
+            <small>ulush + maosh</small>
+          </div>
+          <TopList rows={topEarners} color="#10b981" format={fmtSom} />
+        </div>
+
+        <div className="dc-panel">
+          <div className="dc-panel-head">
+            <h4><Layers size={14} style={{ verticalAlign: '-2px', marginRight: 6 }} />Yo'nalishlar bo'yicha tushum</h4>
+            <small>{fmtSom(dirDonut.reduce((s2, r) => s2 + r.value, 0))}</small>
+          </div>
+          <TopList rows={dirDonut} color="#6366f1" format={fmtSom} />
+        </div>
+
+        <div className="dc-panel">
+          <div className="dc-panel-head">
+            <h4><Building2 size={14} style={{ verticalAlign: '-2px', marginRight: 6 }} />Rollar bo'yicha daromad</h4>
+            <small>{fmtSom(roleDonut.reduce((s2, r) => s2 + r.value, 0))}</small>
+          </div>
+          <DonutChart rows={roleDonut} format={fmtSom} />
+        </div>
+
         <div className="dc-panel dc-top-full">
           <div className="dc-panel-head">
             <h4><DollarSign size={14} style={{ verticalAlign: '-2px', marginRight: 6 }} />Xizmatlar bo‘yicha daromad ulushi</h4>
             <small>{fmtSom(serviceDonut.reduce((s, r) => s + r.value, 0))}</small>
           </div>
           <DonutChart rows={serviceDonut} format={fmtSom} />
+        </div>
+      </div>
+
+      <div className="dc-panel" style={{ marginTop: 16 }}>
+        <div className="dc-panel-head">
+          <h4><Users size={14} style={{ verticalAlign: '-2px', marginRight: 6 }} />Rollar bo'yicha hisobot</h4>
+          <small>{periodLabel} · {fmtNumber(staffTotals.work)} ta xizmat</small>
+        </div>
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead><tr>
+              <th>Rol</th><th className="admin-cell-right">Xodim</th><th className="admin-cell-right">Xizmat soni</th>
+              <th className="admin-cell-right">Tushum</th><th className="admin-cell-right">Ulush</th>
+              <th className="admin-cell-right">Maosh</th><th className="admin-cell-right">Jami</th>
+            </tr></thead>
+            <tbody>
+              {roleRows.map((r) => (
+                <tr key={r.role}>
+                  <td><strong>{r.label}</strong></td>
+                  <td className="admin-cell-right">{r.people}</td>
+                  <td className="admin-cell-right">{fmtNumber(r.workCount)}</td>
+                  <td className="admin-cell-right">{fmtSom(r.revenue)}</td>
+                  <td className="admin-cell-right">{fmtSom(r.share)}</td>
+                  <td className="admin-cell-right">{fmtSom(r.salary)}</td>
+                  <td className="admin-cell-right"><strong>{fmtSom(r.total)}</strong></td>
+                </tr>
+              ))}
+              {roleRows.length === 0 && <tr><td colSpan={7} className="admin-empty">Ma'lumot yo'q</td></tr>}
+            </tbody>
+            <tfoot><tr>
+              <th>Jami</th><th className="admin-cell-right">{staffStats.length}</th>
+              <th className="admin-cell-right">{fmtNumber(staffTotals.work)}</th>
+              <th className="admin-cell-right">—</th>
+              <th className="admin-cell-right">{fmtSom(staffTotals.share)}</th>
+              <th className="admin-cell-right">{fmtSom(staffTotals.salary)}</th>
+              <th className="admin-cell-right">{fmtSom(staffTotals.share + staffTotals.salary)}</th>
+            </tr></tfoot>
+          </table>
         </div>
       </div>
 

@@ -8,7 +8,11 @@ import {
 } from '../attendanceStore';
 import { usePayroll, SalaryModal, upsertEntry, type PayrollEntry } from './AdminPayroll';
 import { useAssignments, makeShareLookup } from '../store';
-import { useStationary, stationaryDoctorEarnings } from '../stationaryStore';
+import { useStationaryEarnings, attributeStationaryEarnings } from '../stationaryStore';
+import { usePaymentRows } from '../paymentsStore';
+import {
+  treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings, labReferralBonus, techReferralBonus,
+} from '../earnings';
 import { useLabTests, labTestDate, useTreatments } from '../clinicalData';
 import { useNurseJobs } from '../nurseStore';
 import { TYPE_OPTIONS, typeKeyFor } from './EmployeeList';
@@ -98,7 +102,8 @@ export function AdminAttendancePayroll({
 
   const employees = useEmployees().filter((e) => !e.archived);
   const services = useServices();
-  const stationary = useStationary();
+  const statEarnRows = useStationaryEarnings();
+  const payments = usePaymentRows();
   const appointments = useAppointments();
   const attendance = useAttendance();
   const payroll = usePayroll();
@@ -203,57 +208,25 @@ export function AdminAttendancePayroll({
       else if (s === 'kech') kech++;
       else if (s === 'kelmagan') kelmagan++;
     }
-    if (e.category === 'medical') {
-      let share = 0, visits = 0;
-      for (const a of appointments) {
-        if (a.doctor !== e.fullName || a.status !== 'keldi' || a.date < from || a.date > to) continue;
-        share += priceOf(e.fullName, a.service).share;
-        visits++;
-      }
-      // Yakunlangan davolashlar ulushi (AdminPayroll/MyEarnings bilan bir xil manba).
-      for (const t of treatments) {
-        if (!(t.doctor === e.fullName || t.doctor === e.id)) continue;
-        if (t.date < from || t.date > to || t.status !== 'yakunlandi') continue;
-        const svcName = t.service ?? t.services?.[0] ?? '';
-        const price = Number(t.amount) || 0;
-        share += (price * shareFor(e.fullName, svcName)) / 100;
-      }
-      // Laboratoriyaga yo'naltirish bonusi (admin har shifokorга belgilaган bonus × soni).
-      const labBonusPer = payroll[e.id]?.labBonus ?? 0;
-      if (labBonusPer > 0) {
-        for (const l of labTests) {
-          const ref = l.labDoctor;
-          if (!ref || (ref !== e.id && ref !== e.fullName)) continue;
-          const dd = labTestDate(l);
-          if (!dd || dd < from || dd > to) continue;
-          share += labBonusPer;
-        }
-      }
-      // Statsionar daromadi (olib boruvchi + yo'naltirgan) shu davr uchun
-      const stat = stationaryDoctorEarnings(stationary, from, to, e.id, e.fullName);
-      share += stat.total;
-      // Yillik ko'rinishda oylik har oy uchun — shu sababli base × oy soni
-      const monthsCount = view === 'year' ? 12 : 1;
-      const gross = base * monthsCount;
-      const tax = gross * INCOME_TAX;
-      return { e, cur, base: gross, keldi, kech, kelmagan, visits, tax, share, net: gross - tax + share };
-    }
+    // -----------------------------------------------------------------
+    // Daromad — ../earnings.ts dagi YAGONA formulalar (AdminPayroll,
+    // Kassa, DoctorIncome, MyEarnings bilan aynan bir xil).
+    // Oldin bu sahifa qabullardan ham ulush qo'shardi va maoshni davomatga
+    // bog'lamasdi (base x oy soni) — shuning uchun summalar boshqa edi.
+    // -----------------------------------------------------------------
+    const statIds = new Set(statEarnRows.map((r) => r.id));
+    const treat = treatShareFromPayments(payments, from, to, e.id, e.fullName, shareFor, statIds);
+    const stat = attributeStationaryEarnings(statEarnRows, from, to, e.id, e.fullName);
+    const labRef = labReferralBonus(labTests, from, to, e.id, e.fullName, payroll[e.id]?.labBonus ?? 0);
+    const lab = labWorkEarnings(payments, labTests, serviceByName, shareFor, from, to, e.id, e.fullName);
+    const nurse = nurseEarnings(nurseJobs, from, to, e.id);
+    const tech = techShareFromPayments(payments, services, assignments, from, to, e.id);
+    const techRef = techReferralBonus(treatments, from, to, e.id, e.fullName, payroll[e.id]?.techBonus ?? 0);
+    const share = treat.total + stat.total + labRef.total + lab.total + nurse.total + tech.total + techRef.total;
+    // Maosh — davomatga bog'langan (barcha sahifalarda bir xil).
     const s = salaryInRange(e.id, base, from, to);
-    // Service xodim qo'shimcha daromadi: laborant lab ulushi + hamshira nurse bonusi.
-    let extra = 0;
-    for (const l of labTests) {
-      if (l.laborant !== e.fullName && l.laborant !== e.id) continue;
-      const dd = labTestDate(l);
-      if (!dd || dd < from || dd > to) continue;
-      const svc = serviceByName.get(l.testType);
-      const price = svc ? (svc.currency === 'som' ? svc.price : (svc.somValue ?? svc.price)) : 0;
-      extra += price * (shareFor(e.fullName, l.testType) / 100);
-    }
-    for (const j of nurseJobs) {
-      if (j.employeeId === e.id && j.date >= from && j.date <= to) extra += Number(j.amount) || 0;
-    }
-    return { e, cur, base: view === 'year' ? base * 12 : base, keldi, kech, kelmagan, visits: 0, tax: s.tax, share: extra, net: s.net + extra };
-  }), [filtered, payroll, days, statusMap, appointments, from, to, serviceByName, shareFor, view, stationary, labTests, nurseJobs, treatments]); // eslint-disable-line react-hooks/exhaustive-deps
+    return { e, cur, base: s.gross, keldi, kech, kelmagan, visits: treat.count, tax: s.tax, share, net: s.net + share };
+  }), [filtered, payroll, days, statusMap, from, to, serviceByName, shareFor, view, statEarnRows, payments, labTests, nurseJobs]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const periodTotals = useMemo(() => {
     const t = { base: 0, tax: 0, share: 0, net: 0 };

@@ -1,6 +1,8 @@
 import app from "./app";
 import { logger } from "./lib/logger";
 import { initRealtime } from "./lib/realtime";
+import { ensureSchema } from "./lib/ensureSchema";
+import { startQueueCleanup } from "./lib/queueCleanup";
 
 if (
   process.env.NODE_ENV === "production" &&
@@ -31,6 +33,13 @@ const port = Number(rawPort);
 if (Number.isNaN(port) || port <= 0) {
   throw new Error(`Invalid PORT value: "${rawPort}"`);
 }
+
+(async () => {
+  await ensureSchema();
+  startQueueCleanup();
+})().catch((err) => {
+  logger.warn({ err }, "ensureSchema failed (continuing)");
+});
 
 const server = app.listen(port, (err) => {
   if (err) {

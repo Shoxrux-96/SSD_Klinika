@@ -52,7 +52,7 @@ const ROLE_HOME: Record<string, string> = {
   registrator: "/reception",
   kassir: "/cashier",
   hamshira: "/clinic",
-  texnik: "/admin/tech-works",
+  texnik: "/admin/my-earnings",
   hodim: "/no-access",
 };
 

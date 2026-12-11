@@ -20,10 +20,10 @@ import {
   LogOut,
   Menu,
   FlaskConical,
-  Package,
   PhoneCall,
   Pill,
   Settings,
+  Package,
   Receipt,
   Shield,
   Stethoscope,
@@ -43,7 +43,6 @@ const FINANCE: Role[] = ['admin', 'kassir'];
 const DOCTORS: Role[] = ['admin', 'shifokor'];
 const LAB: Role[] = ['admin', 'laborant', 'shifokor'];
 const REPORTS: Role[] = ['admin', 'kassir', 'shifokor'];
-const INVENTORY: Role[] = ['admin', 'shifokor', 'kassir', 'texnik'];
 
 const topItems: NavItem[] = [
   { to: '/admin', end: true, icon: LayoutDashboard, label: 'Dashboard', roles: ALL },
@@ -54,7 +53,6 @@ const topItems: NavItem[] = [
   { to: '/admin/patients', icon: Users, label: 'Bemorlar', roles: ALL },
   { to: '/admin/treatments', icon: ClipboardList, label: 'Davolash tarixi', roles: DOCTORS },
   { to: '/admin/laboratory', icon: FlaskConical, label: 'Laboratoriya', roles: LAB },
-  { to: '/admin/tech-works', icon: Package, label: 'Texnik ishlar', roles: INVENTORY },
   { to: '/admin/my-earnings', icon: Wallet, label: 'Mening daromadim', roles: ['texnik'], adminHidden: true },
   { to: '/admin/staff', icon: UserCog, label: 'Hodimlar', roles: ALL },
   { to: '/admin/services', icon: Briefcase, label: 'Xizmatlar', roles: ALL },
@@ -89,14 +87,11 @@ export function AdminLayout() {
   const role = user?.role;
 
   const visibleTopItems = topItems.filter((it) => canSee(it, role));
-  // Texnik xodim faqat "Texnik ishlar" va dashboard sahifasini ko'radi
+  // Texnik xodim faqat o'z daromadi va davomat sahifasini ko'radi
   const path = location.pathname.replace(/^\/+/, '/');
-  if (role === 'texnik'
-      && !path.startsWith('/admin/tech-works')
-      && !path.startsWith('/admin/tech-dashboard')
-      && !path.startsWith('/admin/my-earnings')
-      && !path.startsWith('/admin/attendance')) {
-    return <Navigate to="/admin/tech-works" replace />;
+  const TEXNIK_PATHS = ['/admin/my-earnings', '/admin/attendance'];
+  if (role === 'texnik' && !TEXNIK_PATHS.some((pfx) => path.startsWith(pfx))) {
+    return <Navigate to="/admin/my-earnings" replace />;
   }
   return (
     <div className={`admin-shell${sidebarOpen ? ' is-mobile-open' : ''}`}>

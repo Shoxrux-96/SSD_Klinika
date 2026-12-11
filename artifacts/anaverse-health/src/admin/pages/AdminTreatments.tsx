@@ -76,7 +76,7 @@ export function AdminTreatments() {
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return treatments.filter((t) => {
-      if (onlyMine && t.doctor !== myName) return false;
+      if (onlyMine && t.doctor !== myName && t.doctor !== user?.id) return false;
       if (needle && !t.patient.toLowerCase().includes(needle)) return false;
       if (serviceFilter !== 'all' && t.service !== serviceFilter) return false;
       if (doctorFilter !== 'all' && t.doctor !== doctorFilter) return false;
@@ -113,7 +113,7 @@ export function AdminTreatments() {
       </div>
 
       {tab === 'statsionar' ? (
-        <section className="admin-card"><StationaryTreatments onlyDoctor={onlyMine ? myName : undefined} /></section>
+        <section className="admin-card"><StationaryTreatments onlyDoctor={onlyMine ? { id: user?.id ?? '', name: myName } : undefined} /></section>
       ) : (
       <section className="admin-card">
         <div className="tr-toolbar">
@@ -184,7 +184,7 @@ export function AdminTreatments() {
                   <td>{t.date}</td>
                   <td className="admin-cell-right"><strong>{formatSom(treatmentGrandTotal(t, techSaleByName))}</strong></td>
                   <td><span className={`admin-chip chip-${t.status === 'yakunlandi' ? 'ok' : t.status === 'davolanmoqda' ? 'wait' : 'muted'}`}>{t.status}</span></td>
-                  <td className="admin-cell-right">
+                  <td className="admin-cell-right"><div className="tr-actions">
                     <button className="admin-icon-btn sm" aria-label="Ko'rish" title="Tibbiy karta" onClick={() => setViewing(t)}><Eye size={14} /></button>
                     {(() => {
                       // 1 kunlik grace: yakunlangan bo'lsa ham, davolash sanasi bugun yoki
@@ -212,7 +212,7 @@ export function AdminTreatments() {
                         onClick={() => { setDeleteErr(null); setDeleting(t); }}
                       ><Trash2 size={14} /></button>
                     )}
-                  </td>
+                  </div></td>
                 </tr>
               ))}
             </tbody>
@@ -298,6 +298,20 @@ const trDelCss = `
 .trdel-modal p { margin:0 0 16px; font-size:13.5px; color:#475569; line-height:1.55; }
 .trdel-err { background:#fef2f2; border:1px solid #fecaca; color:#b91c1c; border-radius:8px; padding:8px 10px; font-size:12.5px; margin-bottom:12px; }
 .trdel-actions { display:flex; gap:10px; justify-content:center; }
+.tr-actions {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  gap: 6px !important;
+  flex-wrap: nowrap !important;
+  white-space: nowrap !important;
+}
+.tr-actions .admin-icon-btn {
+  display: inline-grid !important;
+  flex: 0 0 auto !important;
+  margin: 0 !important;
+}
 .admin-icon-btn-danger:hover { background:#fef2f2 !important; color:#dc2626 !important; border-color:#fecaca !important; }
 .admin-btn-danger { background:#dc2626; border:1px solid #dc2626; color:#fff; display:inline-flex; align-items:center; gap:6px; }
 .admin-btn-danger:hover:not(:disabled) { background:#b91c1c; border-color:#b91c1c; }

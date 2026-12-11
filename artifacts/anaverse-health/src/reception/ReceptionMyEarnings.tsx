@@ -20,6 +20,7 @@ function somShort(n: number): string {
 }
 function todayYM(): string { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; }
 function todayY(): string { return String(new Date().getFullYear()); }
+function todayYMD(): string { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
 
 const WEEKDAYS = ['Dush', 'Sesh', 'Chor', 'Pay', 'Jum', 'Shan', 'Yak']; // dushanbadan boshlab
 const STATUS: Record<AttendanceStatus, { label: string; short: string; cls: string }> = {
@@ -36,10 +37,12 @@ export function ReceptionMyEarnings() {
   const payroll = usePayroll();
   const records = useAttendance(); // davomat yozuvlari (serverdan, saqlangan)
 
-  const [view, setView] = useState<'monthly' | 'yearly'>('monthly');
+  const [view, setView] = useState<'daily' | 'monthly' | 'yearly'>('monthly');
+  const [day, setDay] = useState(todayYMD());
   const [ym, setYm] = useState(todayYM());
   const [year, setYear] = useState(todayY());
   const monthly = view === 'monthly';
+  const daily = view === 'daily';
 
   const me = useMemo(
     () => employees.find((e) => e.id === user?.id || (user?.fullName && e.fullName === user.fullName)),
@@ -48,13 +51,14 @@ export function ReceptionMyEarnings() {
   const base = me ? (payroll[me.id]?.baseSalary ?? 0) : 0;
 
   const { from, to, label } = useMemo(() => {
+    if (daily) return { from: day, to: day, label: day };
     if (monthly) {
       const [y, m] = ym.split('-').map(Number);
       const last = new Date(y, m, 0).getDate();
       return { from: `${ym}-01`, to: `${ym}-${pad(last)}`, label: ym };
     }
     return { from: `${year}-01-01`, to: `${year}-12-31`, label: year };
-  }, [monthly, ym, year]);
+  }, [daily, day, monthly, ym, year]);
 
   // Davomat asosidagi maosh (brutto, soliq, netto, ishlangan kunlar)
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -62,7 +66,10 @@ export function ReceptionMyEarnings() {
     () => (me ? salaryInRange(me.id, base, from, to) : { gross: 0, tax: 0, net: 0, worked: 0, present: 0, late: 0, absent: 0 }),
     [me, base, from, to, records],
   );
-  const rate = useMemo(() => (monthly ? dailyRateFor(base, ym) : 0), [base, ym, monthly]);
+  const rate = useMemo(
+    () => (monthly ? dailyRateFor(base, ym) : daily ? dailyRateFor(base, day.slice(0, 7)) : 0),
+    [base, ym, monthly, daily, day],
+  );
   const notMarked = useMemo(() => {
     if (!monthly) return 0;
     return Math.max(0, workingDaysInMonth(ym) - (s.present + s.late + s.absent));
@@ -135,10 +142,13 @@ export function ReceptionMyEarnings() {
         </div>
         <div className="me2-filter">
           <div className="me2-tabs">
+            <button type="button" className={daily ? 'active' : ''} onClick={() => setView('daily')}>Kunlik</button>
             <button type="button" className={monthly ? 'active' : ''} onClick={() => setView('monthly')}>Oylik</button>
-            <button type="button" className={!monthly ? 'active' : ''} onClick={() => setView('yearly')}>Yillik</button>
+            <button type="button" className={view === 'yearly' ? 'active' : ''} onClick={() => setView('yearly')}>Yillik</button>
           </div>
-          {monthly ? (
+          {daily ? (
+            <CalendarField className="admin-input me2-date" value={day} onChange={(v) => v && setDay(v)} />
+          ) : monthly ? (
             <CalendarField className="admin-input me2-date" mode="month" value={ym} onChange={(v) => v && setYm(v)} />
           ) : (
             <input className="admin-input me2-date" type="number" min={2000} max={2100} value={year} onChange={(e) => e.target.value && setYear(e.target.value)} />
@@ -158,8 +168,8 @@ export function ReceptionMyEarnings() {
           <div className="admin-stat-icon"><Wallet size={18} /></div>
           <div className="admin-stat-copy">
             <small>Belgilangan oylik (brutto)</small>
-            <strong>{som(monthly ? base : base * 12)}</strong>
-            <span className="admin-stat-trend">{label} · {monthly ? `${workingDaysInMonth(ym)} ish kuni` : '12 oy'}</span>
+            <strong>{som(daily ? rate : monthly ? base : base * 12)}</strong>
+            <span className="admin-stat-trend">{label} · {daily ? '1 kun' : monthly ? `${workingDaysInMonth(ym)} ish kuni` : '12 oy'}</span>
           </div>
         </div>
         <div className="admin-stat-card">
@@ -182,8 +192,8 @@ export function ReceptionMyEarnings() {
           <div className="admin-stat-icon"><CalendarCheck size={18} /></div>
           <div className="admin-stat-copy">
             <small>Kunlik stavka (netto)</small>
-            <strong>{som(monthly ? rate : (s.worked ? s.net / s.worked : 0))}</strong>
-            <span className="admin-stat-trend">{monthly ? 'har ishlangan kun uchun' : 'o‘rtacha / kun'}</span>
+            <strong>{som(monthly || daily ? rate : (s.worked ? s.net / s.worked : 0))}</strong>
+            <span className="admin-stat-trend">{monthly || daily ? 'har ishlangan kun uchun' : 'o‘rtacha / kun'}</span>
           </div>
         </div>
       </div>

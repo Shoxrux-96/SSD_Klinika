@@ -5,14 +5,18 @@ import {
 } from 'lucide-react';
 import { CalendarField } from '../../components/ui/CalendarField';
 import { registerRefetcher } from '../realtime';
-import { useAppointments, useAssignments, useEmployees, useServices, makeShareLookup } from '../store';
+import { useAssignments, useEmployees, useServices, makeShareLookup } from '../store';
 import {
   useAttendance, salaryInRange, dailyRateFor, INCOME_TAX,
 } from '../attendanceStore';
 import { useTreatments, useLabTests, labTestDate } from '../clinicalData';
 import { useTechProducts } from '../techStore';
-import { useStationary, stationaryDoctorEarnings } from '../stationaryStore';
+import { useStationaryEarnings, attributeStationaryEarnings } from '../stationaryStore';
 import { useNurseJobs } from '../nurseStore';
+import { usePaymentRows } from '../paymentsStore';
+import {
+  treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings, labReferralBonus, techReferralBonus, DEFAULT_LAB_BONUS,
+} from '../earnings';
 
 type Period = 'daily' | 'monthly' | 'yearly';
 
@@ -23,6 +27,7 @@ export type PayrollEntry = {
   // Laboratoriyaga yo'naltirilgan har bir bemor uchun shifokorga beriladigan bonus (so'm).
   // Admin tomonidan har bir shifokorga alohida belgilanadi.
   labBonus?: number;
+  techBonus?: number;
   note?: string;
 };
 
@@ -35,7 +40,7 @@ async function payrollApi<T = any>(path: string, init?: RequestInit): Promise<T>
   const txt = await res.text(); return txt ? (JSON.parse(txt) as T) : (undefined as T);
 }
 
-function parseNote(s: string | null | undefined): { currency?: 'som' | 'rubl' | 'dollar'; note?: string; labBonus?: number } {
+function parseNote(s: string | null | undefined): { currency?: 'som' | 'rubl' | 'dollar'; note?: string; labBonus?: number; techBonus?: number } {
   if (!s) return {};
   try { const o = JSON.parse(s); return typeof o === 'object' ? o : { note: s }; } catch { return { note: s }; }
 }
@@ -77,7 +82,8 @@ async function hydratePayroll() {
         employeeId: r.employeeId,
         baseSalary: r.baseSalary ?? 0,
         currency: n.currency ?? 'som',
-        labBonus: n.labBonus ?? 0,
+        labBonus: n.labBonus,
+        techBonus: n.techBonus,
         note: n.note,
         _rowId: r.id,
       };
@@ -105,7 +111,7 @@ export async function upsertEntry(e: PayrollEntry) {
     deduction: 0,
     total: Math.round(e.baseSalary) || 0,
     status: 'kutilmoqda',
-    notes: JSON.stringify({ currency: e.currency, labBonus: Math.max(0, Math.round(e.labBonus ?? 0)), note: e.note ?? '' }),
+    notes: JSON.stringify({ currency: e.currency, labBonus: Math.max(0, Math.round(e.labBonus ?? 0)), techBonus: Math.max(0, Math.round(e.techBonus ?? 0)), note: e.note ?? '' }),
   };
   if (existing?._rowId) {
     await payrollApi(`/payrolls/${existing._rowId}`, { method: 'PATCH', body: JSON.stringify(body) });
@@ -155,14 +161,14 @@ export function AdminPayroll({
 }: { title?: string; subtitle?: string; allStaff?: boolean } = {}) {
   const employees = useEmployees().filter((e) => !e.archived);
   const services = useServices();
-  const appointments = useAppointments();
   const payroll = usePayroll();
   const attendance = useAttendance();
   const treatments = useTreatments();
   const techProducts = useTechProducts();
-  const stationary = useStationary();
+  const statEarnRows = useStationaryEarnings();
   const labTests = useLabTests();
   const nurseJobs = useNurseJobs();
+  const payments = usePaymentRows();
 
   const today = new Date();
   const [period, setPeriod] = useState<Period>('monthly');
@@ -190,11 +196,14 @@ export function AdminPayroll({
     return m;
   }, [techProducts]);
 
+  // Statsionar to'lovlari /transactions da doctorId bilan yoziladi — davolash
+  // ulushidan chiqarilmasa statsionar ikki marta hisoblanadi.
+  const stationaryIds = useMemo(() => new Set(statEarnRows.map((r) => r.id)), [statEarnRows]);
+
   const medicalRows = useMemo(() => {
     const q = query.trim().toLowerCase();
     return employees
-      // allStaff: tizimdagi BARCHA hodim (shifokor + boshqa hodimlar) bitta ro'yxatda —
-      // har biriga maosh (baza netto) va ulush birgalikda hisoblanadi.
+      // allStaff: tizimdagi BARCHA hodim bitta ro'yxatda — har biriga maosh va ulush birgalikda.
       .filter((e) => allStaff || e.category === 'medical')
       .filter((e) => !q || e.fullName.toLowerCase().includes(q) || e.position.toLowerCase().includes(q))
       .map((e) => {
@@ -202,31 +211,27 @@ export function AdminPayroll({
         const base = entry?.baseSalary ?? 0;
         const cur = entry?.currency ?? 'som';
 
-        // Qabullar — faqat tashrif soni uchun (daromad/ulush emas). Billable birlik = davolash.
-        const appts = appointments.filter((a) =>
-          a.doctor === e.fullName && a.status === 'keldi' && a.date >= from && a.date <= to,
-        );
-        let revenue = 0;
-        let shareAmount = 0;
+        // ---- Barcha daromad qismlari ../earnings.ts dagi YAGONA formulalardan ----
+        // Davolash ulushi — KASSA TO'LOVI asosida (real tushgan pul).
+        const treat = treatShareFromPayments(payments, from, to, e.id, e.fullName, shareFor, stationaryIds);
+        const revenue = treat.revenue;
+        const shareAmount = treat.total;
+        // Xizmat soni — pul bilan BIR MANBADAN (oldin qabullar soni ko'rsatilardi).
+        const serviceCount = treat.count;
+
+        // Xizmat bo'yicha va kun bo'yicha taqsimot — ayni to'lov qatorlaridan.
         const breakdown: Record<string, { count: number; revenue: number; share: number }> = {};
-        // Yakunlangan davolashlar — xizmat ulushi va daromadining YAGONA manbai
-        // (DoctorIncome/MyEarnings/kassa bilan bir xil — qabul ulushi qo'shilmaydi).
-        const docTreatmentsForShare = treatments.filter(
-          (t) => (t.doctor === e.fullName || t.doctor === e.id) && t.date >= from && t.date <= to && t.status === 'yakunlandi',
-        );
-        for (const t of docTreatmentsForShare) {
-          const svcName = t.service ?? t.services?.[0] ?? '';
-          const price = Number(t.amount) || 0;
-          const pct = shareFor(e.fullName, svcName);
-          const sh = (price * pct) / 100;
-          revenue += price;
-          shareAmount += sh;
-          const b = breakdown[svcName] ?? { count: 0, revenue: 0, share: 0 };
-          b.count += 1; b.revenue += price; b.share += sh;
-          breakdown[svcName] = b;
+        const byDate: Record<string, { count: number; services: string[]; revenue: number; share: number }> = {};
+        for (const r of treat.rows) {
+          const b = breakdown[r.serviceName] ?? { count: 0, revenue: 0, share: 0 };
+          b.count += 1; b.revenue += r.paid; b.share += r.share;
+          breakdown[r.serviceName] = b;
+          const d = byDate[r.date] ?? { count: 0, services: [], revenue: 0, share: 0 };
+          d.count += 1; d.services.push(r.serviceName); d.revenue += r.paid; d.share += r.share;
+          byDate[r.date] = d;
         }
 
-        // Shifokor tomonidan tavsiya etilgan texnik buyurtmalar — davolash yozuvlaridan to'planadi.
+        // Shifokor tavsiya etgan texnik buyurtmalar — hajm ko'rsatkichi (daromad emas).
         const docTreatments = treatments.filter(
           (t) => t.doctor === e.fullName
             && t.date >= from && t.date <= to
@@ -240,10 +245,7 @@ export function AdminPayroll({
           for (const it of (t.techOrderItems ?? [])) {
             const price = techPriceByName.get(it.name) ?? 0;
             const total = it.qty * price;
-            orderList.push({
-              date: t.date, productName: it.name, qty: it.qty,
-              unitPrice: price, totalAmount: total, patient: t.patient,
-            });
+            orderList.push({ date: t.date, productName: it.name, qty: it.qty, unitPrice: price, totalAmount: total, patient: t.patient });
             orderQty += it.qty;
             orderAmount += total;
             const agg = orderByProduct[it.name] ?? { qty: 0, amount: 0 };
@@ -253,76 +255,49 @@ export function AdminPayroll({
         }
         const orders = { count: orderQty, amount: orderAmount, list: orderList, byProduct: orderByProduct };
 
-        // Statsionar daromadi (olib boruvchi + yo'naltirgan)
-        const stat = stationaryDoctorEarnings(stationary, from, to, e.id, e.fullName);
-        // Laboratoriyaga yo'naltirish bonusi
-        const labBonusPer = entry?.labBonus ?? 0;
-        let labRefCount = 0;
-        if (labBonusPer > 0) {
-          for (const l of labTests) {
-            const ref = l.labDoctor;
-            if (!ref || (ref !== e.id && ref !== e.fullName)) continue;
-            const d = labTestDate(l);
-            if (!d || d < from || d > to) continue;
-            labRefCount++;
-          }
-        }
-        const labBonus = labRefCount * labBonusPer;
+        // Statsionar — API, kassaga to'langan ulush asosida.
+        const stat = attributeStationaryEarnings(statEarnRows, from, to, e.id, e.fullName);
+        // Laboratoriyaga yo'naltirish bonusi.
+        const labRef = labReferralBonus(labTests, from, to, e.id, e.fullName, entry?.labBonus ?? DEFAULT_LAB_BONUS);
+        const labBonus = labRef.total, labRefCount = labRef.count;
+        // Laborant — o'zi bajargan lab tahlillari.
+        const lab = labWorkEarnings(payments, labTests, serviceByName, shareFor, from, to, e.id, e.fullName);
+        const labWork = lab.total, labWorkCount = lab.count;
+        // Hamshira — nurse_jobs.
+        const nurse = nurseEarnings(nurseJobs, from, to, e.id);
+        const nurseAmount = nurse.total;
+        // Texnik — xizmat biriktirish (assignments) orqali to'lovdan ulush.
+        const tech = techShareFromPayments(payments, services, assignments, from, to, e.id);
+        const techShare = tech.total, techWorkCount = tech.count;
+        const techRef = techReferralBonus(treatments, from, to, e.id, e.fullName, entry?.techBonus ?? 0);
+        const techRefBonus = techRef.total, techRefCount = techRef.count;
 
-        // Laborant daromadi — o'zi BAJARGAN lab xizmatlari: narx × ulush% (shifokor xizmatidek)
-        let labWork = 0, labWorkCount = 0;
-        for (const l of labTests) {
-          if (l.laborant !== e.fullName && l.laborant !== e.id) continue;
-          const d = labTestDate(l);
-          if (!d || d < from || d > to) continue;
-          const svc = serviceByName.get(l.testType);
-          const price = svc ? (svc.currency === 'som' ? svc.price : (svc.somValue ?? svc.price)) : 0;
-          labWork += price * (shareFor(e.fullName, l.testType) / 100);
-          labWorkCount++;
-        }
-
-        // Hamshira ishlari (nurse_jobs) — hamshira uchun oylik ustiga bonus.
-        // MyEarnings bilan bir xil manba. Doktor uchun 0 (nurse job yo'q).
-        let nurseAmount = 0;
-        for (const j of nurseJobs) {
-          if (j.employeeId !== e.id) continue;
-          if (j.date < from || j.date > to) continue;
-          nurseAmount += Number(j.amount) || 0;
-        }
-
-        // Davomat asosida hisoblash: medical xodim ham davomat kiritishi kerak.
-        // Boshqa sahifalar bilan bir xil formula (salaryInRange — [ssd-attendance-weighted]).
+        // Maosh — davomat asosida (barcha sahifalarda bir xil).
         const sal = salaryInRange(e.id, base, from, to);
         const baseGross = sal.gross;
         const baseTax = sal.tax;
         const baseProrated = sal.net;
-        const total = baseProrated + shareAmount + stat.total + labBonus + labWork + nurseAmount;
-
-        // group appts by date for daily breakdown
-        const byDate: Record<string, { count: number; services: string[]; revenue: number; share: number }> = {};
-        for (const a of appts) {
-          const svc = serviceByName.get(a.service);
-          const price = svc ? (svc.currency === 'som' ? svc.price : (svc.somValue ?? svc.price)) : 0;
-          const sh = svc ? price * (shareFor(e.fullName, a.service) / 100) : 0;
-          const d = byDate[a.date] ?? { count: 0, services: [], revenue: 0, share: 0 };
-          d.count += 1; d.services.push(a.service); d.revenue += price; d.share += sh;
-          byDate[a.date] = d;
-        }
+        const total = baseProrated + shareAmount + stat.total + labBonus + labWork + nurseAmount + techShare + techRefBonus;
 
         return {
           employee: e, entry, base, cur,
-          appointmentsCount: appts.length,
+          serviceCount,
           revenue, shareAmount,
           stat,
           labBonus, labRefCount,
           labWork, labWorkCount,
           nurseAmount,
+          techShare, techWorkCount,
+          techRefBonus, techRefCount,
           baseGross, baseTax, baseProrated, total,
           orders,
           breakdown, byDate,
+          stationaryRecords: stat.records,
+          treatRows: treat.rows,
+          techRows: tech.rows,
         };
       });
-  }, [employees, appointments, serviceByName, shareFor, payroll, from, to, period, query, treatments, techPriceByName, stationary, labTests, nurseJobs, allStaff]);
+  }, [employees, payments, stationaryIds, serviceByName, shareFor, payroll, from, to, period, query, treatments, techPriceByName, statEarnRows, labTests, nurseJobs, allStaff]);
 
   const serviceRows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -339,32 +314,21 @@ export function AdminPayroll({
         const rate = dailyRateFor(gross, monthRef);
         const s = salaryInRange(e.id, gross, from, to);
 
-        // Laborant — o'zi bajargan lab tahlillari ulushi (narx × ulush%).
-        let labWork = 0, labWorkCount = 0;
-        for (const l of labTests) {
-          if (l.laborant !== e.fullName && l.laborant !== e.id) continue;
-          const dd = labTestDate(l);
-          if (!dd || dd < from || dd > to) continue;
-          const svc = serviceByName.get(l.testType);
-          const price = svc ? (svc.currency === 'som' ? svc.price : (svc.somValue ?? svc.price)) : 0;
-          labWork += price * (shareFor(e.fullName, l.testType) / 100);
-          labWorkCount++;
-        }
-        // Hamshira — nurse_jobs bonusi.
-        let nurseAmount = 0;
-        for (const j of nurseJobs) {
-          if (j.employeeId !== e.id) continue;
-          if (j.date < from || j.date > to) continue;
-          nurseAmount += Number(j.amount) || 0;
-        }
-        const extra = labWork + nurseAmount;
+        // ../earnings.ts — medicalRows bilan AYNI formulalar.
+        const lab = labWorkEarnings(payments, labTests, serviceByName, shareFor, from, to, e.id, e.fullName);
+        const nurse = nurseEarnings(nurseJobs, from, to, e.id);
+        const tech = techShareFromPayments(payments, services, assignments, from, to, e.id);
+        const labWork = lab.total, labWorkCount = lab.count;
+        const nurseAmount = nurse.total;
+        const techShare = tech.total, techWorkCount = tech.count;
+        const extra = labWork + nurseAmount + techShare;
         return {
           employee: e, entry, gross, cur, rate,
           present: s.present, late: s.late, absent: s.absent,
           workedDays: s.worked,
           tax: s.tax,
           net: s.net,
-          labWork, labWorkCount, nurseAmount, extra,
+          labWork, labWorkCount, nurseAmount, techShare, techWorkCount, extra,
           payTotal: s.net + extra,
         };
       });
@@ -375,11 +339,11 @@ export function AdminPayroll({
     baseGross: a.baseGross + r.baseGross,
     baseTax: a.baseTax + r.baseTax,
     revenue: a.revenue + r.revenue,
-    share: a.share + r.shareAmount + r.stat.total + r.labBonus + r.labWork + r.nurseAmount,
+    share: a.share + r.shareAmount + r.stat.total + r.labBonus + r.labWork + r.nurseAmount + r.techShare + (r.techRefBonus ?? 0),
     orders: a.orders + r.orders.amount,
     ordersCount: a.ordersCount + r.orders.count,
     total: a.total + r.total,
-    count: a.count + r.appointmentsCount,
+    count: a.count + r.serviceCount,
     staff: a.staff + 1,
   }), { base: 0, baseGross: 0, baseTax: 0, revenue: 0, share: 0, orders: 0, ordersCount: 0, total: 0, count: 0, staff: 0 }),
   [medicalRows]);
@@ -546,17 +510,18 @@ export function AdminPayroll({
                           </div>
                         </td>
                         <td style={{ textAlign: 'center' }}>
-                          <span className="admin-chip">{r.appointmentsCount}</span>
+                          <span className="admin-chip">{r.serviceCount}</span>
                         </td>
                         <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
                           {r.revenue > 0 ? fmtMoney(r.revenue) : <span style={{ color: '#94a3b8' }}>—</span>}
                         </td>
                         <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: '#16a34a', fontWeight: 600 }}>
-                          {(r.shareAmount + r.stat.total + r.labBonus + r.labWork + r.nurseAmount) > 0 ? fmtMoney(r.shareAmount + r.stat.total + r.labBonus + r.labWork + r.nurseAmount) : <span style={{ color: '#94a3b8' }}>—</span>}
+                          {(r.shareAmount + r.stat.total + r.labBonus + r.labWork + r.nurseAmount + r.techShare + (r.techRefBonus ?? 0)) > 0 ? fmtMoney(r.shareAmount + r.stat.total + r.labBonus + r.labWork + r.nurseAmount + r.techShare + (r.techRefBonus ?? 0)) : <span style={{ color: '#94a3b8' }}>—</span>}
                           {r.stat.total > 0 && <div style={{ fontSize: 11, fontWeight: 500, color: '#64748b' }}>statsionar: {fmtMoney(r.stat.total)}</div>}
                           {r.labBonus > 0 && <div style={{ fontSize: 11, fontWeight: 500, color: '#64748b' }}>lab bonus: {fmtMoney(r.labBonus)}</div>}
                           {r.labWork > 0 && <div style={{ fontSize: 11, fontWeight: 500, color: '#64748b' }}>lab ishi: {fmtMoney(r.labWork)} ({r.labWorkCount} ta)</div>}
                           {r.nurseAmount > 0 && <div style={{ fontSize: 11, fontWeight: 500, color: '#64748b' }}>hamshira ishi: {fmtMoney(r.nurseAmount)}</div>}
+                          {r.techShare > 0 && <div style={{ fontSize: 11, fontWeight: 500, color: '#64748b' }}>texnik ishi: {fmtMoney(r.techShare)}</div>}
                         </td>
                         <td style={{ textAlign: 'center' }}>
                           <span className="admin-chip">{r.orders.count}</span>
@@ -592,6 +557,8 @@ export function AdminPayroll({
                               breakdown={r.breakdown}
                               orders={r.orders.list}
                               ordersByProduct={r.orders.byProduct}
+                              stationaryRecords={r.stationaryRecords}
+                              employeeName={r.employee.fullName}
                             />
                           </td>
                         </tr>
@@ -694,6 +661,7 @@ export function AdminPayroll({
                       {fmtMoney(r.payTotal)}
                       {r.labWork > 0 && <div style={{ fontSize: 11, fontWeight: 500, color: '#64748b' }}>maosh {fmtMoney(r.net)} + lab ishi {fmtMoney(r.labWork)} ({r.labWorkCount} ta)</div>}
                       {r.nurseAmount > 0 && <div style={{ fontSize: 11, fontWeight: 500, color: '#64748b' }}>maosh {fmtMoney(r.net)} + hamshira ishi {fmtMoney(r.nurseAmount)}</div>}
+                      {r.techShare > 0 && <div style={{ fontSize: 11, fontWeight: 500, color: '#64748b' }}>maosh {fmtMoney(r.net)} + texnik ishi {fmtMoney(r.techShare)}</div>}
                     </td>
                     <td>
                       <button className="admin-icon-btn sm" title="Oylik maoshni oʻzgartirish"
@@ -740,13 +708,31 @@ export function AdminPayroll({
   );
 }
 
+type StatDetailRow = {
+  id: string;
+  patientName: string;
+  doctorName?: string;
+  referrerName?: string;
+  days: number;
+  dailyPrice: number;
+  doctorSharePercent: number;
+  referrerAmount: number;
+  admitDate: string;
+  dischargeDate?: string | null;
+  status?: string;
+  paid?: number;
+  earnedAttending?: number;
+  earnedReferrer?: number;
+};
 function DoctorDetail({
-  byDate, breakdown, orders, ordersByProduct,
+  byDate, breakdown, orders, ordersByProduct, stationaryRecords, employeeName,
 }: {
   byDate: Record<string, { count: number; services: string[]; revenue: number; share: number }>;
   breakdown: Record<string, { count: number; revenue: number; share: number }>;
   orders: { date: string; productName: string; qty: number; unitPrice: number; totalAmount: number; patient?: string }[];
   ordersByProduct: Record<string, { qty: number; amount: number }>;
+  stationaryRecords?: StatDetailRow[];
+  employeeName?: string;
 }) {
   const dates = Object.keys(byDate).sort();
   const svcNames = Object.keys(breakdown).sort();
@@ -845,6 +831,63 @@ function DoctorDetail({
           </table>
         )}
       </div>
+
+      {stationaryRecords && stationaryRecords.length > 0 && (
+        <div style={{ gridColumn: '1 / -1' }}>
+          <div style={{ fontWeight: 600, marginBottom: 6 }}>Statsionar davolashlar</div>
+          <table className="admin-table" style={{ fontSize: 13 }}>
+            <thead>
+              <tr>
+                <th>Bemor</th>
+                <th>Rol</th>
+                <th>Shifokor</th>
+                <th>Yo'naltirgan</th>
+                <th style={{ textAlign: 'center' }}>Yotgan kuni</th>
+                <th style={{ textAlign: 'right' }}>Kunlik narx</th>
+                <th style={{ textAlign: 'right' }}>Jami</th>
+                <th style={{ textAlign: 'right' }}>To'langan</th>
+                <th style={{ textAlign: 'right' }}>Shifokor ulushi</th>
+                <th>Holat</th>
+              </tr>
+            </thead>
+            <tbody>
+              {stationaryRecords.map((r) => {
+                const total = Math.max(0, Math.round(r.days * r.dailyPrice));
+                const paid = r.paid ?? 0;
+                const ratio = total > 0 ? Math.round(100 * paid / total) : 0;
+                const earned = (r.earnedAttending ?? 0) + (r.earnedReferrer ?? 0);
+                const isAttend = (r.earnedAttending ?? 0) > 0;
+                const isRefer = (r.earnedReferrer ?? 0) > 0;
+                const role = isAttend && isRefer ? 'Olib bor. + Yo\'nalt.' : isAttend ? 'Olib boruvchi' : isRefer ? 'Yo\'naltirgan' : '—';
+                return (
+                  <tr key={r.id}>
+                    <td><strong>{r.patientName || '—'}</strong></td>
+                    <td style={{ fontSize: 11, color: '#4c1d95' }}>{role}</td>
+                    <td>{r.doctorName || '—'}</td>
+                    <td>{r.referrerName || '—'}</td>
+                    <td style={{ textAlign: 'center' }}>{r.days} kun<div style={{ fontSize: 10, color: '#94a3b8' }}>{r.dischargeDate || r.admitDate}</div></td>
+                    <td style={{ textAlign: 'right' }}>{fmtMoney(r.dailyPrice)}</td>
+                    <td style={{ textAlign: 'right' }}>{fmtMoney(total)}</td>
+                    <td style={{ textAlign: 'right', color: ratio >= 100 ? '#047857' : '#b91c1c' }}>{fmtMoney(paid)}<div style={{ fontSize: 10 }}>{ratio}%</div></td>
+                    <td style={{ textAlign: 'right', color: '#16a34a', fontWeight: 600 }}>
+                      {fmtMoney(earned)}
+                      <div style={{ fontSize: 11, color: '#64748b', fontWeight: 500 }}>
+                        {r.doctorSharePercent}% · yo'nalt. {fmtMoney(r.referrerAmount)}
+                      </div>
+                    </td>
+                    <td>{r.status || '—'}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {employeeName && (
+            <div style={{ fontSize: 11, color: '#64748b', marginTop: 6 }}>
+              * Daromad faqat kassaga to'langan ulushdan mutanosib hisoblanadi ({employeeName}).
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -860,12 +903,13 @@ export function SalaryModal({
 }) {
   const [baseSalary, setBaseSalary] = useState<number>(entry?.baseSalary ?? 0);
   const [currency, setCurrency] = useState<'som' | 'rubl' | 'dollar'>(entry?.currency ?? 'som');
-  const [labBonus, setLabBonus] = useState<number>(entry?.labBonus ?? 0);
+  const [labBonus, setLabBonus] = useState<number>(entry?.labBonus ?? DEFAULT_LAB_BONUS);
+  const [techBonus, setTechBonus] = useState<number>(entry?.techBonus ?? 0);
   const [note, setNote] = useState(entry?.note ?? '');
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    onSave({ baseSalary: Number(baseSalary) || 0, currency, labBonus: Number(labBonus) || 0, note: note.trim() || undefined });
+    onSave({ baseSalary: Number(baseSalary) || 0, currency, labBonus: Number(labBonus) || 0, techBonus: Number(techBonus) || 0, note: note.trim() || undefined });
   };
 
   return (
@@ -895,7 +939,18 @@ export function SalaryModal({
           {!isTech && (
             <label>
               <span>Laboratoriyaga yo'naltirish bonusi — shifokor (har bemor uchun, so'm)</span>
-              <input type="number" min={0} value={labBonus} onChange={(e) => setLabBonus(Number(e.target.value))} placeholder="Masalan: 20000" />
+              <input type="number" min={0} value={labBonus} onChange={(e) => setLabBonus(Number(e.target.value))} placeholder={`Masalan: ${DEFAULT_LAB_BONUS}`} />
+              {(entry?.labBonus === undefined || entry?.labBonus === null) && (
+                <small style={{ color: '#b45309', fontSize: 11, display: 'block', marginTop: 4 }}>
+                  ⚠️ Admin belgilamagan — tizim standart qiymatini ishlatmoqda ({DEFAULT_LAB_BONUS.toLocaleString('uz-UZ')} so'm). Aniq qiymat belgilang.
+                </small>
+              )}
+            </label>
+          )}
+          {!isTech && (
+            <label>
+              <span>Texnikga yo'naltirish bonusi — shifokor (har bir davolash uchun, so'm)</span>
+              <input type="number" min={0} value={techBonus} onChange={(e) => setTechBonus(Number(e.target.value))} placeholder="Masalan: 15000" />
             </label>
           )}
           {isTech && (

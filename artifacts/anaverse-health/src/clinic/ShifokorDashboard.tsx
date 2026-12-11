@@ -6,7 +6,12 @@ import {
 import { useAuth, getAuthToken } from '../auth/AuthContext';
 import { useEmployees, useServices, useAssignments, makeShareLookup, Service } from '../admin/store';
 import { useTreatments } from '../admin/clinicalData';
-import { useStationary, computeStationary } from '../admin/stationaryStore';
+import { useStationaryEarnings, attributeStationaryEarnings } from '../admin/stationaryStore';
+import { usePaymentRows } from '../admin/paymentsStore';
+import { usePayroll } from '../admin/pages/AdminPayroll';
+import { useNurseJobs } from '../admin/nurseStore';
+import { useLabTests } from '../admin/clinicalData';
+import { treatShareFromPayments, labReferralBonus, labWorkEarnings, nurseEarnings, techShareFromPayments, techReferralBonus } from '../admin/earnings';
 import { useTechOrders } from '../admin/techOrdersStore';
 import { CalendarField } from '../components/ui/CalendarField';
 
@@ -128,47 +133,35 @@ export function ShifokorDashboard() {
   const anchor = period === 'daily' ? dAnchor : period === 'monthly' ? mAnchor : yAnchor;
   const { from, to, months } = useMemo(() => periodRange(period, anchor), [period, anchor]);
 
-  // --- 1) Davolashlar bo'yicha hisoblash ---
+  // --- 2) Statsionar davolash ---
+  // Olib boruvchi va yo'naltirgan rollari — API (/stationary/earnings) kassaga
+  // to'langan ulush asosida hisoblaydi. Davr — joriy [from..to].
+  const statEarnRows = useStationaryEarnings();
+  const payroll = usePayroll();
+  const nurseJobs = useNurseJobs();
+  const labTests = useLabTests();
+
+  // --- 1) Davolash ulushi — KASSA TO'LOVI asosida (admin/earnings.ts).
+  // DoctorIncome / AdminPayroll / Kassa bilan AYNI formula.
+  const payments = usePaymentRows();
+  const treat = useMemo(() => {
+    const statIds = new Set(statEarnRows.map((r) => r.id));
+    return treatShareFromPayments(payments, from, to, me.id, me.fullName, shareFor, statIds);
+  }, [payments, statEarnRows, from, to, me, shareFor]);
+  const treatRevenue = treat.revenue;
+  const treatShare = treat.total;
+
+  // Davolash yozuvlari — xizmat turlari bo'yicha ko'rinish uchun (daromad emas).
   const myTreatments = useMemo(() => {
     return treatments.filter(
       (tr) => (tr.doctor === me.fullName || tr.doctor === me.id) && tr.date >= from && tr.date <= to && tr.status === 'yakunlandi',
     );
   }, [me, treatments, from, to]);
 
-  const treatRevenue = useMemo(() => {
-    let rev = 0;
-    for (const tr of myTreatments) {
-      const price = Number(tr.amount) || 0;
-      rev += price;
-    }
-    return rev;
-  }, [myTreatments]);
-
-  const treatShare = useMemo(() => {
-    let share = 0;
-    for (const tr of myTreatments) {
-      const svcName = tr.service ?? tr.services?.[0] ?? '';
-      const price = Number(tr.amount) || 0;
-      const pct = shareFor(me.fullName, svcName);
-      share += (price * pct) / 100;
-    }
-    return share;
-  }, [myTreatments, shareFor]);
-
-  // --- 2) Statsionar davolash ---
-  const stationary = useStationary(true);
-
   const statEarnings = useMemo(() => {
-    if (!stationary || stationary.length === 0) return 0;
-    let earnings = 0;
-    for (const s of stationary) {
-      if (s.doctorId === me.id || s.doctorName === me.fullName) {
-        const stat = computeStationary({ days: s.days, dailyPrice: s.dailyPrice, doctorSharePercent: s.doctorSharePercent, referrerAmount: s.referrerAmount });
-        earnings += stat.doctorShareGross;
-      }
-    }
-    return earnings;
-  }, [stationary, me]);
+    const stat = attributeStationaryEarnings(statEarnRows, from, to, me.id, me.fullName);
+    return stat.total;
+  }, [statEarnRows, from, to, me]);
 
   // --- 3) Yo'naltirgan texnik buyurtmalar ---
   const myTech = useMemo(() => {
@@ -178,6 +171,26 @@ export function ShifokorDashboard() {
   const techTotal = useMemo(() => {
     return myTech.reduce((s, o) => s + (Number(o.totalAmount) || 0), 0);
   }, [myTech]);
+
+  // --- 3b) Qo'shimcha daromad yo'nalishlari (MyEarnings bilan bir xil) ---
+  const labBonus = useMemo(() => {
+    const per = payroll[me.id]?.labBonus ?? 0;
+    return labReferralBonus(labTests, from, to, me.id, me.fullName, per).total;
+  }, [payroll, labTests, from, to, me]);
+  const labWork = useMemo(() => {
+    const sbn = new Map(services.map((s) => [s.name, s]));
+    return labWorkEarnings(payments, labTests, sbn as any, shareFor, from, to, me.id, me.fullName).total;
+  }, [labTests, services, shareFor, from, to, me]);
+  const nurseShare = useMemo(() => nurseEarnings(nurseJobs, from, to, me.id).total,
+    [nurseJobs, from, to, me]);
+  const techShare = useMemo(() => techShareFromPayments(payments, services, assignments, from, to, me.id).total,
+    [payments, services, assignments, from, to, me]);
+  const techRefBonus = useMemo(() => {
+    const per = payroll[me.id]?.techBonus ?? 0;
+    return techReferralBonus(treatments, from, to, me.id, me.fullName, per).total;
+  }, [payroll, treatments, from, to, me]);
+  // MyEarnings bilan bir xil "share" (maoshsiz jami daromad).
+  const grandShare = treatShare + statEarnings + labBonus + labWork + nurseShare + techShare + techRefBonus;
 
   // --- 4) Xizmatlar bo'yicha tahlil (Dashboard asosiy qism) ---
   const serviceCategories = useMemo<ServiceCategoryMap>(() => {
@@ -206,9 +219,10 @@ export function ShifokorDashboard() {
     );
 
     services.forEach((svc) => {
-      const sharePct = shareFor(me.fullName, svc.name);
-      const assigned = doctorAssignments.find((a) => a.serviceId === svc.id);
-      const docShare = assigned ? (assigned.doctorShare ?? sharePct) : sharePct;
+      // shareFor — yagona manba: biriktirma 0 bo'lsa xizmat default'iga qaytadi.
+      // (Oldin assigned.doctorShare ?? sharePct yozilgani uchun 0% biriktirma
+      //  KPI bilan jadval orasida farq keltirardi.)
+      const docShare = shareFor(me.fullName, svc.name);
 
       const svcTreatments = myTreatments.filter((tr) => {
         const trSvc = tr.service ?? tr.services?.[0] ?? '';
@@ -251,8 +265,8 @@ export function ShifokorDashboard() {
   const cards: Card[] = useMemo(() => [
     {
       title: "Jami daromad",
-      som: som(totalRevenue),
-      detail: "oylik davolashlar + bonuslar",
+      som: som(grandShare),
+      detail: "barcha yo'nalishlar (MyEarnings bilan bir xil)",
       icon: <Banknote size={18} />,
       bg: '#1e293b',
     },
@@ -277,7 +291,7 @@ export function ShifokorDashboard() {
       icon: <Wrench size={18} />,
       bg: '#64748b',
     },
-  ], [totalRevenue, treatShare, statEarnings, techTotal]);
+  ], [grandShare, treatShare, statEarnings, techTotal]);
 
   const roleLabel = user?.role === 'stomatolog' ? 'Stomatolog'
     : user?.role === 'laborant' ? 'Laborant'

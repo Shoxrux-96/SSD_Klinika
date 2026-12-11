@@ -5605,40 +5605,55 @@ input, select, textarea {
   overflow: hidden;
 }
 
-.tw-summary { background: linear-gradient(135deg, #fff7f3, #fff); border-color: #ffd4bf; }
+.tw-summary {
+  background: linear-gradient(135deg, #fff7f3, #fff);
+  border-color: #ffd4bf;
+  padding: 8px 10px;
+  gap: 6px;
+  border-radius: 10px;
+}
+.tw-summary .tw-card-head { margin-bottom: 2px; }
+.tw-summary .tw-card-head strong { font-size: 13px; color: #0f172a; }
 .tw-summary-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 10px;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px 10px;
 }
-.tw-summary-grid > div { display: flex; flex-direction: column; gap: 2px; }
-.tw-summary-grid small { color: #64748b; font-size: 11px; }
-.tw-summary-grid strong { color: #0f172a; font-size: 13px; }
-.tw-summary-services ul { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.tw-summary-grid > div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.tw-summary-grid small { color: #64748b; font-size: 10.5px; line-height: 1.2; }
+.tw-summary-grid strong {
+  color: #0f172a; font-size: 12.5px; font-weight: 600;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.tw-summary-services { margin-top: 2px; }
+.tw-summary-services > small { font-size: 11px; color: #64748b; font-weight: 600; }
+.tw-summary-services ul { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .tw-summary-services li {
-  display: flex; justify-content: space-between;
-  padding: 6px 8px;
+  display: flex; justify-content: space-between; gap: 8px;
+  padding: 4px 8px;
   background: #fff;
-  border-radius: 6px;
-  font-size: 13px;
+  border-radius: 5px;
+  font-size: 12px;
+  line-height: 1.3;
 }
-.tw-summary-services li strong { color: #ff3c00; }
+.tw-summary-services li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tw-summary-services li strong { color: #ff3c00; white-space: nowrap; }
 .tw-summary-breakdown {
-  display: flex; flex-direction: column; gap: 4px;
-  margin-top: 8px; padding: 8px 12px;
-  background: #f8fafc; border: 1px solid #eef2f7; border-radius: 8px;
+  display: flex; flex-direction: column; gap: 2px;
+  margin-top: 4px; padding: 6px 10px;
+  background: #f8fafc; border: 1px solid #eef2f7; border-radius: 6px;
 }
-.tw-summary-breakdown > div { display: flex; justify-content: space-between; font-size: 13px; color: #475569; }
+.tw-summary-breakdown > div { display: flex; justify-content: space-between; font-size: 12px; color: #475569; }
 .tw-summary-breakdown > div strong { color: #0f172a; font-weight: 600; }
 .tw-summary-total {
   display: flex; justify-content: space-between; align-items: center;
-  padding: 11px 12px; margin-top: 8px;
+  padding: 7px 10px; margin-top: 4px;
   background: #ff3c00;
   color: #fff;
-  border-radius: 8px;
-  font-size: 14px; font-weight: 600;
+  border-radius: 6px;
+  font-size: 12.5px; font-weight: 600;
 }
-.tw-summary-total strong { font-size: 17px; }
+.tw-summary-total strong { font-size: 15px; }
 
 .tw-foot {
   display: flex;
@@ -6151,7 +6166,7 @@ input[type="range"].clinical-slider::-moz-range-thumb { width: 14px; height: 14p
 /* ===== Statsionar modal: ixcham ko'rinish ===== */
 .stat-patient-link { background: none; border: 0; padding: 0; margin: 0; cursor: pointer; text-align: left; font: inherit; color: inherit; }
 .stat-patient-link:hover strong { color: #4f46e5; text-decoration: underline; }
-.stat-modal { max-width: 640px; }
+.stat-modal { max-width: 1280px; width: 95vw; }
 .stat-modal .tw-body { display: flex; flex-direction: column; gap: 11px; padding-top: 14px; }
 .stat-modal .tw-label > span { font-size: 12.5px; margin-bottom: 3px; }
 .stat-modal .tw-label input,
@@ -6298,3 +6313,241 @@ label,
 }
 .admin-btn-ghost:hover,
 .admin-btn-secondary:hover { border-color: #94a3b8; background: #f8fafc; }
+
+/* TreatmentWizard: xizmat karta yuzasi (click = +1 qo'shadi) */
+.tw-card-face {
+  all: unset;
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  cursor: pointer;
+  text-align: left;
+  padding: 0;
+}
+.tw-card-face:focus-visible {
+  outline: 2px solid #0ea5e9;
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+/* Soni boshqaruv paneli: aniq ko'rinadigan − / son / + tugmalari */
+.tw-counter-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  margin-top: 8px;
+  background: #fff;
+  border: 1.5px solid #0ea5e9;
+  border-radius: 999px;
+  padding: 2px;
+  box-shadow: 0 1px 3px rgba(14, 165, 233, .18);
+  user-select: none;
+  position: relative;
+  z-index: 2;
+}
+.tw-counter-btn {
+  all: unset;
+  box-sizing: border-box;
+  width: 28px; height: 28px;
+  border-radius: 999px;
+  background: #0ea5e9;
+  color: #fff;
+  font-weight: 700;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background .12s, transform .08s;
+  touch-action: manipulation;
+}
+.tw-counter-btn:hover { background: #0284c7; }
+.tw-counter-btn:active { transform: scale(0.90); background: #075985; }
+.tw-counter-btn:focus-visible { outline: 2px solid #0369a1; outline-offset: 2px; }
+.tw-counter-minus { font-size: 20px; }
+.tw-counter-plus  { font-size: 18px; }
+.tw-counter-value {
+  min-width: 28px;
+  text-align: center;
+  padding: 0 8px;
+  font-weight: 700;
+  color: #0f172a;
+  font-size: 14px;
+}
+
+/* Xizmat narxi: asl + × soni + jami */
+.tw-price-breakdown {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 12px;
+}
+.tw-price-unit { color: #64748b; text-decoration: line-through; }
+.tw-price-sep { color: #64748b; }
+.tw-price-breakdown strong { color: #0f172a; font-weight: 700; font-size: 13px; }
+
+
+/* Texnik buyurtma — avtomatik ko'rinadigan karta (TreatmentWizard) */
+.tw-tech-order {
+  margin-top: 12px;
+  border: 1px solid #fde68a;
+  background: linear-gradient(0deg, #fffbeb, #fffdf4);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.tw-tech-order-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  margin-bottom: 8px;
+}
+.tw-tech-order-head strong { color: #92400e; }
+.tw-tech-order-head small { color: #a16207; font-size: 11px; }
+.tw-tech-order-list { list-style: none; margin: 0; padding: 0; }
+.tw-tech-order-list li {
+  padding: 8px 0;
+  border-top: 1px dashed #fde68a;
+}
+.tw-tech-order-list li:first-child { border-top: 0; }
+.tw-tor-top { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; }
+.tw-tor-svc { color: #78350f; }
+.tw-tor-amt { color: #92400e; }
+.tw-tor-bot {
+  display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: #713f12;
+  margin-top: 4px;
+}
+.tw-tor-tech-earn strong { color: #047857; }
+.tw-tech-order-foot {
+  display: flex; justify-content: space-between; gap: 8px;
+  margin-top: 8px; padding-top: 8px;
+  border-top: 1px solid #fde68a;
+  font-size: 12px; color: #713f12;
+}
+.tw-tech-order-foot strong { color: #047857; }
+
+.tw-summary-tech {
+  margin-top: 4px; padding-top: 6px; border-top: 1px dashed #e5e7eb;
+}
+.tw-summary-tech > small { color: #92400e; font-weight: 600; font-size: 11px; }
+.tw-summary-tech ul { list-style: none; margin: 3px 0 0; padding: 0; }
+.tw-summary-tech li {
+  display: flex; justify-content: space-between; gap: 8px;
+  padding: 1px 0; font-size: 12px; line-height: 1.3;
+}
+.tw-summary-tech li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tw-summary-tech li strong { white-space: nowrap; color: #92400e; }
+.tw-summary-tech-foot { margin-top: 4px; font-size: 11.5px; color: #374151; }
+
+/* Kassa: Hamshira xizmatlari (ulush asosida) */
+.cash-nurse-card {
+  margin: 10px 0 14px;
+  padding: 10px 12px;
+  background: linear-gradient(0deg, #fdf4ff, #fff);
+  border: 1px solid #f5d0fe;
+  border-radius: 10px;
+}
+.cash-nurse-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 6px; }
+.cash-nurse-head strong { color: #86198f; }
+.cash-nurse-head small { color: #a21caf; font-size: 11px; }
+.cash-nurse-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.cash-nurse-row > div { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; background: #fff; border-radius: 8px; }
+.cash-nurse-row small { color: #64748b; font-size: 11px; }
+.cash-nurse-row strong { font-size: 14px; color: #0f172a; }
+.cash-nurse-details { margin-top: 8px; }
+.cash-nurse-details summary { cursor: pointer; font-size: 12px; color: #86198f; }
+.cash-nurse-list { margin-top: 6px; display: flex; flex-direction: column; gap: 3px; }
+.cash-nurse-item {
+  display: grid; grid-template-columns: 2fr 1fr 1.5fr 1fr 0.6fr 1fr 1fr;
+  gap: 6px; padding: 4px 8px; background: #fff; border-radius: 6px;
+  font-size: 12px; align-items: center;
+}
+.cash-nurse-item .cn-svc { font-weight: 600; color: #0f172a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cash-nurse-item .cn-date { color: #64748b; }
+.cash-nurse-item .cn-pt { color: #334155; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Statsionar: kunlik hamshira xizmatlari rejasi */
+.stat-nurse-plan {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid #e5d4ff;
+  border-radius: 10px;
+  background: linear-gradient(0deg, #faf5ff, #fff);
+}
+.stat-na-form, .stat-na-bulk { align-items: flex-end; }
+.stat-na-table-wrap { margin-top: 8px; overflow-x: auto; }
+.stat-na-table th, .stat-na-table td { font-size: 12px; padding: 6px 8px; }
+
+/* Hamshira topshiriqlari karti */
+.nw-tasks-card { border-color: #f5d0fe; }
+.nw-tasks-card .tj-table-head { padding: 10px 14px; gap: 10px; }
+
+/* Statsionar modal — ixcham, gorizontal grid */
+.stat-modal .tw-body { padding: 14px 16px; gap: 10px; }
+.stat-modal .appt-modal-row {
+  display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end;
+}
+.stat-modal .appt-modal-row > .tw-label { flex: 1 1 0; min-width: 160px; }
+.stat-modal .tw-label > span { font-size: 12px; margin-bottom: 3px; color: #334155; white-space: nowrap; }
+.stat-modal .tw-label > span b.stat-req { color: #dc2626; margin-left: 2px; }
+.stat-modal .tw-label input,
+.stat-modal .tw-label select,
+.stat-modal .tw-label textarea,
+.stat-modal .stat-dx-input { padding: 7px 10px; font-size: 13px; width: 100%; box-sizing: border-box; }
+.stat-modal .stat-dx-input { min-height: 44px; resize: vertical; }
+.stat-modal .stat-days { padding: 7px 10px; font-size: 13px; }
+.stat-modal .stat-pricing { padding: 10px 12px; }
+.stat-modal .stat-pricing-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+.stat-modal .stat-pricing-head small { color: #64748b; font-size: 11px; }
+.stat-modal .stat-calc { padding: 8px 10px; gap: 6px; font-size: 12px; }
+.stat-modal .stat-calc > div { display: flex; justify-content: space-between; }
+
+/* Hamshira rejasi — kunlar ro'yxati (ixcham, aniq) */
+.stat-na-dates {
+  display: flex; flex-direction: column; gap: 6px;
+  margin: 8px 0;
+  padding: 8px 10px;
+  background: #fff; border: 1px solid #ede9fe; border-radius: 8px;
+}
+.stat-na-dates-row {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 4px 0;
+}
+.stat-na-svc { color: #4c1d95; font-size: 13px; min-width: 140px; }
+.stat-na-dates-list { display: flex; flex-wrap: wrap; gap: 4px; flex: 1; }
+.stat-na-date-chip {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 2px 8px; border-radius: 10px;
+  font-size: 11px; font-weight: 600;
+  background: #f1f5f9; color: #334155;
+  border: 1px solid #e2e8f0;
+}
+.stat-na-date-chip.is-done { background: #dcfce7; color: #166534; border-color: #bbf7d0; text-decoration: line-through; }
+.stat-na-count { font-size: 11px; color: #64748b; font-weight: 600; }
+.stat-na-date-chip.is-partial { background: #fef3c7; color: #92400e; border-color: #fde68a; }
+.stat-na-date-chip sup { font-size: 9px; margin-left: 2px; }
+.stat-na-notes { flex-basis: 100%; display: flex; flex-direction: column; gap: 3px; margin-top: 4px; padding-left: 12px; border-left: 2px solid #c4b5fd; }
+.stat-na-note { font-size: 12px; color: #4c1d95; }
+
+/* Hamshira rejasi — umumiy yig'ma kartasi */
+.stat-na-summary {
+  display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px;
+  margin: 8px 0 10px; padding: 8px 10px;
+  background: #faf5ff; border: 1px solid #e9d5ff; border-radius: 10px;
+}
+.stat-na-summary > div { display: flex; flex-direction: column; gap: 2px; }
+.stat-na-summary small { color: #64748b; font-size: 10.5px; }
+.stat-na-summary strong { color: #0f172a; font-size: 13px; }
+@media (max-width: 900px) { .stat-na-summary { grid-template-columns: repeat(3, 1fr); } }
+.cash-nurse-pending {
+  margin-top: 8px; padding: 6px 10px;
+  background: #fef3c7; border: 1px dashed #fde68a; border-radius: 8px;
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  font-size: 12px; color: #78350f;
+}
+.cash-nurse-pending strong { color: #92400e; font-size: 13px; }
+
+.admin-chip.chip-info { background: #e0e7ff; color: #3730a3; border: 1px solid #c7d2fe; }
+.stat-na-count { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 11.5px; color: #374151; }
+.stat-na-count > strong:first-child { color: #4c1d95; }
+.stat-na-break { display: inline-flex; gap: 10px; flex-wrap: wrap; padding: 2px 8px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; }
+.stat-na-break strong { font-size: 12px; }

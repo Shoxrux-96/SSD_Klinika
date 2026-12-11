@@ -1,7 +1,7 @@
 // Bemor qarzlari — davolash jami vs qabul qilingan to'lovlar (FIFO) asosida real hisoblash.
 // Alohida "qarz daftar" store yo'q: qoldiq to'g'ridan-to'g'ri treatments va to'lovlar farqidan chiqadi.
 import { useEffect, useMemo, useState } from 'react';
-import { useTreatments, treatmentTechAmount, type Treatment } from './clinicalData';
+import { useTreatments, treatmentTechAmount, treatmentPayable, type Treatment } from './clinicalData';
 import { useTechProducts } from './techStore';
 
 export type DebtRow = {
@@ -41,7 +41,7 @@ export function computePatientDebts(
 ): DebtSummary {
   const trByPatient = new Map<string, Treatment[]>();
   for (const t of treatments) {
-    if (!t.patient || ((t.amount ?? 0) + treatmentTechAmount(t, techSaleByName)) <= 0) continue;
+    if (!t.patient || treatmentPayable(t, techSaleByName) <= 0) continue;
     const k = keyOf(t.patientId, t.patient);
     const arr = trByPatient.get(k) ?? [];
     arr.push(t);
@@ -68,7 +68,7 @@ export function computePatientDebts(
     const sorted = [...trs].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
     let pool = paidByPatient.get(key) ?? 0;
     for (const t of sorted) {
-      const amount = (t.amount ?? 0) + treatmentTechAmount(t, techSaleByName);
+      const amount = treatmentPayable(t, techSaleByName);
       const targeted = Math.min(amount, paidByTreatment.get(t.id) ?? 0);
       const fromPool = Math.min(pool, amount - targeted);
       pool -= fromPool;

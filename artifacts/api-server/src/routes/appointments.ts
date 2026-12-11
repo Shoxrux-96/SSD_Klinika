@@ -7,14 +7,42 @@ import { safeErrorMessage } from "../lib/safeError";
 const router: IRouter = Router();
 
 router.get("/appointments", async (_req, res) => {
-  const rows = await db.select().from(appointmentsTable);
+  const rows = await db
+    .select({
+      id: appointmentsTable.id,
+      date: appointmentsTable.date,
+      time: appointmentsTable.time,
+      patient: appointmentsTable.patient,
+      patientId: appointmentsTable.patientId,
+      doctor: appointmentsTable.doctor,
+      doctorId: appointmentsTable.doctorId,
+      service: appointmentsTable.service,
+      serviceId: appointmentsTable.serviceId,
+      status: appointmentsTable.status,
+      phone: patientsTable.phone,
+    })
+    .from(appointmentsTable)
+    .leftJoin(patientsTable, eq(patientsTable.id, appointmentsTable.patientId));
   res.json(rows);
 });
 
 router.get("/appointments/:id", async (req, res) => {
   const [row] = await db
-    .select()
+    .select({
+      id: appointmentsTable.id,
+      date: appointmentsTable.date,
+      time: appointmentsTable.time,
+      patient: appointmentsTable.patient,
+      patientId: appointmentsTable.patientId,
+      doctor: appointmentsTable.doctor,
+      doctorId: appointmentsTable.doctorId,
+      service: appointmentsTable.service,
+      serviceId: appointmentsTable.serviceId,
+      status: appointmentsTable.status,
+      phone: patientsTable.phone,
+    })
     .from(appointmentsTable)
+    .leftJoin(patientsTable, eq(patientsTable.id, appointmentsTable.patientId))
     .where(eq(appointmentsTable.id, req.params.id));
   if (!row) return res.status(404).json({ error: "Not found" });
   res.json(row);

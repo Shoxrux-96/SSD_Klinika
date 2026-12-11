@@ -7,36 +7,28 @@ import {
 } from 'lucide-react';
 import { CalendarField } from '../../components/ui/CalendarField';
 import { usePatients, useServices, useEmployees, useAssignments, makeShareLookup } from '../store';
-import { useTreatments, treatmentTechAmount } from '../clinicalData';
+import { useTreatments, treatmentTechAmount, treatmentPayable, useLabTests, labTestDate } from '../clinicalData';
+import { useStationary, computeStationary, statEffectiveDate, useStationaryEarnings, attributeStationaryEarnings } from '../stationaryStore';
 import { useTechProducts } from '../techStore';
-import { useTechWorks, markTechWorkPaid } from '../techWorksStore';
 import {
   generatePromoForPayment, usePromoCodes, findPromoByCode, markPromoUsed,
   type PromoCode,
 } from '../../promoSettings';
 import { useContactSettings } from '../../contactSettings';
+import { useUnpaidLabOrders, payLabOrder, labRemaining, patientNameOf, type LabOrderRow } from '../labOrdersStore';
+import { useNurseJobs } from '../nurseStore';
+import { useNurseAssignments } from '../nurseAssignmentsStore';
+import { type Payment, paymentFromRow } from '../paymentsStore';
+import { usePayroll } from './AdminPayroll';
+import {
+  treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings,
+  labReferralBonus, techReferralBonus, DEFAULT_LAB_BONUS,
+} from '../earnings';
 
 /* ---------------- Types & API glue ---------------- */
 type Method = 'naqd' | 'plastik' | 'bank';
 
-type Payment = {
-  id: string;
-  date: number;
-  patientId: string;
-  patientName: string;
-  serviceId: string;
-  serviceName: string;
-  doctorId?: string;
-  doctorName?: string;
-  amount: number;
-  discount: number;
-  total: number;
-  method: Method;
-  note?: string;
-  usedPromoCode?: string;
-  usedPromoAmount?: number;
-  treatmentId?: string;
-};
+// Payment turi va /transactions mapping'i ../paymentsStore da (yagona manba).
 
 async function payApi<T = any>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api${path}`, {
@@ -50,27 +42,7 @@ async function payApi<T = any>(path: string, init?: RequestInit): Promise<T> {
 const METHOD_MAP: Record<Method, string> = { naqd: 'naqd', plastik: 'karta', bank: 'transfer' };
 const METHOD_FROM: Record<string, Method> = { naqd: 'naqd', karta: 'plastik', transfer: 'bank' };
 
-function payFromRow(row: any): Payment {
-  const extra = row.description ? (() => { try { return JSON.parse(row.description); } catch { return {}; } })() : {};
-  return {
-    id: row.id,
-    date: Number(row.createdAt) || Date.now(),
-    patientId: row.patientId ?? '',
-    patientName: extra.patientName ?? row.patientId ?? '',
-    serviceId: row.serviceId ?? '',
-    serviceName: extra.serviceName ?? '',
-    doctorId: row.employeeId ?? undefined,
-    doctorName: extra.doctorName,
-    amount: extra.amount ?? row.amount,
-    discount: extra.discount ?? 0,
-    total: row.amount,
-    method: METHOD_FROM[row.method] ?? 'naqd',
-    note: extra.note,
-    usedPromoCode: extra.usedPromoCode,
-    usedPromoAmount: extra.usedPromoAmount,
-    treatmentId: extra.treatmentId,
-  };
-}
+// paymentFromRow -> paymentFromRow (../paymentsStore)
 function payToBody(p: Omit<Payment, 'id' | 'date'>) {
   return {
     type: 'income',
@@ -100,7 +72,7 @@ async function hydratePayments() {
   paymentsHydrated = true;
   try {
     const rows = await payApi<any[]>('/transactions');
-    paymentsState = rows.filter((r) => r.type === 'income').map(payFromRow).sort((a, b) => b.date - a.date);
+    paymentsState = rows.filter((r) => r.type === 'income').map(paymentFromRow).sort((a, b) => b.date - a.date);
     emitPayments();
   } catch (e) { console.error('transactions hydrate failed', e); }
 }
@@ -124,7 +96,7 @@ async function addPayment(p: Omit<Payment, 'id' | 'date'> & { treatmentId?: stri
     } catch { /* already string */ }
   }
   const row = await payApi<any>('/transactions', { method: 'POST', body: JSON.stringify(body) });
-  const created = payFromRow(row);
+  const created = paymentFromRow(row);
   paymentsState = [created, ...paymentsState];
   emitPayments();
 
@@ -185,6 +157,7 @@ export function AdminCashier() {
   const employees = useEmployees().filter((e) => !e.archived);
   const medicals = employees.filter((e) => e.category === 'medical');
   const treatments = useTreatments();
+  const stationary = useStationary();
   const techProducts = useTechProducts();
   const techSaleByName = useMemo(() => new Map(techProducts.map((p) => [p.name, p.salePrice])), [techProducts]);
 
@@ -192,12 +165,18 @@ export function AdminCashier() {
   const todayStr = ymd(new Date());
   const [from, setFrom] = useState<string>(todayStr);
   const [to, setTo] = useState<string>(todayStr);
+
+  // Bajarilgan hamshira ishlari (nurse_jobs) — qarz hisobi va hisoblashishda ishlatiladi.
+  const nurseJobs = useNurseJobs();
+  // Laboratoriya to'lov kutayotgan buyurtmalar — to'lanmagan ro'yxatiga qo'shish uchun.
+  const labUnpaidRaw = useUnpaidLabOrders();
   const [tab, setTab] = useState<Tab>('tolanmagan');
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [payPrefill, setPayPrefill] = useState<null | {
     patientId?: string; serviceId?: string; doctorId?: string;
     serviceName?: string; amount?: number; treatmentId?: string;
+    labResultId?: string;
   }>(null);
   // To'lov muvaffaqiyatli bo'lgach — shu to'lov uchun chek oynasi
   const [receiptPayment, setReceiptPayment] = useState<Payment | null>(null);
@@ -260,7 +239,7 @@ export function AdminCashier() {
     };
     const trByPatient = new Map<string, typeof treatments>();
     for (const t of treatments) {
-      if (!t.patient || ((t.amount ?? 0) + treatmentTechAmount(t, techSaleByName)) <= 0) continue;
+      if (!t.patient || treatmentPayable(t, techSaleByName) <= 0) continue;
       const k = keyOf(t.patientId, t.patient);
       const arr = trByPatient.get(k) ?? [];
       arr.push(t);
@@ -287,7 +266,7 @@ export function AdminCashier() {
       const sorted = [...trs].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
       let pool = paidByPatient.get(key) ?? 0;
       for (const t of sorted) {
-        const amount = (t.amount ?? 0) + treatmentTechAmount(t, techSaleByName);
+        const amount = treatmentPayable(t, techSaleByName);
         const targeted = Math.min(amount, paidByTreatment.get(t.id) ?? 0);
         const fromPool = Math.min(pool, amount - targeted);
         pool -= fromPool;
@@ -305,6 +284,87 @@ export function AdminCashier() {
           overdue: t.date < todayStr,
         });
       }
+    }
+
+    // Statsionar davolashlar — avtomatik kassaga (kunlik × kun). To'lovlar s.id bo'yicha
+    // yopiladi. Tahrirlanganda (kun qo'shilsa) jami ortadi, allaqachon to'langan qism
+    // ayiriladi — faqat yangi qo'shilgan qism qarz bo'lib qoladi (ikki marta to'lov yo'q).
+    for (const st of stationary) {
+      if (!st.patientName) continue;
+      const total = computeStationary(st).total;
+      if (total <= 0) continue;
+      const paid = Math.min(total, paidByTreatment.get(st.id) ?? 0);
+      const debt = total - paid;
+      if (debt <= 0) continue;
+      const d = statEffectiveDate(st);
+      list.push({
+        id: st.id,
+        patient: st.patientName,
+        patientId: st.patientId ?? undefined,
+        doctor: st.doctorName,
+        date: d,
+        services: [`Statsionar — ${st.days} kun × ${new Intl.NumberFormat('uz-UZ').format(st.dailyPrice)} so'm`],
+        amount: total, paid, debt,
+        overdue: d < todayStr,
+      });
+    }
+
+    // Statsionar hamshira xizmatlari — FAQAT bajarilganlari (nurse_jobs, stationaryId bor).
+    // Bajarilgandan keyin kassaga 'Statsionar · Hamshira xizmati' turkumida chiqadi.
+    // Har statsionar bo'yicha guruhlanadi; to'lov id = 'nj:<stationaryId>'.
+    const njByStationary = new Map<string, { patientName: string; patientId: string | null; dates: string[]; items: Map<string, { count: number; sum: number }>; total: number }>();
+    for (const j of nurseJobs) {
+      const sid = (j.stationaryId || '').trim();
+      if (!sid || (j.servicePrice || 0) <= 0) continue;
+      const g = njByStationary.get(sid) || { patientName: j.patientName || '', patientId: j.patientId ?? null, dates: [] as string[], items: new Map<string, { count: number; sum: number }>(), total: 0 };
+      if (!g.patientName && j.patientName) g.patientName = j.patientName;
+      g.dates.push(j.date);
+      const it = g.items.get(j.serviceName) || { count: 0, sum: 0 };
+      it.count += 1; it.sum += (j.servicePrice || 0);
+      g.items.set(j.serviceName, it);
+      g.total += (j.servicePrice || 0);
+      njByStationary.set(sid, g);
+    }
+    for (const [sid, g] of njByStationary) {
+      if (g.total <= 0) continue;
+      const payId = `nj:${sid}`;
+      const paid = Math.min(g.total, paidByTreatment.get(payId) ?? 0);
+      const debt = g.total - paid;
+      if (debt <= 0) continue;
+      const st = stationary.find((x) => x.id === sid);
+      const lastDate = g.dates.sort().slice(-1)[0] || todayStr;
+      const svcLabels = Array.from(g.items.entries()).map(([name, v]) => `Hamshira: ${name} × ${v.count}`);
+      list.push({
+        id: payId,
+        patient: g.patientName || st?.patientName || '—',
+        patientId: g.patientId ?? st?.patientId ?? undefined,
+        doctor: st?.doctorName || 'Hamshira xizmati',
+        date: lastDate,
+        services: ['Statsionar · Hamshira xizmati', ...svcLabels],
+        amount: g.total, paid, debt,
+        overdue: lastDate < todayStr,
+      });
+    }
+
+    // Laboratoriya buyurtmalari — kutilayotgan to'lovlar ham shu ro'yxatga qo'shiladi.
+    // id = 'lab:<labResultId>'; to'lash onPayPartial'da labResultId bilan PaymentModal'ga uzatiladi.
+    for (const lr of labUnpaidRaw) {
+      const remaining = labRemaining(lr);
+      if (remaining <= 0) continue;
+      const pt = patients.find((p) => p.id === lr.patientId);
+      const patientName = pt?.fullName || patientNameOf(lr) || '—';
+      list.push({
+        id: `lab:${lr.id}`,
+        patient: patientName,
+        patientId: lr.patientId,
+        doctor: 'Laboratoriya',
+        date: lr.date,
+        services: [`Laboratoriya: ${lr.testName}`],
+        amount: lr.price,
+        paid: lr.paidAmount ?? 0,
+        debt: remaining,
+        overdue: lr.date < todayStr,
+      });
     }
 
     list.sort((a, b) => (a.overdue === b.overdue ? b.debt - a.debt : a.overdue ? -1 : 1));
@@ -325,7 +385,7 @@ export function AdminCashier() {
     for (const agg of byPatient.values()) if (agg.paid > 0) partialCount++;
 
     return { list, count: list.length, total, debtorCount, partialCount };
-  }, [payments, treatments, todayStr, techSaleByName]);
+  }, [payments, treatments, stationary, nurseJobs, todayStr, techSaleByName, labUnpaidRaw, patients]);
 
   const [debtDoctorFilter, setDebtDoctorFilter] = useState<string>('all');
 
@@ -347,19 +407,6 @@ export function AdminCashier() {
 
   // Qisman to'langan to'lovlarning qoldig'i to'g'ridan-to'g'ri To'lanmagan ro'yxatida ko'rinadi.
   const unpaidTab = debts.list;
-
-  // Texnik ishlar uchun to'lov darvozasi: davolash qarzi to'liq yopilgach, shu davolashdagi
-  // texnik ishlarni "paid" qilamiz — shundan keyin texnik hodim ishni boshlay oladi.
-  const techWorks = useTechWorks();
-  useEffect(() => {
-    const debtIds = new Set(debts.list.map((r) => r.id));
-    for (const w of techWorks) {
-      if (w.paymentStatus === 'paid' || !w.treatmentId) continue;
-      if (debtIds.has(w.treatmentId)) continue;               // hali to'lanmagan qarz bor
-      if (!treatments.some((t) => t.id === w.treatmentId)) continue; // davolash topilmadi
-      markTechWorkPaid(w.id, true).catch(() => {});
-    }
-  }, [debts, techWorks, treatments]);
 
   return (
     <div className="admin-page cash-page">
@@ -519,17 +566,23 @@ export function AdminCashier() {
           doctorFilter={debtDoctorFilter}
           onDoctorFilter={setDebtDoctorFilter}
           onPayPartial={(r) => {
-            // Avval UUID bo'yicha, keyin ism bo'yicha — treatments.patient eski yozuvlarda UUID bo'lishi mumkin.
             const p = (r.patientId && patients.find((x) => x.id === r.patientId))
               || patients.find((x) => x.fullName === r.patient)
               || patients.find((x) => x.id === r.patient);
             const svcName = r.services[0] ?? '';
+            // Laboratoriya qatorlari — id 'lab:<labId>' prefiksi bilan keladi.
+            if (r.id.startsWith('lab:')) {
+              setPayPrefill({
+                patientId: p?.id,
+                serviceName: svcName,
+                amount: r.debt,
+                labResultId: r.id.slice(4),
+              });
+              setOpen(true);
+              return;
+            }
             const svc = services.find((s) => s.name === svcName);
             const doc = medicals.find((e) => e.fullName === r.doctor) || medicals.find((e) => e.id === r.doctor);
-            // "To'lov qilish" → "Yangi to'lov" modali shu bemorning qarz ma'lumotlari bilan
-            // to'ldirilgan holda ochiladi; to'lanadigan summa — qolgan qarz (r.debt).
-            // serviceName — birinchi xizmat nomi; shu nom shifokor ulushi izlashida ishlatiladi.
-            // Qo'shimcha xizmatlar description'da (notes) saqlanadi.
             setPayPrefill({
               patientId: p?.id,
               serviceId: svc?.id,
@@ -545,6 +598,7 @@ export function AdminCashier() {
 
       {open && (
         <PaymentModal
+          key={payPrefill?.labResultId || payPrefill?.treatmentId || 'new-payment'}
           onClose={() => { setOpen(false); setPayPrefill(null); }}
           onPaid={(p) => setReceiptPayment(p)}
           patients={patients}
@@ -596,45 +650,151 @@ function HisoblashishPanel({
   const anchor = period === 'daily' ? dailyAnchor : period === 'monthly' ? monthlyAnchor : yearlyAnchor;
   const { from, to, label } = useMemo(() => hisobRange(period, anchor), [period, anchor]);
   const [query, setQuery] = useState('');
-  const [selectedDocId, setSelectedDocId] = useState<string>('all');
+  // Yangi: xodim-kesimi filtri va rol kesimi (barchasi birgalikda ishlaydi).
+  const [filterEmpId, setFilterEmpId] = useState<string>('all');
+  const [filterRole, setFilterRole] = useState<string>('all');
+  const [showZero, setShowZero] = useState(false);
 
   const serviceByName = useMemo(() => new Map(services.map((s) => [s.name, s])), [services]);
   const assignments = useAssignments();
   const shareFor = useMemo(() => makeShareLookup(medicals, services, assignments), [medicals, services, assignments]);
 
-  // "Shifokorlar ulushi" to'lovlar tarixidan quriladi.
-  // Har bir to'lov = alohida qator; ulush % xizmatdan olinadi.
-  type Line = {
-    key: string; payment: Payment;
-    sharePct: number; share: number;
+  // Har bir roldagi hodimning BAJARGAN ishlari va ulushlari asosida davr daromadi.
+  const allEmployees = useEmployees().filter((e) => !e.archived);
+  const payroll = usePayroll();
+  const nurseJobs = useNurseJobs();
+  const labTests = useLabTests();
+  const statEarnRows = useStationaryEarnings();
+  const ROLE_LABEL: Record<string, string> = {
+    shifokor: 'Shifokor', stomatolog: 'Stomatolog', laborant: 'Laborant',
+    hamshira: 'Hamshira', texnik: 'Texnik', registrator: 'Registrator',
+    kassir: 'Kassir', admin: 'Admin', hodim: 'Hodim',
   };
-  const lines = useMemo(() => {
+  const ROLE_ORDER = ['shifokor', 'stomatolog', 'laborant', 'hamshira', 'texnik'];
+
+  // Statsionar to'lovlari ham /transactions ga income sifatida tushadi va
+  // doctorId bilan yoziladi. Ularni davolash ulushidan chiqarib tashlamasak
+  // statsionar IKKI MARTA hisoblanadi (bu yerda + /stationary/earnings da).
+  const stationaryIds = useMemo(() => new Set(statEarnRows.map((r) => r.id)), [statEarnRows]);
+
+  const staffEarnings = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const out: Line[] = [];
+    const rows = allEmployees.map((e) => {
+      // Barcha hisoblar ../earnings.ts dagi YAGONA formulalardan.
+      const treat = treatShareFromPayments(payments, from, to, e.id, e.fullName, shareFor, stationaryIds);
+      const stat = attributeStationaryEarnings(statEarnRows, from, to, e.id, e.fullName);
+      const lab = labWorkEarnings(payments, labTests, serviceByName, shareFor, from, to, e.id, e.fullName);
+      const labBonusPer = payroll[e.id]?.labBonus ?? DEFAULT_LAB_BONUS;
+      const labRef = labReferralBonus(labTests, from, to, e.id, e.fullName, labBonusPer);
+      const nurse = nurseEarnings(nurseJobs, from, to, e.id);
+      const tech = techShareFromPayments(payments, services, assignments, from, to, e.id);
+      const techBonusPer = payroll[e.id]?.techBonus ?? 0;
+      const techRef = techReferralBonus(treatments, from, to, e.id, e.fullName, techBonusPer);
+      const total = Math.round(treat.total + stat.total + lab.total + labRef.total + nurse.total + tech.total + techRef.total);
+      return {
+        id: e.id, name: e.fullName, role: e.role ?? 'hodim',
+        treat: Math.round(treat.total), treatCount: treat.count,
+        statAttending: Math.round(stat.attendingNet),
+        statReferrer: Math.round(stat.referrerPay),
+        stat: Math.round(stat.total),
+        lab: Math.round(lab.total), labCount: lab.count,
+        labBonus: Math.round(labRef.total), labRefCount: labRef.count,
+        nurse: Math.round(nurse.total), nurseCount: nurse.count,
+        tech: Math.round(tech.total), techCount: tech.count,
+        techBonus: Math.round(techRef.total), techRefCount: techRef.count,
+        total,
+      };
+    }).filter((r) => {
+      if (filterEmpId !== 'all' && r.id !== filterEmpId) return false;
+      if (filterRole !== 'all' && r.role !== filterRole) return false;
+      if (!showZero && r.total <= 0) return false;
+      if (q && !r.name.toLowerCase().includes(q) && !(ROLE_LABEL[r.role] ?? r.role).toLowerCase().includes(q)) return false;
+      return true;
+    });
+    rows.sort((a, b) => {
+      const ra = ROLE_ORDER.indexOf(a.role); const rb = ROLE_ORDER.indexOf(b.role);
+      const oa = ra < 0 ? 99 : ra; const ob = rb < 0 ? 99 : rb;
+      if (oa !== ob) return oa - ob;
+      return b.total - a.total;
+    });
+    const grand = rows.reduce((acc, r) => ({
+      treat: acc.treat + r.treat,
+      statAttending: acc.statAttending + r.statAttending,
+      statReferrer: acc.statReferrer + r.statReferrer,
+      lab: acc.lab + r.lab,
+      labBonus: acc.labBonus + r.labBonus,
+      nurse: acc.nurse + r.nurse,
+      tech: acc.tech + r.tech,
+      techBonus: acc.techBonus + r.techBonus,
+      total: acc.total + r.total,
+    }), { treat: 0, statAttending: 0, statReferrer: 0, lab: 0, labBonus: 0, nurse: 0, tech: 0, techBonus: 0, total: 0 });
+    return { rows, grand };
+  }, [allEmployees, payroll, payments, statEarnRows, stationaryIds, labTests, nurseJobs, services, assignments, serviceByName, shareFor, treatments, from, to, query, filterEmpId, filterRole, showZero]);
+
+
+  // Tanlangan xodim uchun kun bo'yicha batafsil daromad (filterEmpId='all' bo'lsa yo'q).
+  const dailyBreakdown = useMemo(() => {
+    if (filterEmpId === 'all') return [] as Array<{ day: string; treat: number; statAttending: number; statReferrer: number; lab: number; labBonus: number; nurse: number; tech: number; techBonus: number; total: number }>;
+    const emp = allEmployees.find((x) => x.id === filterEmpId);
+    if (!emp) return [];
+    const dates: string[] = [];
+    const start = new Date(from); const end = new Date(to);
+    for (let d = new Date(start); d.getTime() <= end.getTime(); d.setDate(d.getDate() + 1)) {
+      dates.push(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`);
+    }
+    const bonusPer = payroll[emp.id]?.labBonus ?? DEFAULT_LAB_BONUS;
+    const techBonusPer = payroll[emp.id]?.techBonus ?? 0;
+    return dates.map((day) => {
+      const t = treatShareFromPayments(payments, day, day, emp.id, emp.fullName, shareFor, stationaryIds);
+      const st = attributeStationaryEarnings(statEarnRows, day, day, emp.id, emp.fullName);
+      const lb = labWorkEarnings(payments, labTests, serviceByName, shareFor, day, day, emp.id, emp.fullName);
+      const lr = labReferralBonus(labTests, day, day, emp.id, emp.fullName, bonusPer);
+      const nu = nurseEarnings(nurseJobs, day, day, emp.id);
+      const te = techShareFromPayments(payments, services, assignments, day, day, emp.id);
+      const tr = techReferralBonus(treatments, day, day, emp.id, emp.fullName, techBonusPer);
+      const total = t.total + st.total + lb.total + lr.total + nu.total + te.total + tr.total;
+      return { day,
+        treat: Math.round(t.total),
+        statAttending: Math.round(st.attendingNet),
+        statReferrer: Math.round(st.referrerPay),
+        lab: Math.round(lb.total), labBonus: Math.round(lr.total),
+        nurse: Math.round(nu.total), tech: Math.round(te.total),
+        techBonus: Math.round(tr.total),
+        total: Math.round(total) };
+    }).filter((r) => r.total > 0);
+  }, [filterEmpId, from, to, allEmployees, payroll, payments, services, assignments, serviceByName, shareFor, stationaryIds, statEarnRows, labTests, nurseJobs, treatments]);
+
+  const selectedEmp = filterEmpId !== 'all' ? allEmployees.find((x) => x.id === filterEmpId) : undefined;
+  const dailyGrand = dailyBreakdown.reduce((a, r) => ({
+    treat: a.treat + r.treat,
+    statAttending: a.statAttending + r.statAttending,
+    statReferrer: a.statReferrer + r.statReferrer,
+    lab: a.lab + r.lab,
+    labBonus: a.labBonus + r.labBonus,
+    nurse: a.nurse + r.nurse,
+    tech: a.tech + r.tech,
+    techBonus: a.techBonus + r.techBonus,
+    total: a.total + r.total,
+  }), { treat: 0, statAttending: 0, statReferrer: 0, lab: 0, labBonus: 0, nurse: 0, tech: 0, techBonus: 0, total: 0 });
+
+  // Davr ichidagi to'lovlar KPI-lari (yuqoridagi mini-kartalar uchun).
+  const totals = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    let xizmat = 0, daromad = 0, chegirma = 0;
     for (const p of payments) {
       if (!p.doctorId) continue;
       const d = ymd(p.date);
       if (d < from || d > to) continue;
-      if (selectedDocId !== 'all' && p.doctorId !== selectedDocId) continue;
       if (q) {
         const hay = `${p.doctorName ?? ''} ${p.patientName ?? ''} ${p.serviceName ?? ''}`.toLowerCase();
         if (!hay.includes(q)) continue;
       }
-      const sharePct = shareFor(p.doctorName, p.serviceName);
-      const share = p.total * (sharePct / 100);
-      out.push({ key: p.id, payment: p, sharePct, share });
+      xizmat += 1;
+      daromad += p.total;
+      chegirma += (p.discount || 0);
     }
-    out.sort((a, b) => b.payment.date - a.payment.date);
-    return out;
-  }, [payments, serviceByName, shareFor, from, to, query, selectedDocId]);
-
-  const totals = useMemo(() => {
-    const xizmat = lines.length;
-    const daromad = lines.reduce((s, l) => s + l.payment.total, 0);
-    const ulush = lines.reduce((s, l) => s + l.share, 0);
-    const chegirma = lines.reduce((s, l) => s + (l.payment.discount || 0), 0);
-    return { xizmat, daromad, ulush, chegirma };
-  }, [lines]);
+    return { xizmat, daromad, chegirma };
+  }, [payments, from, to, query]);
 
   const periodLabel = period === 'daily' ? `Kunlik — ${label}`
     : period === 'monthly' ? `Oylik — ${label}`
@@ -665,10 +825,31 @@ function HisoblashishPanel({
             style={{ width: 120 }}
             onChange={(e) => setYearlyAnchor(e.target.value || String(today.getFullYear()))} />
         )}
-        <div className="admin-search" style={{ minWidth: 240, marginLeft: 'auto' }}>
-          <Search size={14} />
-          <input placeholder="Shifokor qidirish..." value={query}
-            onChange={(e) => setQuery(e.target.value)} />
+        <div style={{ display: 'flex', gap: 8, marginLeft: 'auto', flexWrap: 'wrap' }}>
+          <select className="admin-input" value={filterRole}
+            onChange={(e) => { setFilterRole(e.target.value); setFilterEmpId('all'); }}
+            style={{ minWidth: 140 }}>
+            <option value="all">Barcha rollar</option>
+            {ROLE_ORDER.map((r) => <option key={r} value={r}>{ROLE_LABEL[r] ?? r}</option>)}
+          </select>
+          <select className="admin-input" value={filterEmpId}
+            onChange={(e) => setFilterEmpId(e.target.value)}
+            style={{ minWidth: 220 }}>
+            <option value="all">Barcha hodimlar</option>
+            {allEmployees
+              .filter((e) => filterRole === 'all' || (e.role ?? 'hodim') === filterRole)
+              .sort((a, b) => a.fullName.localeCompare(b.fullName))
+              .map((e) => <option key={e.id} value={e.id}>{e.fullName}</option>)}
+          </select>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+            <input type="checkbox" checked={showZero} onChange={(e) => setShowZero(e.target.checked)} />
+            0 daromadlilarni ko'rsat
+          </label>
+          <div className="admin-search" style={{ minWidth: 220 }}>
+            <Search size={14} />
+            <input placeholder="Qidirish..." value={query}
+              onChange={(e) => setQuery(e.target.value)} />
+          </div>
         </div>
       </div>
 
@@ -686,98 +867,137 @@ function HisoblashishPanel({
           <strong className="cash-mini-val">{fmtSum(totals.chegirma)}</strong>
         </div>
         <div className="cash-mini cash-mini-pending">
-          <div className="cash-mini-top"><Receipt size={13} /><small>Shifokorlar ulushi</small></div>
-          <strong className="cash-mini-val">{fmtSum(totals.ulush)}</strong>
+          <div className="cash-mini-top"><Receipt size={13} /><small>{filterEmpId === 'all' ? "Hodimlarning kunlik umumiy daromadi" : "Hodimning kunlik umumiy daromadi"}</small></div>
+          <strong className="cash-mini-val">{fmtSum(staffEarnings.grand.total)}</strong>
         </div>
       </div>
 
-      <section className="cash-panel">
+      <section className="cash-panel" style={{ marginBottom: 14 }}>
         <div className="cash-panel-head" style={{ gap: 12, flexWrap: 'wrap' }}>
-          <h3>Shifokorlar ulushi — {periodLabel}</h3>
-          <div className="cash-doctor-select" style={{ marginLeft: 'auto' }}>
-            <Users size={14} className="cash-doc-ico" />
-            <select value={selectedDocId} onChange={(e) => setSelectedDocId(e.target.value)}>
-              <option value="all">Barcha shifokorlar</option>
-              {medicals.map((e) => (
-                <option key={e.id} value={e.id}>{e.fullName}</option>
-              ))}
-            </select>
-            <ChevronDown size={14} className="cash-doc-chevron" />
-          </div>
-          <small>{lines.length} ta to‘lov</small>
+          <h3>Hodimlar daromadi — {periodLabel} (yagona manba: kassa to'lovlari)</h3>
+          <small style={{ marginLeft: 'auto' }}>{staffEarnings.rows.length} ta hodim · jami {fmtSum(staffEarnings.grand.total)}</small>
         </div>
         <div className="cash-table-wrap">
-          <table className="cash-table cash-table-fixed">
-            <colgroup>
-              <col style={{ width: '13%' }} />
-              <col style={{ width: '15%' }} />
-              <col style={{ width: '14%' }} />
-              <col style={{ width: '16%' }} />
-              <col style={{ width: '10%' }} />
-              <col style={{ width: '9%' }} />
-              <col style={{ width: '8%' }} />
-              <col style={{ width: '6%' }} />
-              <col style={{ width: '9%' }} />
-            </colgroup>
+          <table className="cash-table">
             <thead>
               <tr>
-                <th>Sana/vaqt</th>
-                <th>Shifokor</th>
-                <th>Bemor</th>
-                <th>Xizmat</th>
-                <th className="cash-num">Summa</th>
-                <th className="cash-num">Chegirma</th>
-                <th>Promo / Usul</th>
-                <th className="cash-num">%</th>
-                <th className="cash-num">Ulush</th>
+                <th>Hodim</th>
+                <th>Rol</th>
+                <th className="cash-num">Davolash</th>
+                <th className="cash-num">Statsionar (davolash)</th>
+                <th className="cash-num">Statsionar (yo'nalt.)</th>
+                <th className="cash-num">Laboratoriya</th>
+                <th className="cash-num">Lab bonus</th>
+                <th className="cash-num">Hamshira</th>
+                <th className="cash-num">Texnik</th>
+                <th className="cash-num">Tex. bonus</th>
+                <th className="cash-num">Umumiy daromad</th>
               </tr>
             </thead>
             <tbody>
-              {lines.length === 0 && (
-                <tr><td colSpan={9} className="cash-empty">Bu davrda to‘lov yo‘q</td></tr>
+              {staffEarnings.rows.length === 0 && (
+                <tr><td colSpan={11} className="cash-empty">Bu davrda daromad yo'q</td></tr>
               )}
-              {lines.map((l) => {
-                const p = l.payment;
-                return (
-                  <tr key={l.key}>
-                    <td className="cash-nowrap cash-muted">{fmtDateTime(p.date)}</td>
-                    <td className="cash-cell-wrap">{p.doctorName || '—'}</td>
-                    <td className="cash-cell-wrap">{p.patientName || '—'}</td>
-                    <td className="cash-cell-wrap">{p.serviceName || '—'}</td>
-                    <td className="cash-num cash-total cash-nowrap">{fmtSum(p.total)}</td>
-                    <td className="cash-num cash-nowrap">{p.discount > 0 ? `− ${fmtSum(p.discount)}` : '—'}</td>
-                    <td>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                        <span className={`cash-chip chip-${p.method}`}>{methodLabel[p.method]}</span>
-                        {p.usedPromoCode && (
-                          <code style={{ color: '#1e40af', fontWeight: 700, fontSize: 10.5 }}>{p.usedPromoCode}</code>
-                        )}
-                      </div>
-                    </td>
-                    <td className="cash-num cash-nowrap">{Math.round(l.sharePct)}%</td>
-                    <td className="cash-num cash-commission cash-nowrap">{fmtSum(l.share)}</td>
-                  </tr>
-                );
-              })}
+              {staffEarnings.rows.map((r) => (
+                <tr key={r.id}>
+                  <td className="cash-cell-wrap"><strong>{r.name}</strong></td>
+                  <td><span className="cash-chip" style={{ background: '#eef2ff', color: '#4338ca' }}>{ROLE_LABEL[r.role] ?? r.role}</span></td>
+                  <td className="cash-num cash-nowrap">{r.treat > 0 ? fmtSum(r.treat) : '—'}</td>
+                  <td className="cash-num cash-nowrap">{r.statAttending > 0 ? fmtSum(r.statAttending) : '—'}</td>
+                  <td className="cash-num cash-nowrap">{r.statReferrer > 0 ? fmtSum(r.statReferrer) : '—'}</td>
+                  <td className="cash-num cash-nowrap">{r.lab > 0 ? fmtSum(r.lab) : '—'}</td>
+                  <td className="cash-num cash-nowrap">{r.labBonus > 0 ? fmtSum(r.labBonus) : '—'}</td>
+                  <td className="cash-num cash-nowrap">{r.nurse > 0 ? fmtSum(r.nurse) : '—'}</td>
+                  <td className="cash-num cash-nowrap">{r.tech > 0 ? fmtSum(r.tech) : '—'}</td>
+                  <td className="cash-num cash-nowrap">{r.techBonus > 0 ? fmtSum(r.techBonus) : '—'}</td>
+                  <td className="cash-num cash-commission cash-nowrap"><strong>{fmtSum(r.total)}</strong></td>
+                </tr>
+              ))}
             </tbody>
-            {lines.length > 0 && (
+            {staffEarnings.rows.length > 0 && (
               <tfoot>
                 <tr>
                   <td>Jami</td>
                   <td></td>
-                  <td></td>
-                  <td>{totals.xizmat} ta</td>
-                  <td className="cash-num cash-total cash-nowrap">{fmtSum(totals.daromad)}</td>
-                  <td className="cash-num cash-nowrap">{totals.chegirma > 0 ? `− ${fmtSum(totals.chegirma)}` : '—'}</td>
-                  <td></td>
-                  <td></td>
-                  <td className="cash-num cash-commission cash-nowrap">{fmtSum(totals.ulush)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(staffEarnings.grand.treat)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(staffEarnings.grand.statAttending)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(staffEarnings.grand.statReferrer)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(staffEarnings.grand.lab)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(staffEarnings.grand.labBonus)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(staffEarnings.grand.nurse)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(staffEarnings.grand.tech)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(staffEarnings.grand.techBonus)}</td>
+                  <td className="cash-num cash-commission cash-nowrap"><strong>{fmtSum(staffEarnings.grand.total)}</strong></td>
                 </tr>
               </tfoot>
             )}
           </table>
         </div>
       </section>
+
+      {selectedEmp && dailyBreakdown.length > 0 && (
+        <section className="cash-panel" style={{ marginBottom: 14 }}>
+          <div className="cash-panel-head" style={{ gap: 12, flexWrap: 'wrap' }}>
+            <h3>{selectedEmp.fullName} — kunlik daromad tafsiloti ({periodLabel})</h3>
+            <small style={{ marginLeft: 'auto' }}>{dailyBreakdown.length} kun · jami {fmtSum(dailyGrand.total)}</small>
+          </div>
+          <div className="cash-table-wrap">
+            <table className="cash-table">
+              <thead>
+                <tr>
+                  <th>Sana</th>
+                  <th className="cash-num">Davolash</th>
+                  <th className="cash-num">Statsionar (davolash)</th>
+                  <th className="cash-num">Statsionar (yo'nalt.)</th>
+                  <th className="cash-num">Laboratoriya</th>
+                  <th className="cash-num">Lab bonus</th>
+                  <th className="cash-num">Hamshira</th>
+                  <th className="cash-num">Texnik</th>
+                  <th className="cash-num">Tex. bonus</th>
+                  <th className="cash-num">Kunlik jami</th>
+                </tr>
+              </thead>
+              <tbody>
+                {dailyBreakdown.map((r) => (
+                  <tr key={r.day}>
+                    <td className="cash-cell-wrap"><strong>{r.day}</strong></td>
+                    <td className="cash-num cash-nowrap">{r.treat > 0 ? fmtSum(r.treat) : '—'}</td>
+                    <td className="cash-num cash-nowrap">{r.statAttending > 0 ? fmtSum(r.statAttending) : '—'}</td>
+                    <td className="cash-num cash-nowrap">{r.statReferrer > 0 ? fmtSum(r.statReferrer) : '—'}</td>
+                    <td className="cash-num cash-nowrap">{r.lab > 0 ? fmtSum(r.lab) : '—'}</td>
+                    <td className="cash-num cash-nowrap">{r.labBonus > 0 ? fmtSum(r.labBonus) : '—'}</td>
+                    <td className="cash-num cash-nowrap">{r.nurse > 0 ? fmtSum(r.nurse) : '—'}</td>
+                    <td className="cash-num cash-nowrap">{r.tech > 0 ? fmtSum(r.tech) : '—'}</td>
+                    <td className="cash-num cash-nowrap">{r.techBonus > 0 ? fmtSum(r.techBonus) : '—'}</td>
+                    <td className="cash-num cash-commission cash-nowrap"><strong>{fmtSum(r.total)}</strong></td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td>Jami</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(dailyGrand.treat)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(dailyGrand.statAttending)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(dailyGrand.statReferrer)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(dailyGrand.lab)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(dailyGrand.labBonus)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(dailyGrand.nurse)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(dailyGrand.tech)}</td>
+                  <td className="cash-num cash-nowrap">{fmtSum(dailyGrand.techBonus)}</td>
+                  <td className="cash-num cash-commission cash-nowrap"><strong>{fmtSum(dailyGrand.total)}</strong></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {selectedEmp && dailyBreakdown.length === 0 && (
+        <section className="cash-panel" style={{ marginBottom: 14, padding: 24, color: '#64748b', textAlign: 'center' }}>
+          <strong>{selectedEmp.fullName}</strong>{' — '} tanlangan davrda daromad yozuvi yo'q.
+        </section>
+      )}
+
     </>
   );
 }
@@ -934,15 +1154,14 @@ function ReceiptModal({
   const patient = patients.find((x) => x.id === payment.patientId);
   // To'lovga bog'langan davolashning texnik qismi (chekda ko'rsatish uchun)
   const treatments = useTreatments();
+  const stationary = useStationary();
   const techProducts = useTechProducts();
   const techSale = useMemo(() => new Map(techProducts.map((p) => [p.name, p.salePrice])), [techProducts]);
   const tr = payment.treatmentId ? treatments.find((t) => t.id === payment.treatmentId) : undefined;
   const techProdLines = (tr?.techOrderEnabled ? (tr.techOrderItems ?? []) : [])
     .map((it) => ({ name: it.name, qty: it.qty, amount: (Number(it.qty) || 0) * (techSale.get(it.name) ?? 0) }));
-  const techStaffLines = (tr?.techOrderEnabled ? (tr.techStaffItems ?? []) : []);
   const techProdTotal = techProdLines.reduce((s, l) => s + l.amount, 0);
-  const techStaffTotal = techStaffLines.reduce((s, x) => s + (Number(x.amount) || 0), 0);
-  const hasTech = techProdTotal > 0 || techStaffTotal > 0;
+  const hasTech = techProdTotal > 0;
   const serviceAmount = hasTech && tr ? (tr.amount ?? payment.amount) : payment.amount;
   function print() {
     const node = document.getElementById('chek-print-area');
@@ -988,12 +1207,6 @@ function ReceiptModal({
               ))}
               {techProdTotal > 0 && (
                 <div><dt>Texnik mahsulot</dt><dd>{fmtSum(techProdTotal)}</dd></div>
-              )}
-              {techStaffLines.map((x, i) => (
-                <div key={`s-${i}`} className="chek-sub-row"><dt>• {x.service}{x.technician ? ` (${x.technician})` : ''}</dt><dd>{fmtSum(Number(x.amount) || 0)}</dd></div>
-              ))}
-              {techStaffTotal > 0 && (
-                <div><dt>Texnik buyurtma</dt><dd>{fmtSum(techStaffTotal)}</dd></div>
               )}
               {(payment.discount - (payment.usedPromoAmount || 0)) > 0 && (
                 <div className="chek-discount">
@@ -1454,11 +1667,12 @@ function PaymentModal({
   prefill?: {
     patientId?: string; serviceId?: string; doctorId?: string;
     serviceName?: string; amount?: number; treatmentId?: string;
+    labResultId?: string;
   };
 }) {
   // Qarzdorlik to'lovi rejimi — "To'lovlar ro'yxati"dan ochilganda qarz summasi (prefill.amount)
   // bo'yicha to'lov qabul qilinadi; bemor/xizmat qulflangan, treatmentId bog'lanadi.
-  const debtMode = (prefill?.amount ?? 0) > 0;
+  const debtMode = (prefill?.amount ?? 0) > 0 || !!prefill?.labResultId;
   const [patientId, setPatientId] = useState(prefill?.patientId ?? '');
   const [serviceId, setServiceId] = useState(prefill?.serviceId ?? '');
   const [doctorId, setDoctorId] = useState(prefill?.doctorId ?? '');
@@ -1491,7 +1705,7 @@ function PaymentModal({
     : 0;
   const total = Math.max(0, price - discount - promoDiscount);
   const remainingDebt = debtMode ? Math.max(0, fullAmount - price) : 0;
-  const canSubmit = !!patientId && total > 0 && (debtMode || !!serviceId);
+  const canSubmit = !!patientId && total > 0 && (debtMode || !!serviceId || !!prefill?.labResultId);
 
   const filteredPatients = useMemo(() => {
     const q = patientQuery.trim().toLowerCase();
@@ -1543,6 +1757,16 @@ function PaymentModal({
     const totalDiscount = discount + promoDiscount;
     setSubmitting(true);
     try {
+      // Laboratoriya to'lovi — alohida backend endpoint'i (lab_results.payment_status'ni
+      // ham yangilaydi). PaymentModal UI xuddi shu, lekin yozuv /api/lab-payments ga ketadi.
+      if (prefill?.labResultId) {
+        const labMethod: 'naqd' | 'karta' | 'transfer' =
+          method === 'plastik' ? 'karta' : method === 'bank' ? 'transfer' : 'naqd';
+        await payLabOrder(prefill.labResultId, labMethod, total);
+        if (appliedPromo) markPromoUsed(appliedPromo.id);
+        onClose();
+        return;
+      }
       const created = await addPayment({
         patientId: p.id, patientName: p.fullName,
         serviceId: svc?.id ?? prefill?.serviceId ?? '',
@@ -2235,10 +2459,16 @@ const cashStyles = `
 .unpaid-paid-zero { color: #cbd5e1; font-weight: 600; }
 
 .unpaid-remaining-amount {
-  color: #b45309; font-weight: 700; font-size: 14.5px; font-variant-numeric: tabular-nums;
+  display: inline-block;
+  color: #dc2626; font-weight: 800; font-size: 14.5px; font-variant-numeric: tabular-nums;
+  background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px;
+  padding: 4px 10px;
 }
 .unpaid-debt-amount {
-  color: #dc2626; font-weight: 800; font-size: 14.5px; font-variant-numeric: tabular-nums;
+  display: inline-block;
+  color: #fff; font-weight: 800; font-size: 14.5px; font-variant-numeric: tabular-nums;
+  background: #dc2626; border: 1px solid #b91c1c; border-radius: 8px;
+  padding: 4px 10px;
 }
 .unpaid-overdue-tag {
   display: inline-block; background: #fef2f2; color: #b91c1c; font-style: normal;

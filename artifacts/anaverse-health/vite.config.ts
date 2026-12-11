@@ -54,16 +54,15 @@ export default defineConfig({
     chunkSizeWarningLimit: 900,
     rollupOptions: {
       output: {
-        manualChunks(id) {
-          if (!id.includes('node_modules')) return;
-          if (id.includes('three') || id.includes('@react-three')) return 'three';
-          if (id.includes('leaflet') || id.includes('react-leaflet')) return 'leaflet';
-          if (id.includes('recharts') || id.includes('d3-')) return 'charts';
-          if (id.includes('@radix-ui')) return 'radix';
-          if (id.includes('react-router') || id.includes('wouter')) return 'router';
-          if (id.includes('framer-motion')) return 'motion';
-          return 'vendor';
-        },
+        // manualChunks ataylab belgilanmagan.
+        //
+        // Qo'lda guruhlash bu loyihada teskari ta'sir bergan edi: three
+        // ekotizimining bir qismi (three-stdlib, troika-three-text,
+        // @react-spring/three) 'vendor' ga tushib, vendor orqali 1.2 MB
+        // three butun sayt uchun eager (modulepreload) yuklanardi — hatto
+        // login sahifasida ham. three / leaflet ni ishlatadigan barcha
+        // komponentlar lazy bo'lgani uchun Vite'ning avtomatik chunking'i
+        // ularni to'g'ri ravishda faqat kerak bo'lganda yuklaydi.
       },
     },
   },

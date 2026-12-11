@@ -10,6 +10,7 @@ export type Appointment = {
   time: string;
   patient: string;        // display: bemor ismi
   patientId?: string;     // patients.id (UUID)
+  phone?: string;         // bemor telefon raqami (patients.phone, GET join bilan)
   doctor: string;         // display: shifokor ismi
   doctorId?: string;      // employees.id
   service: string;        // display: xizmat nomi
@@ -382,14 +383,56 @@ async function ensureDraftTreatment(src: ArrivalSrc, activate = false) {
 }
 
 // --- Queue ---
+// Bemorni to'g'ridan-to'g'ri navbatga qo'yish (masalan laboratoriyaga — shifokor yo'naltirmasdan).
+export async function enqueueToQueue(opts: {
+  patient: string; patientId?: string;
+  doctor: string; doctorId?: string;
+  service: string; serviceId?: string;
+}) {
+  const confirmedId = await ensurePatientInTable({ patient: opts.patient, patientId: opts.patientId });
+  const q: QueueItem = {
+    id: `Q-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    number: nextQueueNumber(),
+    patient: opts.patient,
+    patientId: opts.patientId ?? confirmedId,
+    doctor: opts.doctor,
+    doctorId: opts.doctorId,
+    service: opts.service,
+    serviceId: opts.serviceId,
+    addedAt: Date.now(),
+    status: 'navbatda',
+  };
+  const created = await api<QueueItem>('/queue', { method: 'POST', body: JSON.stringify(q) });
+  set('queue', (prev) => [...prev, created]);
+  try { printQueueTicket(created); } catch { /* ignore */ }
+  return created;
+}
+
 export async function removeFromQueue(id: string) {
+  const snapshot = state.queue;
   set('queue', (prev) => prev.filter((q) => q.id !== id));
-  await api(`/queue/${id}`, { method: 'DELETE' });
+  try {
+    await api(`/queue/${id}`, { method: 'DELETE' });
+  } catch (e) {
+    // Server rad etsa — mahalliy holatni darhol serverdan tiklaymiz
+    // (bir lahzalik noto'g'ri ko'rinishni oldini oladi).
+    set('queue', () => snapshot);
+    refetchAll().catch(() => {});
+    throw e;
+  }
 }
 export async function setQueueStatus(id: string, status: QueueItem['status']) {
   const target = state.queue.find((q) => q.id === id);
+  const snapshot = state.queue;
   set('queue', (prev) => prev.map((q) => (q.id === id ? { ...q, status } : q)));
-  await api(`/queue/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
+  try {
+    await api(`/queue/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
+  } catch (e) {
+    // Server rad etsa — holatni darhol serverdan tiklaymiz.
+    set('queue', () => snapshot);
+    refetchAll().catch(() => {});
+    throw e;
+  }
   if (target && status === 'kabinetda') {
     // 1) Bemor klinika bemorlari jadvalida borligini tasdiqlaymiz (xavfsizlik).
     const confirmedId = await ensurePatientInTable(target);

@@ -15,6 +15,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { CalendarField } from '../../components/ui/CalendarField';
+import { useAuth } from '../../auth/AuthContext';
 import {
   type Appointment,
   type Status,
@@ -95,6 +96,9 @@ function sameMonth(a: Date, b: Date) {
 }
 
 export function AdminAppointments() {
+  const { user } = useAuth();
+  // Qabulga faqat admin va registrator yoza oladi (laborant/shifokor o'zi yoza olmaydi).
+  const canBook = user?.role === 'admin' || user?.role === 'registrator';
   const appointments = useAppointments();
   const employees = useEmployees();
   const doctorList = useMemo(() => {
@@ -147,6 +151,7 @@ export function AdminAppointments() {
   }, [filtered, range, cursor]);
 
   const openNew = (p: { date?: string; time?: string; doctor?: string } = {}) => {
+    if (!canBook) return;
     setPrefill(p);
     setModalOpen(true);
   };
@@ -238,9 +243,11 @@ export function AdminAppointments() {
           </button>
         </div>
 
-        <button className="admin-btn admin-btn-primary appt-new-btn" onClick={() => openNew()}>
-          <Plus size={15} /> Yangi qabul
-        </button>
+        {canBook && (
+          <button className="admin-btn admin-btn-primary appt-new-btn" onClick={() => openNew()}>
+            <Plus size={15} /> Yangi qabul
+          </button>
+        )}
       </section>
 
       {view === 'calendar' ? (
@@ -276,6 +283,7 @@ export function AdminAppointments() {
           onSave={(a) => { storeAdd(a); setModalOpen(false); }}
         />
       )}
+
     </div>
   );
 }
@@ -472,6 +480,7 @@ function DayView({
                   <div key={`${d}-${h}`} className={`appt-slot filled status-${statusCls(appt.status)}`}>
                     <StatusActions appt={appt} vertical />
                     <strong>{appt.patient}</strong>
+                    {appt.phone ? <small className="admin-cell-muted">{appt.phone}</small> : null}
                     {statusChip(appt.status)}
                   </div>
                 ) : (
@@ -534,6 +543,7 @@ function WeekView({
                       <div key={it.id} className={`appt-pill status-${statusCls(it.status)}`}>
                         <StatusActions appt={it} size={12} />
                         <strong>{it.patient}</strong>
+                        {it.phone ? <small>{it.phone}</small> : null}
                         <small>{it.doctor}</small>
                       </div>
                     ))}
@@ -622,6 +632,7 @@ function TableView({ items }: { items: Appointment[] }) {
               <th>Sana</th>
               <th>Vaqt</th>
               <th>Bemor</th>
+              <th>Telefon</th>
               <th>Shifokor</th>
               <th>Holat</th>
               <th className="admin-cell-right">Amallar</th>
@@ -629,13 +640,14 @@ function TableView({ items }: { items: Appointment[] }) {
           </thead>
           <tbody>
             {items.length === 0 && (
-              <tr><td colSpan={6} className="admin-cell-muted" style={{ textAlign: 'center', padding: 24 }}>Qabullar topilmadi</td></tr>
+              <tr><td colSpan={7} className="admin-cell-muted" style={{ textAlign: 'center', padding: 24 }}>Qabullar topilmadi</td></tr>
             )}
             {pg.pageRows.map((a) => (
               <tr key={a.id} className={`appt-row status-${statusCls(a.status)}`}>
                 <td>{a.date}</td>
                 <td className="admin-cell-time">{a.time}</td>
                 <td><strong>{a.patient}</strong></td>
+                <td className="admin-cell-muted">{a.phone ? <a href={`tel:${a.phone}`}>{a.phone}</a> : '—'}</td>
                 <td className="admin-cell-muted">{a.doctor}</td>
                 <td>{statusChip(a.status)}</td>
                 <td className="admin-cell-right">

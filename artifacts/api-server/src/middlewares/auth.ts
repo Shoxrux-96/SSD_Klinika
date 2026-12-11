@@ -17,12 +17,29 @@ const PUBLIC_PATHS = new Set([
 // Bosh sahifa (public landing page) uchun kerakli GET endpointlar —
 // shifokor karuseli, xizmatlar katalogi, aloqa ma'lumotlari. Faqat o'qish
 // uchun. Yozish (POST/PUT/PATCH/DELETE) hamon avtorizatsiya talab qiladi.
+// Ochiq GET yo'llar (anonim landing uchun). Handler token bo'lsa to'liq, bo'lmasa qisqartirilgan javob beradi.
+// /assignments ham ochiq, lekin handler anonimga bo'sh ro'yxat qaytaradi (ulush foizlari yashiriladi).
 const PUBLIC_GET_PATHS = new Set([
   "/employees",
   "/services",
   "/service-categories",
   "/assignments",
 ]);
+
+// Ochiq yo'llarda ham token bo'lsa, foydalanuvchini aniqlaymiz (rad etmasdan).
+// Handlerlar (masalan /employees) shu orqali to'liq yoki qisqa javobni tanlaydi.
+async function attachOptionalUser(req: Request) {
+  const bearer = req.header("authorization")?.replace(/^Bearer\s+/i, "");
+  if (!bearer || req.header("x-api-key")) return;
+  try {
+    const payload = jwt.verify(bearer, JWT_SECRET) as { sub: string; role?: string; jti?: string };
+    if (payload.jti) {
+      const [s] = await db.select().from(authSessionsTable).where(eq(authSessionsTable.id, payload.jti));
+      if (!s || s.revoked || s.expiresAt < Date.now()) return;
+    }
+    (req as any).authUser = payload;
+  } catch { /* anonim */ }
+}
 
 // `/settings/<key>` uchun — faqat landing page kerak bo'lgan kalitlar
 const PUBLIC_SETTING_KEYS = new Set([
@@ -55,8 +72,11 @@ function isPublicPath(reqPath: string, method: string): boolean {
 
 export async function apiKeyAuth(req: Request, res: Response, next: NextFunction) {
   if (process.env.AUTH_DISABLED === "true") return next();
-  if (isPublicPath(req.path, req.method)) return next();
   if (req.method === "OPTIONS") return next();
+  if (isPublicPath(req.path, req.method)) {
+    await attachOptionalUser(req);
+    return next();
+  }
 
   const headerKey = req.header("x-api-key");
   const bearer = req.header("authorization")?.replace(/^Bearer\s+/i, "");

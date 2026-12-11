@@ -34,8 +34,18 @@ if ! command -v pnpm >/dev/null; then
 fi
 pnpm install --frozen-lockfile || pnpm install
 
-echo "==> 2/6 DB schema (drizzle push)"
-pnpm --filter @workspace/db run push --force
+echo "==> 2/6 DB zaxira nusxa + sxema (xavfsiz rejim)"
+# Har deployda bazaning zaxirasi (xato bo'lsa qaytarish uchun). Zaxira bo'lmasa — to'xtaymiz.
+BACKUP_DIR="${ROOT}/backups"; mkdir -p "$BACKUP_DIR"; chmod 700 "$BACKUP_DIR"
+BK="$BACKUP_DIR/pre-deploy-$(date +%Y%m%d_%H%M%S).sql.gz"
+if ! pg_dump "$DATABASE_URL" | gzip > "$BK"; then
+  echo "❌ Zaxira olinmadi — deploy to'xtatildi."; exit 1
+fi
+chmod 600 "$BK"; echo "    zaxira: $BK"
+# --force YO'Q: xavfli (ma'lumot o'chiradigan) o'zgarishda drizzle to'xtaydi, avtomatik qo'llamaydi.
+if ! pnpm --filter @workspace/db run push; then
+  echo "❌ Sxema o'zgarishi xavfli yoki rad etildi. Zaxira: $BK — tekshirib, so'ng qayta urining."; exit 1
+fi
 
 echo "==> 3/6 API build (esbuild)"
 pnpm --filter @workspace/api-server run build >/dev/null
@@ -44,7 +54,16 @@ echo "==> 4/6 Frontend build (Vite)"
 ( cd artifacts/anaverse-health \
   && PORT=3000 BASE_PATH=/ API_URL="http://127.0.0.1:${PORT}" NODE_ENV=production pnpm run build )
 
-echo "==> 5/6 Seed (bo'sh bo'lsa)"
+echo "==> 5a/6 Geo ma'lumotnoma (viloyat/tuman/mahalla) — bo'sh bo'lsa seed"
+GEO_COUNT="$(psql "$DATABASE_URL" -tAc "SELECT count(*) FROM geo_mahallas" 2>/dev/null || echo 0)"
+if [ "${GEO_COUNT:-0}" = "0" ]; then
+  echo "    geo bo'sh → seed-geo.mjs"
+  DATABASE_URL="$DATABASE_URL" node scripts/seed-geo.mjs || echo "    ⚠ geo seed xato — qo'lda: node scripts/seed-geo.mjs"
+else
+  echo "    ${GEO_COUNT} mahalla mavjud, geo seed o'tkazib yuborildi."
+fi
+
+echo "==> 5b/6 Seed (bo'sh bo'lsa)"
 USERS_COUNT="$(psql "$DATABASE_URL" -tAc "SELECT count(*) FROM employees WHERE username IS NOT NULL" 2>/dev/null || echo 0)"
 if [ "${USERS_COUNT:-0}" = "0" ]; then
   echo "    foydalanuvchilar yo'q → seed-users.mjs ishga tushiramiz"

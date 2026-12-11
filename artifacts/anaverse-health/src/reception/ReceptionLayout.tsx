@@ -15,18 +15,19 @@ const sections = [
   { key: 'asosiy', label: 'Asosiy', items: [
     { to: '/reception/cashier', icon: Receipt, label: 'Kassa' },
     { to: '/reception/appointments', icon: CalendarCheck, label: 'Qabullar' },
-    { to: '/reception/stationary', icon: BedDouble, label: 'Statsionar' },
     { to: '/reception/queue', icon: ListOrdered, label: 'Navbat' },
     { to: '/reception/patients', icon: Users, label: 'Bemorlar' },
-    { to: '/reception/call-center', icon: PhoneCall, label: 'Call markaz' },
+    { to: '/reception/stationary', icon: BedDouble, label: 'Statsionar' },
     { to: '/reception/nurse-jobs', icon: Syringe, label: 'Hamshira ishlari' },
     { to: '/reception/attendance', icon: CalendarCheck, label: 'Davomat (boshqarish)' },
-    { to: '/reception/my-earnings', icon: Wallet, label: 'Mening daromadim' },
+    { to: '/reception/payroll', icon: Wallet, label: 'Hodimlar daromadi' },
   ]},
-  // Boshqaruv — admin bergan qo'shimcha ruxsatlar: hodimlar, rollar, sozlamalar.
+  // Boshqaruv — admin bergan qo'shimcha ruxsatlar.
   { key: 'boshqaruv', label: 'Boshqaruv', items: [
     { to: '/reception/staff', icon: UserCog, label: 'Hodimlar' },
     { to: '/reception/roles', icon: Shield, label: 'Rollar va huquqlar' },
+    { to: '/reception/call-center', icon: PhoneCall, label: 'Call markaz' },
+    { to: '/reception/my-earnings', icon: Wallet, label: 'Mening daromadim' },
     { to: '/reception/settings', icon: Settings, label: 'Sozlamalar' },
   ]},
 ];
