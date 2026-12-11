@@ -221,6 +221,7 @@ createRoot(document.getElementById('root')!, {
             <Route path="call-center" element={<AdminCallCenter />} />
             <Route path="cashier" element={<AdminCashier />} />
             <Route path="attendance" element={<AdminAttendance />} />
+            <Route path="payroll" element={<AdminPayroll allStaff title="Hodimlar daromadi" subtitle="Tizimdagi barcha hodimlar — oylik maosh va ulushlari bilan." />} />
             {/* Admin bergan qo'shimcha ruxsatlar: hodimlar, rollar, sozlamalar */}
             <Route path="staff" element={<AdminStaff />} />
             <Route path="roles" element={<AdminRoles />} />

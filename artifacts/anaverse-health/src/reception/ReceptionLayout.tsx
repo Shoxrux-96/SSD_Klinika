@@ -20,6 +20,7 @@ const sections = [
     { to: '/reception/stationary', icon: BedDouble, label: 'Statsionar' },
     { to: '/reception/nurse-jobs', icon: Syringe, label: 'Hamshira ishlari' },
     { to: '/reception/attendance', icon: CalendarCheck, label: 'Davomat (boshqarish)' },
+    { to: '/reception/payroll', icon: Wallet, label: 'Hodimlar daromadi' },
   ]},
   // Boshqaruv — admin bergan qo'shimcha ruxsatlar.
   { key: 'boshqaruv', label: 'Boshqaruv', items: [
