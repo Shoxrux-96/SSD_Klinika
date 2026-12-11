@@ -673,9 +673,6 @@ export function AdminLaboratory() {
         </div>
         {!readOnly && (
           <div className="admin-page-actions">
-            <button className="admin-btn admin-btn-ghost" onClick={() => setOrderOpen(true)}>
-              + Xizmat bo'yicha qabul
-            </button>
             <button className="admin-btn admin-btn-primary" onClick={() => setPicker({})}>
               + Yangi tahlil
             </button>
