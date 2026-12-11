@@ -939,7 +939,12 @@ export function SalaryModal({
           {!isTech && (
             <label>
               <span>Laboratoriyaga yo'naltirish bonusi — shifokor (har bemor uchun, so'm)</span>
-              <input type="number" min={0} value={labBonus} onChange={(e) => setLabBonus(Number(e.target.value))} placeholder="Masalan: 20000" />
+              <input type="number" min={0} value={labBonus} onChange={(e) => setLabBonus(Number(e.target.value))} placeholder={`Masalan: ${DEFAULT_LAB_BONUS}`} />
+              {(entry?.labBonus === undefined || entry?.labBonus === null) && (
+                <small style={{ color: '#b45309', fontSize: 11, display: 'block', marginTop: 4 }}>
+                  ⚠️ Admin belgilamagan — tizim standart qiymatini ishlatmoqda ({DEFAULT_LAB_BONUS.toLocaleString('uz-UZ')} so'm). Aniq qiymat belgilang.
+                </small>
+              )}
             </label>
           )}
           {!isTech && (

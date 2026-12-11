@@ -33,9 +33,19 @@ export function crudRouter<T extends PgTable>(opts: CrudOpts<T>): IRouter {
   const r: IRouter = Router();
   const { path, table, idColumn } = opts;
 
-  r.get(path, async (_req, res) => {
-    const q = db.select().from(table as any);
-    const rows = opts.orderBy ? await q.orderBy(opts.orderBy) : await q;
+  r.get(path, async (req, res) => {
+    // Paginatsiya: ?limit=&offset= berilsa qo'llanadi; aks holda — barcha yozuvlar
+    // (backward compatible — mavjud frontend chaqiriqlari o'zgarmaydi).
+    const rawLimit = Number(req.query.limit);
+    const rawOffset = Number(req.query.offset);
+    const hasLimit = Number.isFinite(rawLimit) && rawLimit > 0;
+    const hasOffset = Number.isFinite(rawOffset) && rawOffset >= 0;
+    const limit = hasLimit ? Math.min(rawLimit, 5000) : undefined;
+    const offset = hasOffset ? rawOffset : 0;
+    let q: any = db.select().from(table as any);
+    if (opts.orderBy) q = q.orderBy(opts.orderBy);
+    if (limit !== undefined) q = q.limit(limit).offset(offset);
+    const rows = await q;
     res.json(rows);
   });
 
