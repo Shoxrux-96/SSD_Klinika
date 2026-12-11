@@ -33,7 +33,7 @@ const DOCTOR_WRITE: Role[] = ["admin", "shifokor"];                        // da
 const LAB_WRITE: Role[] = ["admin", "laborant"];                           // lab natija yozish
 const REGISTRAR_PLUS_DOCTOR: Role[] = ["admin", "registrator", "shifokor"]; // qabul boshqarish
 // Hamshira ishlari nazorati: hamshira o'zi kiritadi, admin va registrator nazorat qiladi.
-const NURSE_OVERSIGHT: Role[] = ["admin", "registrator", "hamshira"];
+const NURSE_OVERSIGHT: Role[] = ["admin", "kassir", "registrator", "hamshira"];
 
 const RULES: Rule[] = [
   // --- Tizim boshqaruvi (faqat admin) ---
