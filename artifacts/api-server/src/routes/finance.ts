@@ -118,6 +118,7 @@ router.use(crudRouter({
   idColumn: transactionsTable.id,
   defaults: () => ({ createdAt: Date.now() }),
   orderBy: transactionsTable.createdAt,
+  audit: "transaction",
 }));
 
 // Har bir xodim o'z oylik konfiguratsiyasini ko'ra oladi (shifokor/stomatolog
@@ -139,6 +140,7 @@ router.use(crudRouter({
   idColumn: payrollsTable.id,
   defaults: () => ({ createdAt: Date.now() }),
   orderBy: payrollsTable.createdAt,
+  audit: "payroll",
 }));
 
 // Qarzdorlar — alohida jadval (ilgari KV blob)
@@ -148,6 +150,7 @@ router.use(crudRouter({
   idColumn: debtsTable.id,
   defaults: () => ({ deferredAt: Date.now(), status: "ochiq" }),
   orderBy: debtsTable.deferredAt,
+  audit: "debt",
 }));
 
 // --- Promo kodlar ---
@@ -157,6 +160,7 @@ router.use(crudRouter({
   idColumn: promoCodesTable.id,
   defaults: () => ({ createdAt: Date.now() }),
   orderBy: promoCodesTable.createdAt,
+  audit: "promo_code",
 }));
 
 router.get("/promo-codes/by-code/:code", async (req, res) => {

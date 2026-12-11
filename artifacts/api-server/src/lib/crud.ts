@@ -5,6 +5,7 @@ import { db } from "@workspace/db";
 import type { PgTable } from "drizzle-orm/pg-core";
 import { transactionsTable, queueItemsTable, treatmentsTable, employeesTable, servicesTable, patientsTable } from "@workspace/db";
 import { safeErrorMessage } from "./safeError";
+import { writeAudit } from "./audit";
 
 // Description dan treatmentId ni ajratish
 function extractTreatmentIdFromDescription(description: any): string | null {
@@ -27,6 +28,9 @@ type CrudOpts<T extends PgTable> = {
   // Pagination settings (optional)
   pageSize?: number;
   pageParam?: "page" | "cursor";
+  // Audit: muhim mutatsiyalarni (POST/PUT/PATCH/DELETE) audit jurnaliga yozadi.
+  // Qiymat = entity nomi (masalan "transaction", "payroll").
+  audit?: string;
 };
 
 export function crudRouter<T extends PgTable>(opts: CrudOpts<T>): IRouter {
@@ -129,6 +133,7 @@ export function crudRouter<T extends PgTable>(opts: CrudOpts<T>): IRouter {
         }
       }
       
+      if (opts.audit) void writeAudit(req, "create", opts.audit, created?.id ?? null, null, created);
       res.status(201).json(created);
     } catch (e: any) {
       res.status(400).json({ error: safeErrorMessage(e, "Qo'shishda xatolik") });
@@ -142,6 +147,10 @@ export function crudRouter<T extends PgTable>(opts: CrudOpts<T>): IRouter {
       if (Object.keys(patch).length === 0) {
         return res.status(400).json({ error: "No fields" });
       }
+      let before: any = null;
+      if (opts.audit) {
+        [before] = await db.select().from(table as any).where(eq(idColumn, req.params.id));
+      }
       const final = opts.beforeWrite ? await opts.beforeWrite(patch) : patch;
       const [row] = await db
         .update(table as any)
@@ -149,6 +158,7 @@ export function crudRouter<T extends PgTable>(opts: CrudOpts<T>): IRouter {
         .where(eq(idColumn, req.params.id))
         .returning();
       if (!row) return res.status(404).json({ error: "Not found" });
+      if (opts.audit) void writeAudit(req, "update", opts.audit, String(req.params.id), before ?? null, row);
       res.json(row);
     } catch (e: any) {
       res.status(400).json({ error: safeErrorMessage(e, "Yangilashda xatolik") });
@@ -163,6 +173,7 @@ export function crudRouter<T extends PgTable>(opts: CrudOpts<T>): IRouter {
       .where(eq(idColumn, req.params.id))
       .returning()) as any[];
     if (!row) return res.status(404).json({ error: "Not found" });
+    if (opts.audit) void writeAudit(req, "delete", opts.audit, String(req.params.id), row, null);
     res.status(204).send();
   });
 

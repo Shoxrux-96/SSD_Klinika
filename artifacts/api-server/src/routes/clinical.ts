@@ -16,6 +16,7 @@ import {
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { crudRouter } from "../lib/crud";
 import { safeErrorMessage } from "../lib/safeError";
+import { writeAudit } from "../lib/audit";
 
 const router: IRouter = Router();
 
@@ -278,6 +279,7 @@ router.use(crudRouter({
     return out;
   },
   orderBy: stationaryTreatmentsTable.createdAt,
+  audit: "stationary",
 }));
 
 // --- Lab natijalari (laborant yozadi) — /lab-results.
@@ -564,6 +566,11 @@ router.post("/lab-payments", async (req, res) => {
         body: { lab: { ...lab, paidAmount: newPaid }, transactionId: trx.id, paid: amount, remaining: row.price - newPaid },
       };
     });
+    if (out.status === 201) {
+      void writeAudit(req, "lab_payment", "transaction", (out.body as any)?.transactionId ?? null, null, {
+        labResultId, method, paid: (out.body as any)?.paid, remaining: (out.body as any)?.remaining,
+      });
+    }
     res.status(out.status).json(out.body);
   } catch (e: any) {
     res.status(400).json({ error: safeErrorMessage(e, "To'lovni qayd etishda xatolik") });
