@@ -342,8 +342,8 @@ function StaffEarnings() {
           </div>
         )}
         <div className="me-card me-card-total">
-          <div><small>Jami daromad</small><strong>{som(d.total)}</strong>
-            <span>{periodLabel} uchun</span></div>
+          <div><small>Jami daromad (ulushlar)</small><strong>{som(d.unifiedTotal)}</strong>
+            <span>{periodLabel} · maoshdan tashqari · admin Hisoblashishiga mos</span></div>
         </div>
       </div>
 
