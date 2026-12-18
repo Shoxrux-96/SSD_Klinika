@@ -21,12 +21,11 @@ const AdminOverview = lazyRetry(() => import('./admin/pages/AdminOverview').then
 const AdminStaff = lazyRetry(() => import('./admin/pages/AdminStaff').then((m) => ({ default: m.AdminStaff })));
 const AdminPatients = lazyRetry(() => import('./admin/pages/AdminPatients').then((m) => ({ default: m.AdminPatients })));
 const AdminPatientPage = lazyRetry(() => import('./admin/pages/AdminPatientPage').then((m) => ({ default: m.AdminPatientPage })));
-const AdminNurseServices = lazyRetry(() => import('./admin/pages/AdminNurseServices').then((m) => ({ default: m.AdminNurseServices })));
 const NurseWork = lazyRetry(() => import('./clinic/NurseWork').then((m) => ({ default: m.NurseWork })));
 const ReceptionMyEarnings = lazyRetry(() => import('./reception/ReceptionMyEarnings').then((m) => ({ default: m.ReceptionMyEarnings })));
 const AdminAppointments = lazyRetry(() => import('./admin/pages/AdminAppointments').then((m) => ({ default: m.AdminAppointments })));
 const AdminServices = lazyRetry(() => import('./admin/pages/AdminServices').then((m) => ({ default: m.AdminServices })));
-const AdminAssignments = lazyRetry(() => import('./admin/pages/AdminAssignments').then((m) => ({ default: m.AdminAssignments })));
+
 const AdminWorkers = lazyRetry(() => import('./admin/pages/AdminWorkers').then((m) => ({ default: m.AdminWorkers })));
 const AdminRoles = lazyRetry(() => import('./admin/pages/AdminRoles').then((m) => ({ default: m.AdminRoles })));
 const AdminFinance = lazyRetry(() => import('./admin/pages/AdminFinance').then((m) => ({ default: m.AdminFinance })));
@@ -40,13 +39,15 @@ const StationaryPage = lazyRetry(() => import('./admin/pages/StationaryPage').th
 const AdminLaboratory = lazyRetry(() => import('./admin/pages/AdminLaboratory').then((m) => ({ default: m.AdminLaboratory })));
 const AdminAudit = lazyRetry(() => import('./admin/pages/AdminAudit').then((m) => ({ default: m.AdminAudit })));
 const AdminPayroll = lazyRetry(() => import('./admin/pages/AdminPayroll').then((m) => ({ default: m.AdminPayroll })));
+const AdminAssignments = lazyRetry(() => import('./admin/pages/AdminAssignments').then((m) => ({ default: m.AdminAssignments })));
+const AdminHome = lazyRetry(() => import('./admin/pages/AdminHome').then((m) => ({ default: m.AdminHome })));
 const AdminAttendance = lazyRetry(() => import('./admin/pages/AdminAttendance').then((m) => ({ default: m.AdminAttendance })));
 const MyEarnings = lazyRetry(() => import('./admin/pages/MyEarnings').then((m) => ({ default: m.MyEarnings })));
+const TechWorkPanel = lazyRetry(() => import('./admin/pages/TechWorkPanel').then((m) => ({ default: m.TechWorkPanel })));
 
 const ClinicLayout = lazyRetry(() => import('./clinic/ClinicLayout').then((m) => ({ default: m.ClinicLayout })));
 const ClinicOverview = lazyRetry(() => import('./clinic/ClinicOverview').then((m) => ({ default: m.ClinicOverview })));
 const DoctorQueue = lazyRetry(() => import('./clinic/DoctorQueue').then((m) => ({ default: m.DoctorQueue })));
-const DoctorReferrals = lazyRetry(() => import('./clinic/DoctorReferrals').then((m) => ({ default: m.DoctorReferrals })));
 const DoctorTreatments = lazyRetry(() => import('./clinic/DoctorTreatments').then((m) => ({ default: m.DoctorTreatments })));
 const NewTreatment = lazyRetry(() => import('./clinic/NewTreatment').then((m) => ({ default: m.NewTreatment })));
 // Laboratoriya sahifasi — admin va laborant bir xil manba (lab_results jadvali)
@@ -157,7 +158,7 @@ createRoot(document.getElementById('root')!, {
           <Route path="/admin" element={
             <RoleRoute allow={['admin', 'texnik']}><AdminLayout /></RoleRoute>
           }>
-            <Route index element={<AdminOverview />} />
+            <Route index element={<AdminHome />} />
             <Route path="queue" element={<AdminQueue />} />
             <Route path="appointments" element={<AdminAppointments />} />
             <Route path="patients" element={<AdminPatients />} />
@@ -175,15 +176,17 @@ createRoot(document.getElementById('root')!, {
             <Route path="call-center" element={<AdminCallCenter />} />
             <Route path="reports" element={<AdminReports />} />
             <Route path="treatments" element={<AdminTreatments />} />
-            <Route path="treatments/new" element={<NewTreatment basePath="/admin/treatments" selfDoctor={false} queueAutoPick={false} />} />
+            <Route path="treatments/new" element={<NewTreatment basePath="/admin/treatments" selfDoctor={false} />} />
             <Route path="laboratory" element={<AdminLaboratory />} />
             <Route path="audit" element={<AdminAudit />} />
-            <Route path="nurse-services" element={<AdminNurseServices />} />
             <Route path="my-earnings" element={<MyEarnings />} />
             {/* Eski tech-ishlar URL'lari — brauzer tarixi va keshi uchun redirect */}
-            <Route path="tech-works" element={<Navigate to="/admin/my-earnings" replace />} />
-            <Route path="tech-dashboard" element={<Navigate to="/admin/my-earnings" replace />} />
-            <Route path="tech-jobs" element={<Navigate to="/admin/assignments" replace />} />
+            <Route path="tech-work" element={<TechWorkPanel />} />
+            <Route path="referrals" element={<Navigate to="/admin/cashier" replace />} />
+            <Route path="tech-works" element={<Navigate to="/admin/tech-work" replace />} />
+            <Route path="tech-dashboard" element={<Navigate to="/admin/tech-work" replace />} />
+            <Route path="tech-jobs" element={<Navigate to="/admin/staff" replace />} />
+            <Route path="nurse-services" element={<Navigate to="/admin/services" replace />} />
             {/* Texnik ish oqimi: shifokor topshiradi -> kassa to'lov -> texnik bajaradi */}
             <Route path="settings" element={<AdminSettings />} />
           </Route>
@@ -198,9 +201,9 @@ createRoot(document.getElementById('root')!, {
             <Route path="patients/:id" element={<AdminPatientPage />} />
             <Route path="nurse-work" element={<NurseWork />} />
             <Route path="treatments" element={<DoctorTreatments />} />
-            <Route path="treatments/new" element={<NewTreatment />} />
+            <Route path="treatments/new" element={<RoleRoute allow={["shifokor", "stomatolog"]}><NewTreatment /></RoleRoute>} />
             <Route path="stationary" element={<StationaryPage self title="Statsionar" subtitle="Siz davolagan yoki yo'naltirgan statsionar bemorlar va sizning ulushingiz." />} />
-            <Route path="referrals" element={<DoctorReferrals />} />
+            <Route path="referrals" element={<Navigate to="/clinic/treatments" replace />} />
             <Route path="laboratory" element={<LaborantLab />} />
             <Route path="attendance" element={<AdminAttendance />} />
             <Route path="payroll" element={<MyEarnings />} />
@@ -211,7 +214,6 @@ createRoot(document.getElementById('root')!, {
             <RoleRoute allow={['registrator']}><ReceptionLayout /></RoleRoute>
           }>
             <Route index element={<ReceptionOverview />} />
-            <Route path="nurse-jobs" element={<AdminNurseServices />} />
             <Route path="stationary" element={<StationaryPage readOnly title="Statsionar to'lovlari" subtitle="Barcha statsionar bemorlar va kunlik to'lovlar (faqat ko'rish)." />} />
             <Route path="my-earnings" element={<ReceptionMyEarnings />} />
             <Route path="appointments" element={<AdminAppointments />} />
@@ -221,6 +223,7 @@ createRoot(document.getElementById('root')!, {
             <Route path="call-center" element={<AdminCallCenter />} />
             <Route path="cashier" element={<AdminCashier />} />
             <Route path="attendance" element={<AdminAttendance />} />
+            <Route path="my-attendance" element={<AdminAttendance selfOnly title="Mening davomatim" />} />
             <Route path="payroll" element={<AdminPayroll allStaff title="Hodimlar daromadi" subtitle="Tizimdagi barcha hodimlar — oylik maosh va ulushlari bilan." />} />
             {/* Admin bergan qo'shimcha ruxsatlar: hodimlar, rollar, sozlamalar */}
             <Route path="staff" element={<AdminStaff />} />
@@ -245,6 +248,7 @@ createRoot(document.getElementById('root')!, {
             <Route path="workers" element={<AdminWorkers />} />
             <Route path="payroll" element={<AdminPayroll allStaff title="Hodimlar daromadi" subtitle="Tizimdagi barcha hodimlar — oylik maosh va ulushlari bilan (shifokorlar, laborantlar, hamshiralar, registratorlar va boshqalar)." />} />
             <Route path="attendance" element={<AdminAttendance title="Hodimlar davomati" />} />
+            <Route path="my-attendance" element={<AdminAttendance selfOnly title="Mening davomatim" />} />
             {/* Noma'lum /cashier/* (masalan eski my-earnings) — dashboardga qaytariladi */}
             <Route path="*" element={<Navigate to="/cashier" replace />} />
           </Route>

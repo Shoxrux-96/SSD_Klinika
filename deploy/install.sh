@@ -67,8 +67,7 @@ AUTH_DISABLED=false
 JWT_SECRET=$JWT_SECRET_VAL
 LOG_LEVEL=info
 # Allowed origins (vergul bilan ajratilgan). Prod'da domen(lar)ni kiriting:
-# ALLOWED_ORIGINS=https://klinika.example.uz,https://www.klinika.example.uz
-ALLOWED_ORIGINS=
+ALLOWED_ORIGINS=https://ssdclinic.uz,https://www.ssdclinic.uz
 ENV
   chown "$APP_USER:$APP_USER" "$ENV_FILE"
   chmod 640 "$ENV_FILE"
@@ -126,7 +125,7 @@ echo "          sudo -u $APP_USER bash $APP_DIR/deploy/deploy.sh"
 echo "     3. (ixtiyoriy) HTTPS:"
 echo "          sudo nano /etc/nginx/sites-available/ssd-klinika   # server_name"
 echo "          sudo apt install -y certbot python3-certbot-nginx"
-echo "          sudo certbot --nginx -d YOUR_DOMAIN"
+echo "          sudo certbot --nginx -d ssdclinic.uz -d www.ssdclinic.uz"
 echo ""
 echo "   Ma'lumotlar:"
 echo "     DB:   $DB_NAME / user: $DB_USER / pass: $DB_PASS"

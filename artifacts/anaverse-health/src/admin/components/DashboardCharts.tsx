@@ -101,6 +101,7 @@ export function LineChart({
   data: BucketDatum[]; color?: string; height?: number; format?: (v: number) => string;
 }) {
   const w = 600;
+  const gid = `dcLineFill-${color.replace(/[^a-z0-9]/gi, '')}`; // bir sahifada bir nechta chiziqli grafik — gradient id unikal
   if (!data || data.length === 0) {
     return <div className="dc-line dc-line-empty" style={{ height }} />;
   }
@@ -118,12 +119,12 @@ export function LineChart({
     <div className="dc-line" style={{ height }}>
       <svg viewBox={`0 0 ${w} ${height}`} preserveAspectRatio="none" style={{ width: '100%', height: '100%' }}>
         <defs>
-          <linearGradient id="dcLineFill" x1="0" x2="0" y1="0" y2="1">
+          <linearGradient id={gid} x1="0" x2="0" y1="0" y2="1">
             <stop offset="0" stopColor={color} stopOpacity="0.35" />
             <stop offset="1" stopColor={color} stopOpacity="0" />
           </linearGradient>
         </defs>
-        <path d={area} fill="url(#dcLineFill)" />
+        <path d={area} fill={`url(#${gid})`} />
         <path d={path} stroke={color} strokeWidth="2.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
         {pts.map(([x, y], i) => (
           <g key={i}>

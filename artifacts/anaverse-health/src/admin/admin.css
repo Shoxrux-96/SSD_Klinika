@@ -3123,6 +3123,222 @@ input, select, textarea {
 
 /* View / edit modal — wider */
 .emp-modal, .emp-view-modal { max-width: 580px; }
+
+/* ═══ Employee View v2 — two-column card ═══ */
+.ev2-modal {
+  position: relative;
+  background: #fff;
+  border-radius: 20px;
+  width: 100%;
+  max-width: 620px;
+  max-height: 90vh;
+  overflow-y: auto;
+  box-shadow: 0 25px 60px rgba(14, 20, 48, 0.25), 0 0 0 1px rgba(14, 20, 48, 0.06);
+  animation: ev2SlideUp .25s ease-out;
+}
+@keyframes ev2SlideUp {
+  from { opacity: 0; transform: translateY(24px) scale(.97); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.ev2-header {
+  position: relative;
+  text-align: center;
+  padding: 40px 24px 20px;
+  overflow: hidden;
+}
+.ev2-header-bg {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, #ff5a2d 0%, #ff8a5a 50%, #ffb088 100%);
+  opacity: .08;
+  border-radius: 20px 20px 0 0;
+}
+.ev2-close-btn {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  background: rgba(255,255,255,.85);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(14,20,48,.08);
+  border-radius: 10px;
+  color: #64748b;
+  cursor: pointer;
+  transition: all .15s;
+}
+.ev2-close-btn:hover { background: #fff; color: #0e1430; box-shadow: 0 2px 8px rgba(0,0,0,.1); }
+
+.ev2-avatar-wrap {
+  position: relative;
+  display: inline-block;
+  margin-bottom: 12px;
+}
+.ev2-avatar {
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #ff3c00, #ff8a5a);
+  color: #fff;
+  font-size: 26px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 24px rgba(255, 60, 0, 0.3);
+  border: 3px solid #fff;
+}
+.ev2-avatar.img {
+  object-fit: cover;
+  display: block;
+}
+.ev2-status-dot {
+  position: absolute;
+  bottom: 2px;
+  right: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 3px solid #fff;
+}
+.ev2-status-dot.active { background: #22c55e; }
+.ev2-status-dot.archived { background: #94a3b8; }
+
+.ev2-name {
+  margin: 0 0 2px;
+  font-size: 20px;
+  font-weight: 700;
+  color: #0e1430;
+}
+.ev2-subtitle {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: #64748b;
+}
+.ev2-badges {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ev2-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .3px;
+}
+.ev2-badge.active { background: #dcfce7; color: #15803d; }
+.ev2-badge.archived { background: #f1f5f9; color: #64748b; }
+.ev2-badge.role { background: #eff0ff; color: #4f46e5; }
+
+/* Body — two-column grid */
+.ev2-body {
+  padding: 8px 24px 16px;
+}
+.ev2-section {
+  margin-bottom: 8px;
+}
+.ev2-section-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 10px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: .6px;
+}
+.ev2-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.ev2-info-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  background: #f8fafc;
+  border-radius: 10px;
+  border: 1px solid #f1f5f9;
+  transition: all .15s;
+}
+.ev2-info-item:hover {
+  background: #f1f5f9;
+  border-color: #e2e8f0;
+}
+.ev2-info-icon {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  background: #fff;
+  border-radius: 8px;
+  color: #ff5a2d;
+  box-shadow: 0 1px 3px rgba(0,0,0,.06);
+}
+.ev2-info-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.ev2-info-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: .3px;
+}
+.ev2-info-value {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #0e1430;
+  word-break: break-word;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ev2-copy-btn {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  color: #94a3b8;
+  cursor: pointer;
+  transition: all .15s;
+}
+.ev2-copy-btn:hover { background: #e2e8f0; color: #475569; }
+
+.ev2-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 24px 16px;
+  border-top: 1px solid #f1f5f9;
+}
+
+@media (max-width: 600px) {
+  .ev2-modal { max-width: 100%; border-radius: 16px; }
+  .ev2-grid { grid-template-columns: 1fr; }
+  .ev2-body { padding: 8px 16px 16px; }
+  .ev2-footer { padding: 12px 16px 16px; }
+}
 .emp-view-top {
   display: flex;
   align-items: center;
@@ -3637,28 +3853,86 @@ input, select, textarea {
 .svc-currency-chip.cur-dollar { background: #fff5e0; color: #a07400; }
 
 /* ===== Assignments page ===== */
+html:has(.assign-page),
+html:has(.assign-page) body {
+  height: 100vh;
+  overflow: hidden;
+}
+.admin-shell:has(.assign-page) {
+  height: 100vh;
+  overflow: hidden;
+}
+.admin-main:has(.assign-page) {
+  height: 100vh;
+  overflow: hidden;
+}
+.admin-content:has(.assign-page) {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.assign-page {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  gap: 10px;
+}
+.assign-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  flex: none;
+}
+.assign-header h1 { margin: 0; font-size: 22px; }
+.assign-header p { margin: 2px 0 0; font-size: 13px; color: #58608a; }
+.assign-stats {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.assign-stats span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  color: #58608a;
+  background: #f1f3fa;
+  padding: 5px 12px;
+  border-radius: 8px;
+}
+.assign-stats span strong { color: #0e1430; font-size: 15px; }
+
 .assign-layout {
   display: grid;
   grid-template-columns: 340px 1fr;
+  grid-template-rows: 1fr;
   gap: 14px;
-  align-items: start;
+  align-items: stretch;
+  flex: 1;
+  min-height: 0;
 }
 
 .assign-emp {
-  gap: 10px;
-  max-height: 720px;
+  gap: 8px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 14px;
 }
 .assign-tabs { align-self: stretch; width: 100%; justify-content: center; }
 .assign-tabs button { flex: 1; }
 
-.assign-search { width: 100%; }
+.assign-search { width: 100%; max-width: 100%; flex: none; }
 
 .assign-emp-list {
   display: flex;
   flex-direction: column;
   gap: 6px;
   overflow-y: auto;
-  max-height: 520px;
+  flex: 1;
+  min-height: 0;
   padding-right: 4px;
 }
 .assign-emp-item {
@@ -3719,20 +3993,31 @@ input, select, textarea {
 }
 .assign-count.has { background: #e8f6ef; color: #0e8e52; }
 
-.assign-svc { gap: 14px; }
+.assign-svc { gap: 8px; display: flex; flex-direction: column; overflow: hidden; padding: 14px; }
 .assign-svc-toolbar {
   display: flex;
   gap: 10px;
   flex-wrap: wrap;
   align-items: center;
 }
+.assign-filter-pills { display: flex; gap: 4px; }
+.assign-pill {
+  padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 600;
+  border: 1px solid #e2e8f0; background: #fff; color: #64748b; cursor: pointer;
+  transition: all .12s;
+}
+.assign-pill:hover { border-color: #c7d2fe; color: #4f46e5; }
+.assign-pill.active { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+
 .assign-svc-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
   gap: 8px;
-  max-height: 540px;
   overflow-y: auto;
+  flex: 1;
+  min-height: 0;
   padding: 2px;
+  align-content: start;
 }
 .assign-svc-row {
   display: flex;
@@ -3789,9 +4074,11 @@ input, select, textarea {
 }
 .assign-svc-main small { font-size: 11.5px; font-weight: 600; }
 
-@media (max-width: 1024px) {
-  .assign-layout { grid-template-columns: 1fr; }
-  .assign-emp { max-height: none; }
+@media (max-width: 768px) {
+  .admin-main:has(.assign-page) { height: auto; overflow: auto; }
+  .admin-content:has(.assign-page) { flex: initial; overflow: visible; }
+  .assign-page { flex: initial; overflow: visible; }
+  .assign-layout { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .assign-emp-list { max-height: 320px; }
 }
 
@@ -4072,6 +4359,16 @@ input, select, textarea {
   gap: 6px;
   flex-wrap: wrap;
 }
+.lab-doc-patient {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 18px;
+  margin-top: 2px;
+}
+.lab-doc-patient .lab-doc-meta-row { flex-wrap: nowrap; min-width: 0; }
+.lab-doc-patient .lab-doc-meta-row > span:first-child { white-space: nowrap; flex: 0 0 auto; }
+.lab-doc-patient .lab-doc-input, .lab-doc-patient .lab-doc-static { flex: 1 1 auto; min-width: 0; width: auto !important; }
+.lab-doc-patient .lab-doc-span2 { grid-column: 1 / -1; }
 .lab-doc-meta-row > span { font-weight: 600; color: currentColor; font-size: 9pt; }
 
 .lab-doc-input {
@@ -6275,16 +6572,35 @@ textarea:focus {
 }
 ::placeholder { color: #8b94a7 !important; opacity: 1; }
 
-/* Qidiruv "pill" va hujjat jadvali inputlari — ichki chegara yo'q (ikki chegara bo'lmasin) */
+/* Wrapper ichidagi inputlar — ichki chegara yo'q (ikki chegara bo'lmasin).
+   Wrapper o'zi border beradi, ichidagi input "yalang'och" bo'lishi kerak. */
 .admin-search input, .patients-search input, .lab-search input,
 .tr-search input, .tw-patient-search input, .debt-search input,
 .assign-share input, .tc-search input,
-.lab-doc-input, .lab-doc-cell-input {
+.lab-doc-input, .lab-doc-cell-input,
+.pay-combo-input input, .pay-money-input input, .pay-pct-input input,
+.pay-select-wrap select,
+.login-input input,
+.geo-select-input,
+.att-money-input input,
+.svc-share-input input,
+.unpaid-doc-filter select,
+.ref-search input {
   border: 0 !important;
+  background: transparent !important;
   box-shadow: none !important;
+  border-radius: 0 !important;
 }
 .tc-search input:focus, .lab-doc-input:focus, .lab-doc-cell-input:focus,
-.assign-share input:focus { box-shadow: none !important; }
+.assign-share input:focus,
+.pay-combo-input input:focus, .pay-money-input input:focus, .pay-pct-input input:focus,
+.pay-select-wrap select:focus,
+.login-input input:focus,
+.geo-select-input:focus,
+.att-money-input input:focus,
+.svc-share-input input:focus,
+.unpaid-doc-filter select:focus,
+.ref-search input:focus { box-shadow: none !important; border: 0 !important; }
 
 /* Qidiruv "pill" konteynerlari orqa fondan ajralib tursin */
 .admin-search, .patients-search, .lab-search,
@@ -6551,3 +6867,57 @@ label,
 .stat-na-count > strong:first-child { color: #4c1d95; }
 .stat-na-break { display: inline-flex; gap: 10px; flex-wrap: wrap; padding: 2px 8px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; }
 .stat-na-break strong { font-size: 12px; }
+
+/* Statsionar sahifasi: tariflar, ko'rsatkichlar, filtr */
+.stp-panel { background:#fff; border:1px solid #e2e8f0; border-radius:14px; padding:14px 16px; margin-bottom:12px; }
+.stp-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:10px; }
+.stp-head h3 { margin:0; font-size:14px; font-weight:700; color:#0f172a; }
+.stp-head p { margin:2px 0 0; font-size:12px; color:#64748b; }
+.stp-tariffs { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:8px; }
+.stp-tariff { display:flex; flex-wrap:wrap; column-gap:6px; align-items:baseline; padding:10px 12px; border:1px solid #e2e8f0; border-radius:10px; background:#f8fafc; }
+.stp-tariff span { flex-basis:100%; font-size:12px; color:#475569; font-weight:600; }
+.stp-tariff strong { font-size:17px; color:#0f172a; font-variant-numeric:tabular-nums; }
+.stp-tariff em { font-style:normal; font-size:12px; color:#64748b; }
+.stp-tariff.is-base { background:#fff7ed; border-color:#fed7aa; }
+.stp-form { display:grid; gap:8px; }
+.stp-row { display:grid; grid-template-columns:minmax(0, 1fr) minmax(110px, 180px) 32px; gap:8px; align-items:center; max-width:560px; }
+.stp-row input { padding:8px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:14px; min-width:0; }
+.stp-row input:disabled { background:#f1f5f9; color:#475569; }
+.stp-actions { display:flex; gap:8px; flex-wrap:wrap; max-width:560px; }
+.stp-mini { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 0 auto; }
+.stp-mini > div { display:flex; align-items:baseline; gap:8px; padding:8px 14px; border:1px solid #cbd5e1; border-radius:10px; background:#fff; }
+.stp-mini dt { font-size:13px; font-weight:600; color:#334155; }
+.stp-mini dd { margin:0; font-size:18px; font-weight:800; color:#0f172a; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.stp-mini small { font-size:12px; color:#64748b; }
+.stp-mini > div.is-primary { background:#c2410c; border-color:#c2410c; }
+.stp-mini > div.is-primary dt, .stp-mini > div.is-primary dd { color:#fff; }
+.stp-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px; }
+.stp-toolbar .tr-search { flex:1 1 240px; max-width:360px; }
+.stp-seg { display:inline-flex; border:1px solid #cbd5e1; border-radius:10px; overflow:hidden; background:#fff; }
+.stp-seg button { border:0; background:transparent; padding:8px 14px; font-size:13px; font-weight:600; color:#475569; cursor:pointer; }
+.stp-seg button + button { border-left:1px solid #cbd5e1; }
+.stp-seg button[aria-pressed="true"] { background:#0f172a; color:#fff; }
+.stp-seg button:focus-visible { outline:2px solid #2563eb; outline-offset:-2px; }
+.stp-count { font-size:13px; color:#64748b; }
+.stp-new { margin-left:auto; }
+/* Ko'rish holatida tariflar "Kunlik tariflar" sarlavhasining o'ng tomonida */
+.stp-panel:not(.is-edit) { display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px; }
+.stp-panel:not(.is-edit) .stp-head { display:contents; }
+.stp-panel:not(.is-edit) .stp-head > div { order:0; margin-right:auto; }
+.stp-panel:not(.is-edit) .stp-tariffs { order:1; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
+.stp-panel:not(.is-edit) .stp-head > button { order:2; }
+.stp-panel:not(.is-edit) .stp-tariff { padding:6px 12px; }
+.stp-panel:not(.is-edit) .stat-fee-err { order:3; flex-basis:100%; }
+.stp-panel:not(.is-edit) .stp-head > div { flex:1 1 200px; }
+.stp-panel:not(.is-edit) .stp-tariffs { flex:0 1 auto; }
+.stp-panel:not(.is-edit) .stp-tariff { display:grid; grid-template-columns:auto auto; justify-content:start; flex:0 0 auto; white-space:nowrap; }
+.stp-panel:not(.is-edit) .stp-tariff span { grid-column:1 / -1; }
+
+/* ── Mobil (≤520px): topbar qidiruv/profil sig'ishi, filtr tugmalari, davomat kalendari ── */
+@media (max-width: 520px) {
+  .admin-topbar > .pt-search, .admin-topbar .pt-search { flex: 1 1 0; min-width: 0; }
+  .pt-search input { min-width: 0; width: 100%; text-overflow: ellipsis; }
+  .admin-profile > span:not(.admin-user-avatar) { display: none; }
+  .tw-filters > div[style] { flex-wrap: wrap !important; }
+  .td-recent { display: block; overflow-x: auto; white-space: nowrap; }
+}

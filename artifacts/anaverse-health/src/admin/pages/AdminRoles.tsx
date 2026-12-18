@@ -65,7 +65,7 @@ const PAGES: Page[] = [
   { area: 'klinik', name: 'Davolash yozuvlari', icon: FileText, note: 'Davolash yozuvini faqat shifokor/stomatolog yozadi va tahrirlaydi.', acc: { doctor: 'full' } },
   { area: 'klinik', name: 'Laboratoriya', icon: FlaskConical, note: 'Natijani laborant yozadi; shifokor faqat ko‘radi.', acc: { laborant: 'full', doctor: 'view' } },
   { area: 'klinik', name: 'Tish kartasi (3D)', icon: Smile, note: 'Shifokor/stomatolog va texnik tahrirlaydi (bemor kartasi ichida).', acc: { doctor: 'full', texnik: 'full' } },
-  { area: 'klinik', name: 'Hamshira ishlari', icon: HeartPulse, note: 'Hamshira o‘z bajargan ishini kiritadi; registrator nazorat qiladi.', acc: { hamshira: 'full', registrator: 'view' } },
+  { area: 'klinik', name: 'Hamshira ishlari', icon: HeartPulse, note: 'Hamshira o‘z bajargan ishini kiritadi; admin nazorat qiladi.', acc: { hamshira: 'full' } },
   { area: 'klinik', name: 'Texnik ishlar', icon: Package, note: 'Mahsulot va narxni faqat admin yuritadi; texnik ko‘radi.', acc: { texnik: 'view' } },
 
   // Moliya va hisobot
@@ -109,7 +109,7 @@ export function AdminRoles() {
   const [q, setQ] = useState('');
 
   useEffect(() => {
-    fetch('/api/employees')
+    const load = () => fetch('/api/employees')
       .then((r) => (r.ok ? r.json() : []))
       .then((rows: any[]) => {
         const map: Record<string, number> = {};
@@ -122,6 +122,9 @@ export function AdminRoles() {
       })
       .catch(() => {})
       .finally(() => setLoading(false));
+    load();
+    window.addEventListener('ssd:data-changed', load);
+    return () => window.removeEventListener('ssd:data-changed', load);
   }, []);
 
   // Rol uchun kirish mumkin bo'lgan sahifalar soni (card uchun).

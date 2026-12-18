@@ -8,7 +8,7 @@ import { usePaymentRows } from '../admin/paymentsStore';
 import { useStationaryEarnings, attributeStationaryEarnings } from '../admin/stationaryStore';
 import { useNurseJobs } from '../admin/nurseStore';
 import { salaryInRange, useAttendance } from '../admin/attendanceStore';
-import { treatShareFromPayments, labReferralBonus, labWorkEarnings, nurseEarnings, techShareFromPayments, techReferralBonus } from '../admin/earnings';
+import { treatShareFromPayments, labReferralBonus, labWorkEarnings, nurseEarnings, techShareFromPayments, techReferralBonus, defaultLabBonus, makeLabContext } from '../admin/earnings';
 import {
   ClipboardList, Pill, FlaskConical, Users, TrendingUp, Wallet, Activity, FileText, Banknote,
 } from 'lucide-react';
@@ -49,14 +49,19 @@ export function ClinicOverview() {
   useEffect(() => {
     if (!me) return;
     // Har bir xodim o'z oyligini ko'ra oladigan scoped endpoint (shifokor /payrolls'ga kira olmaydi).
-    const tok = getAuthToken();
-    fetch('/api/payrolls/me', { headers: tok ? { Authorization: `Bearer ${tok}` } : {} })
-      .then((r) => r.ok ? r.json() : [])
-      .then((rows: any[]) => {
-        const row = Array.isArray(rows) ? rows.find((r) => r.employeeId === me.id) ?? rows[0] : undefined;
-        setBaseSalary(Number(row?.baseSalary ?? 0));
-      })
-      .catch(() => {});
+    const load = () => {
+      const tok = getAuthToken();
+      fetch('/api/payrolls/me', { headers: tok ? { Authorization: `Bearer ${tok}` } : {} })
+        .then((r) => r.ok ? r.json() : [])
+        .then((rows: any[]) => {
+          const row = Array.isArray(rows) ? rows.find((r) => r.employeeId === me.id) ?? rows[0] : undefined;
+          setBaseSalary(Number(row?.baseSalary ?? 0));
+        })
+        .catch(() => {});
+    };
+    load();
+    window.addEventListener('ssd:data-changed', load);
+    return () => window.removeEventListener('ssd:data-changed', load);
   }, [me]);
 
   const mine = useMemo(() => {
@@ -98,22 +103,23 @@ export function ClinicOverview() {
     [employeesAll, services, assignments],
   );
   const serviceByName = useMemo(() => new Map(services.map((s) => [s.name, s])), [services]);
+  const labCtx = useMemo(() => makeLabContext(employeesAll, services, assignments, treatments as any), [employeesAll, services, assignments, treatments]);
   const stationaryIds = useMemo(() => new Set(statEarnRows.map((r: any) => r.id)), [statEarnRows]);
   const earnings = useMemo(() => {
     if (!me?.id) return { share: 0, netPay: 0 };
-    const treat = treatShareFromPayments(payments, monthStart, monthEnd, me.id, me.fullName, shareFor, stationaryIds);
+    const treat = treatShareFromPayments(payments, monthStart, monthEnd, me.id, me.fullName, shareFor, stationaryIds, labCtx.ownColumnIds);
     const stat = attributeStationaryEarnings(statEarnRows, monthStart, monthEnd, me.id, me.fullName);
-    const labBonusPer = payroll[me.id]?.labBonus ?? 0;
-    const labRef = labReferralBonus(labTests, monthStart, monthEnd, me.id, me.fullName, labBonusPer);
-    const lab = labWorkEarnings(payments, labTests, serviceByName, shareFor, monthStart, monthEnd, me.id, me.fullName);
-    const nurse = nurseEarnings(nurseJobs, monthStart, monthEnd, me.id);
-    const tech = techShareFromPayments(payments, services, assignments, monthStart, monthEnd, me.id);
+    const labBonusPer = payroll[me.id]?.labBonus ?? defaultLabBonus(me.role);
+    const labRef = labReferralBonus(labTests, monthStart, monthEnd, me.id, me.fullName, labBonusPer, { treatments: treatments as any[], payments: payments });
+    const lab = labWorkEarnings(payments, labTests, serviceByName, shareFor, monthStart, monthEnd, me.id, me.fullName, labCtx);
+    const nurse = nurseEarnings(nurseJobs, monthStart, monthEnd, me.id, { payments: payments, nurseIds: labCtx.nurseIds, shareFor: shareFor });
+    const tech = techShareFromPayments(payments, services, assignments, monthStart, monthEnd, me.id, treatments, labCtx.texnikIds);
     const techBonusPer = payroll[me.id]?.techBonus ?? 0;
     const techRef = techReferralBonus(treatments, monthStart, monthEnd, me.id, me.fullName, techBonusPer);
     const share = treat.total + stat.total + labRef.total + lab.total + nurse.total + tech.total + techRef.total;
     const sal = salaryInRange(me.id, baseSalary, monthStart, monthEnd);
     return { share: Math.round(share), netPay: Math.round(sal.net + share) };
-  }, [me, monthStart, monthEnd, baseSalary, payments, statEarnRows, nurseJobs, labTests, treatments, payroll, services, assignments, shareFor, serviceByName, stationaryIds]);
+  }, [me, monthStart, monthEnd, baseSalary, payments, statEarnRows, nurseJobs, labTests, treatments, payroll, services, assignments, shareFor, labCtx, serviceByName, stationaryIds]);
   const monthShare = earnings.share;
   const monthTotalPay = earnings.netPay;
 

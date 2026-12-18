@@ -33,14 +33,16 @@ export function CashierOverview() {
       setTxns(Array.isArray(rows) ? rows : []);
       setLastUpdated(Date.now());
     } catch {
-      setTxns([]);
+      /* xatoda eski ma'lumot saqlanadi */
     }
   };
 
   useEffect(() => {
     void refreshTransactions();
-    const interval = window.setInterval(() => { void refreshTransactions(); }, 15000);
-    return () => window.clearInterval(interval);
+    const onChange = () => { void refreshTransactions(); };
+    window.addEventListener('ssd:data-changed', onChange);
+    const interval = window.setInterval(() => { void refreshTransactions(); }, 60000);
+    return () => { window.clearInterval(interval); window.removeEventListener('ssd:data-changed', onChange); };
   }, []);
 
   const { from: periodFrom, label: periodLabel } = useMemo(() => periodWindow(period), [period]);

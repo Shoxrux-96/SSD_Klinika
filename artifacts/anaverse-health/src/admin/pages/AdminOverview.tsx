@@ -46,10 +46,14 @@ export function AdminOverview() {
   const { period, setPeriod } = usePeriod('month');
 
   useEffect(() => {
-    fetch('/api/transactions')
-      .then((r) => (r.ok ? r.json() : []))
-      .then((rows: any[]) => setTxns(Array.isArray(rows) ? rows : []))
-      .catch(() => setTxns([]));
+    // Real-time: server o'zgarishi haqida signal kelganda (ssd:data-changed) qayta yuklaymiz.
+    const load = () => fetch('/api/transactions')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((rows: any) => { if (Array.isArray(rows)) setTxns(rows); })
+      .catch(() => { /* eski ma'lumot saqlanadi */ });
+    load();
+    window.addEventListener('ssd:data-changed', load);
+    return () => window.removeEventListener('ssd:data-changed', load);
   }, []);
 
   const { from: periodFrom } = useMemo(() => periodWindow(period), [period]);
@@ -217,7 +221,7 @@ export function AdminOverview() {
         </div>
       </div>
 
-      <div className="dc-top-grid">
+      <div className="dc-top-grid dc-top-pair">
         <div className="dc-panel">
           <div className="dc-panel-head">
             <h4><PackageOpen size={14} style={{ verticalAlign: '-2px', marginRight: 6 }} />Top xizmatlar — daromad</h4>
@@ -233,7 +237,9 @@ export function AdminOverview() {
           </div>
           <TopList rows={topServicesByCount} color="#7c3aed" format={(v) => `${v} marta`} />
         </div>
+      </div>
 
+      <div className="dc-top-grid" style={{ marginTop: 16 }}>
         <div className="dc-panel">
           <div className="dc-panel-head">
             <h4><Award size={14} style={{ verticalAlign: '-2px', marginRight: 6 }} />Top shifokorlar</h4>
@@ -349,6 +355,9 @@ export function AdminOverview() {
         .dc-top-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
         .dc-top-full { grid-column: 1 / -1; }
         @media (max-width: 900px) { .dc-top-grid { grid-template-columns: 1fr; } }
+        .dc-top-pair, .dc-top-pair.dc-top-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; align-items: start; }
+        .dc-top-pair .dc-top-head strong { white-space: normal; overflow: visible; text-overflow: clip; word-break: break-word; min-width: 0; }
+        @media (max-width: 560px) { .dc-top-pair.dc-top-grid { grid-template-columns: 1fr !important; } }
       `}</style>
     </section>
   );

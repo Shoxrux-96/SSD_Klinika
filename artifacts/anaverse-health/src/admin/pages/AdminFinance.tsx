@@ -80,6 +80,8 @@ function periodRange(period: Period, anchor: Date): { from: number; to: number; 
   return { from: start.getTime(), to: end.getTime(), fromDate: ymd(start), toDate: ymd(new Date(end.getTime() - 1)), label: `Yillik — ${y}`, months: 12 };
 }
 
+const ROLE_ORDER = ['shifokor', 'stomatolog', 'laborant', 'texnik', 'hamshira', 'registrator', 'kassir', 'hodim'];
+
 export function AdminFinance() {
   const [txns, setTxns] = useState<Txn[]>([]);
   const [period, setPeriod] = useState<Period>('monthly');
@@ -95,7 +97,7 @@ export function AdminFinance() {
   }>(null);
   const [saving, setSaving] = useState(false);
 
-  const employees = useEmployees().filter((e) => !e.archived);
+  const employees = useEmployees().filter((e) => !e.archived && e.role !== 'admin');
   const services = useServices();
   const appointments = useAppointments();
   const treatments = useTreatments();
@@ -190,10 +192,10 @@ export function AdminFinance() {
     }
 
     // 3) Xodim ulushlari va maoshlari — analytics (barcha sahifalarda bir xil)
-    let shareTreat = 0, shareStat = 0, shareLabWork = 0, shareLabBonus = 0, shareNurse = 0, shareTech = 0;
+    let shareTreat = 0, shareStat = 0, shareLabWork = 0, shareLabBonus = 0, shareNurse = 0, shareTech = 0, shareTechBonus = 0;
     let salGross = 0, salTax = 0, salNet = 0;
     const perEmployee: Record<string, {
-      name: string; position: string; kind: string;
+      name: string; position: string; kind: string; role: string;
       gross: number; net: number; tax: number; share: number; total: number; works: number;
     }> = {};
     for (const st of staffStats) {
@@ -203,9 +205,10 @@ export function AdminFinance() {
       shareLabBonus += st.parts.labBonus;
       shareNurse += st.parts.nurse;
       shareTech += st.parts.tech;
+      shareTechBonus += st.parts.techBonus;
       salNet += st.salary;
       perEmployee[st.id] = {
-        name: st.name, position: st.position, kind: st.roleLabel,
+        name: st.name, position: st.position, kind: st.roleLabel, role: st.role,
         gross: 0, net: st.salary, tax: 0, share: st.share,
         total: st.salary + st.share, works: st.workCount,
       };
@@ -220,14 +223,14 @@ export function AdminFinance() {
       if (row) { row.gross = sal.gross ?? 0; row.tax = sal.tax ?? 0; }
     }
 
-    const doctorShareExpense = shareTreat + shareStat + shareLabWork + shareLabBonus + shareNurse + shareTech;
+    const doctorShareExpense = shareTreat + shareStat + shareLabWork + shareLabBonus + shareNurse + shareTech + shareTechBonus;
     const totalIncome = servicesRevenue;
     const totalOpExpense = doctorShareExpense + salNet + techCogs;
 
     return {
       servicesRevenue, servicesCount,
       doctorShareExpense,
-      shareTreat, shareStat, shareLabWork, shareLabBonus, shareNurse, shareTech,
+      shareTreat, shareStat, shareLabWork, shareLabBonus, shareNurse, shareTech, shareTechBonus,
       techSales, techCogs, techQty,
       statRevenue: 0, statDoctorExpense: shareStat, labBonusExpense: shareLabBonus,
       medBase: 0, svcGross: salGross, svcTax: salTax, svcNet: salNet,
@@ -454,7 +457,11 @@ export function AdminFinance() {
   const topCategories = Object.entries(ops.perCategory).sort((a, b) => b[1].revenue - a[1].revenue);
   const allEmployees = Object.values(ops.perEmployee)
     .filter((e) => e.total > 0 || e.works > 0)
-    .sort((a, b) => b.total - a.total);
+    // Rollar tartibi: Shifokor, Stomatolog, Laborant, Texnik, Hamshira, Registrator, Kassir, Hodim; ichida — jami bo'yicha.
+    .sort((a, b) => {
+      const ra = ROLE_ORDER.indexOf(a.role), rb = ROLE_ORDER.indexOf(b.role);
+      return (ra < 0 ? 99 : ra) - (rb < 0 ? 99 : rb) || b.total - a.total;
+    });
 
   // A4 PDF chop etish — barcha moliyaviy ko'rsatkichlar jadval shaklida
   function printPdf() {
@@ -468,6 +475,43 @@ export function AdminFinance() {
         .reduce((s, t) => s + t.amount, 0);
       return { label: c.label, sum };
     }).filter((r) => r.sum > 0);
+
+    const MONTHS = ['Yanvar', 'Fevral', 'Mart', 'Aprel', 'May', 'Iyun', 'Iyul', 'Avgust', 'Sentabr', 'Oktabr', 'Noyabr', 'Dekabr'];
+    const yr = anchor.getFullYear();
+    const summarize = (label: string, from: string, to: string) => {
+      const rows = computeStaffStats(statsDeps, from, to);
+      return {
+        label,
+        people: rows.filter((r) => r.total > 0).length,
+        share: rows.reduce((x, r) => x + r.share, 0),
+        salary: rows.reduce((x, r) => x + r.salary, 0),
+      };
+    };
+    // Oylik/kunlik: faqat tanlangan davr; yillik: 12 oy alohida qatorlarda.
+    const monthRows = period === 'yearly'
+      ? MONTHS.map((label, m) => summarize(label, ymd(new Date(yr, m, 1)), ymd(new Date(yr, m + 1, 0))))
+      : [summarize(range.label, range.fromDate, range.toDate)];
+    const empRows = staffStats
+      .map((r) => ({
+        name: r.name, role: r.position || r.roleLabel, roleKey: r.role, share: r.share, salary: r.salary, total: r.total,
+        days: salaryInRange(r.id, payroll[r.id]?.baseSalary ?? 0, range.fromDate, range.toDate).worked,
+      }))
+      .sort((a, b) => {
+        const ra = ROLE_ORDER.indexOf(a.roleKey), rb = ROLE_ORDER.indexOf(b.roleKey);
+        return (ra < 0 ? 99 : ra) - (rb < 0 ? 99 : rb) || b.total - a.total || a.name.localeCompare(b.name);
+      });
+    const topBy = (role: string) => staffStats
+      .filter((r) => r.role === role && (r.total > 0 || r.workCount > 0))
+      .sort((a, b) => b.total - a.total)
+      .slice(0, 10);
+    let secNo = 0;
+    const num = () => ++secNo;
+    const roleTops = [
+      { title: 'Top shifokorlar', rows: topBy('shifokor') },
+      { title: 'Top stomatologlar', rows: topBy('stomatolog') },
+      { title: 'Top laborantlar', rows: topBy('laborant') },
+      { title: 'Top texnik xodimlar', rows: topBy('texnik') },
+    ];
 
     const html = `<!doctype html><html lang="uz"><head><meta charset="utf-8"/>
 <title>SSD Klinika — Moliya hisobot (${esc(range.label)})</title>
@@ -524,178 +568,63 @@ export function AdminFinance() {
     <div><small>O'rtacha chek</small><strong>${ops.servicesCount > 0 ? fmt(ops.servicesRevenue / ops.servicesCount) : 0} so'm</strong></div>
   </div>
 
-  <h2>1. Korxona kirim-chiqimi (umumiy xulosa)</h2>
+  ${period === 'yearly' ? `
+  <h2>${num()}. Xodimlarga ulush va maosh — oylar bo'yicha — ${anchor.getFullYear()}-yil</h2>
   <table>
-    <thead><tr><th style="width:56%">Moddalar</th><th class="r">Summa</th><th class="r">Ulushi</th></tr></thead>
+    <thead><tr><th>${period === 'yearly' ? 'Oy' : 'Davr'}</th><th class="r">Xodimlar soni</th><th class="r">Ish ulushi</th><th class="r">Oylik maosh (netto)</th><th class="r">Jami daromad</th></tr></thead>
     <tbody>
-      <tr><td colspan="3" style="background:#ecfdf5;font-weight:700">KIRIM</td></tr>
-      <tr><td>Kassa tushumi — xizmatlar, laboratoriya, statsionar, texnik (${ops.servicesCount} ta to'lov)</td>
-          <td class="r chip-in">${fmt(ops.servicesRevenue)} so'm</td>
-          <td class="r">${total.income > 0 ? ((ops.servicesRevenue / total.income) * 100).toFixed(1) : '0'}%</td></tr>
-      <tr><td class="muted" style="padding-left:16pt">shundan texnik buyurtmalar (${ops.techQty} dona) — bemor to'lovi tarkibida</td>
-          <td class="r muted">${fmt(ops.techSales)} so'm</td><td class="r muted">—</td></tr>
-      <tr><td>Qo'lda kiritilgan boshqa kirimlar</td>
-          <td class="r chip-in">${fmt(manualIncome)} so'm</td>
-          <td class="r">${total.income > 0 ? ((manualIncome / total.income) * 100).toFixed(1) : '0'}%</td></tr>
-      <tr style="font-weight:700"><td>JAMI KIRIM</td><td class="r chip-in">${fmt(total.income)} so'm</td><td class="r">100%</td></tr>
-
-      <tr><td colspan="3" style="background:#fef2f2;font-weight:700">CHIQIM</td></tr>
-      <tr><td>Xodimlar ish ulushi (shifokor, stomatolog, laborant, hamshira, texnik)</td>
-          <td class="r chip-out">${fmt(ops.doctorShareExpense)} so'm</td>
-          <td class="r">${total.expense > 0 ? ((ops.doctorShareExpense / total.expense) * 100).toFixed(1) : '0'}%</td></tr>
-      <tr><td>Oylik maosh (netto, davomat asosida) · brutto ${fmt(ops.salGross)} − soliq ${fmt(ops.salTax)}</td>
-          <td class="r chip-out">${fmt(ops.salNet)} so'm</td>
-          <td class="r">${total.expense > 0 ? ((ops.salNet / total.expense) * 100).toFixed(1) : '0'}%</td></tr>
-      <tr><td>Texnik mahsulot tannarxi (COGS)</td>
-          <td class="r chip-out">${fmt(ops.techCogs)} so'm</td>
-          <td class="r">${total.expense > 0 ? ((ops.techCogs / total.expense) * 100).toFixed(1) : '0'}%</td></tr>
-      <tr><td>Operatsion xarajatlar (ijara, kommunal, soliq va boshqalar)</td>
-          <td class="r chip-out">${fmt(manualExpense)} so'm</td>
-          <td class="r">${total.expense > 0 ? ((manualExpense / total.expense) * 100).toFixed(1) : '0'}%</td></tr>
-      <tr style="font-weight:700"><td>JAMI CHIQIM</td><td class="r chip-out">${fmt(total.expense)} so'm</td><td class="r">100%</td></tr>
-    </tbody>
-    <tfoot>
-      <tr><td>SOF FOYDA (kirim − chiqim)</td>
-          <td class="r ${total.net >= 0 ? 'chip-in' : 'chip-out'}">${fmt(total.net)} so'm</td>
-          <td class="r">${total.income > 0 ? ((total.net / total.income) * 100).toFixed(1) : '0'}%</td></tr>
-    </tfoot>
-  </table>
-
-  <h2>2. Xodimlar ulushi tarkibi</h2>
-  <table>
-    <thead><tr><th>Yo'nalish</th><th class="r">Summa</th><th class="r">Ulushi</th></tr></thead>
-    <tbody>
-      ${[
-        ['Davolash xizmatlari ulushi', ops.shareTreat],
-        ['Statsionar ulushi', ops.shareStat],
-        ['Laboratoriya ishi (laborant)', ops.shareLabWork],
-        ["Laboratoriyaga yo'naltirish bonusi", ops.shareLabBonus],
-        ['Hamshira muolajalari', ops.shareNurse],
-        ['Texnik ishlar', ops.shareTech],
-      ].filter(([, v]) => (v as number) > 0).map(([label, v]) => `
-        <tr><td>${esc(label)}</td><td class="r chip-out">${fmt(v as number)} so'm</td>
-        <td class="r">${ops.doctorShareExpense > 0 ? (((v as number) / ops.doctorShareExpense) * 100).toFixed(1) : '0'}%</td></tr>
-      `).join('')}
-    </tbody>
-    <tfoot><tr><td>JAMI ULUSH</td><td class="r">${fmt(ops.doctorShareExpense)} so'm</td><td class="r">100%</td></tr></tfoot>
-  </table>
-
-  ${expensesByCat.length > 0 ? `
-  <h2>3. Operatsion xarajatlar kategoriyalar bo'yicha</h2>
-  <table>
-    <thead><tr><th>Kategoriya</th><th class="r">Summa</th><th class="r">Ulush (%)</th></tr></thead>
-    <tbody>
-      ${expensesByCat.map((e) => `
+      ${monthRows.map((r) => `
         <tr>
-          <td>${esc(e.label)}</td>
-          <td class="r chip-out">${fmt(e.sum)} so'm</td>
-          <td class="r">${total.expense > 0 ? ((e.sum / total.expense) * 100).toFixed(1) : '0'}%</td>
-        </tr>
-      `).join('')}
+          <td>${esc(r.label)}</td>
+          <td class="r">${r.people}</td>
+          <td class="r chip-out">${fmt(r.share)} so'm</td>
+          <td class="r chip-out">${fmt(r.salary)} so'm</td>
+          <td class="r"><b>${fmt(r.share + r.salary)} so'm</b></td>
+        </tr>`).join('')}
     </tbody>
-    <tfoot><tr><td>JAMI</td><td class="r">${fmt(expensesByCat.reduce((s2, e) => s2 + e.sum, 0))} so'm</td><td class="r">—</td></tr></tfoot>
-  </table>` : ''}
+    <tfoot><tr><td>JAMI</td><td class="r">—</td>
+      <td class="r">${fmt(monthRows.reduce((x, r) => x + r.share, 0))} so'm</td>
+      <td class="r">${fmt(monthRows.reduce((x, r) => x + r.salary, 0))} so'm</td>
+      <td class="r">${fmt(monthRows.reduce((x, r) => x + r.share + r.salary, 0))} so'm</td></tr></tfoot>
+  </table>
+  ` : ''}
+
+  <h2>${num()}. Barcha xodimlar daromadi (kunlik davomat maoshi + ish ulushi) — ${esc(range.label)}</h2>
+  <table>
+    <thead><tr><th style="width:5%">#</th><th>F.I.Sh.</th><th>Lavozim</th><th class="r">Ish kuni</th><th class="r">Oylik maosh (netto)</th><th class="r">Ish ulushi</th><th class="r">Jami daromad</th></tr></thead>
+    <tbody>
+      ${empRows.map((e, i) => `
+        <tr><td>${i + 1}</td><td>${esc(e.name)}</td><td class="muted">${esc(e.role)}</td><td class="r">${e.days}</td>
+        <td class="r chip-out">${fmt(e.salary)}</td><td class="r chip-out">${fmt(e.share)}</td><td class="r"><b>${fmt(e.total)}</b></td></tr>`).join('')}
+    </tbody>
+    <tfoot><tr><td colspan="3">JAMI (${empRows.length} ta xodim)</td>
+      <td class="r">${empRows.reduce((x, e) => x + e.days, 0)}</td>
+      <td class="r">${fmt(empRows.reduce((x, e) => x + e.salary, 0))}</td>
+      <td class="r">${fmt(empRows.reduce((x, e) => x + e.share, 0))}</td>
+      <td class="r">${fmt(empRows.reduce((x, e) => x + e.total, 0))} so'm</td></tr></tfoot>
+  </table>
 
   ${topServices.length > 0 ? `
-  <h2>4. Eng ko'p tushum keltirgan xizmatlar</h2>
+  <h2>${num()}. Top xizmatlar — ${esc(range.label)}</h2>
   <table>
-    <thead><tr><th style="width:8%">#</th><th>Xizmat</th><th class="r">Soni</th><th class="r">Tushum</th><th class="r">Ulush</th><th class="r">Klinikada</th></tr></thead>
+    <thead><tr><th style="width:8%">#</th><th>Xizmat</th><th class="r">Soni</th><th class="r">Tushum</th></tr></thead>
     <tbody>
       ${topServices.map(([name, v], i) => `
-        <tr>
-          <td>${i + 1}</td>
-          <td>${esc(name)}</td>
-          <td class="r">${v.count}</td>
-          <td class="r chip-in">${fmt(v.revenue)} so'm</td>
-          <td class="r chip-out">${fmt(v.share)} so'm</td>
-          <td class="r">${fmt(v.revenue - v.share)} so'm</td>
-        </tr>
-      `).join('')}
+        <tr><td>${i + 1}</td><td>${esc(name)}</td><td class="r">${v.count}</td><td class="r chip-in">${fmt(v.revenue)} so'm</td></tr>`).join('')}
     </tbody>
-    <tfoot><tr><td colspan="2">JAMI (top ${topServices.length})</td>
-      <td class="r">${topServices.reduce((s2, [, v]) => s2 + v.count, 0)}</td>
-      <td class="r">${fmt(topServices.reduce((s2, [, v]) => s2 + v.revenue, 0))} so'm</td>
-      <td class="r">${fmt(topServices.reduce((s2, [, v]) => s2 + v.share, 0))} so'm</td>
-      <td class="r">${fmt(topServices.reduce((s2, [, v]) => s2 + v.revenue - v.share, 0))} so'm</td></tr></tfoot>
   </table>` : ''}
 
-  ${topCategories.length > 0 ? `
-  <h2>4b. Xizmat turlari (kategoriya) bo'yicha tushum</h2>
+  ${roleTops.map((g) => g.rows.length === 0 ? '' : `
+  <h2>${num()}. ${esc(g.title)} — ${esc(range.label)}</h2>
   <table>
-    <thead><tr><th style="width:8%">#</th><th>Xizmat turi</th><th class="r">Xizmatlar</th><th class="r">Soni</th><th class="r">Tushum</th><th class="r">Ulush</th><th class="r">Klinikada</th></tr></thead>
+    <thead><tr><th style="width:8%">#</th><th>F.I.Sh.</th><th class="r">Ishlar soni</th><th class="r">Ish ulushi</th><th class="r">Oylik maosh</th><th class="r">Jami</th></tr></thead>
     <tbody>
-      ${topCategories.map(([name, v], i) => `
-        <tr>
-          <td>${i + 1}</td>
-          <td>${esc(name)}</td>
-          <td class="r">${v.services.size}</td>
-          <td class="r">${v.count}</td>
-          <td class="r chip-in">${fmt(v.revenue)} so'm</td>
-          <td class="r chip-out">${fmt(v.share)} so'm</td>
-          <td class="r">${fmt(v.revenue - v.share)} so'm</td>
-        </tr>
-      `).join('')}
+      ${g.rows.map((e, i) => `
+        <tr><td>${i + 1}</td><td>${esc(e.name)}</td><td class="r">${e.workCount}</td>
+        <td class="r chip-out">${fmt(e.share)} so'm</td><td class="r chip-out">${fmt(e.salary)} so'm</td>
+        <td class="r"><b>${fmt(e.total)} so'm</b></td></tr>`).join('')}
     </tbody>
-    <tfoot><tr><td colspan="3">JAMI</td>
-      <td class="r">${topCategories.reduce((s2, [, v]) => s2 + v.count, 0)}</td>
-      <td class="r">${fmt(topCategories.reduce((s2, [, v]) => s2 + v.revenue, 0))} so'm</td>
-      <td class="r">${fmt(topCategories.reduce((s2, [, v]) => s2 + v.share, 0))} so'm</td>
-      <td class="r">${fmt(topCategories.reduce((s2, [, v]) => s2 + v.revenue - v.share, 0))} so'm</td></tr></tfoot>
-  </table>` : ''}
-
-  ${topProducts.length > 0 ? `
-  <h2>5. Texnik buyurtmalar (mahsulotlar)</h2>
-  <table>
-    <thead><tr><th style="width:8%">#</th><th>Mahsulot</th><th class="r">Soni</th><th class="r">Sotuv</th><th class="r">Tannarx</th><th class="r">Marja</th></tr></thead>
-    <tbody>
-      ${topProducts.map(([name, v], i) => `
-        <tr>
-          <td>${i + 1}</td>
-          <td>${esc(name)}</td>
-          <td class="r">${v.qty}</td>
-          <td class="r chip-in">${fmt(v.sale)} so'm</td>
-          <td class="r chip-out">${fmt(v.cost)} so'm</td>
-          <td class="r">${fmt(v.sale - v.cost)} so'm</td>
-        </tr>
-      `).join('')}
-    </tbody>
-    <tfoot><tr><td colspan="2">JAMI</td>
-      <td class="r">${ops.techQty}</td>
-      <td class="r">${fmt(ops.techSales)} so'm</td>
-      <td class="r">${fmt(ops.techCogs)} so'm</td>
-      <td class="r">${fmt(ops.techSales - ops.techCogs)} so'm</td></tr></tfoot>
-  </table>` : ''}
-
-  ${allEmployees.length > 0 ? `
-  <h2>6. Xodimlar bo'yicha hisob-kitob (maosh + ish ulushi)</h2>
-  <table>
-    <thead><tr><th>F.I.Sh.</th><th>Rol</th><th class="r">Xizmat</th><th class="r">Brutto</th><th class="r">Soliq</th><th class="r">Netto maosh</th><th class="r">Ish ulushi</th><th class="r">Jami</th></tr></thead>
-    <tbody>
-      ${allEmployees.map((e) => `
-        <tr>
-          <td>${esc(e.name)}</td>
-          <td class="muted">${esc(e.kind)}</td>
-          <td class="r">${e.works || '—'}</td>
-          <td class="r">${fmt(e.gross)}</td>
-          <td class="r muted">${fmt(e.tax)}</td>
-          <td class="r chip-out">${fmt(e.net)}</td>
-          <td class="r chip-out">${fmt(e.share)}</td>
-          <td class="r"><b>${fmt(e.total)}</b></td>
-        </tr>
-      `).join('')}
-    </tbody>
-    <tfoot>
-      <tr>
-        <td colspan="2">JAMI (${allEmployees.length} ta xodim)</td>
-        <td class="r">${allEmployees.reduce((s2, e) => s2 + e.works, 0)}</td>
-        <td class="r">${fmt(allEmployees.reduce((s2, e) => s2 + e.gross, 0))}</td>
-        <td class="r">${fmt(allEmployees.reduce((s2, e) => s2 + e.tax, 0))}</td>
-        <td class="r">${fmt(allEmployees.reduce((s2, e) => s2 + e.net, 0))}</td>
-        <td class="r">${fmt(allEmployees.reduce((s2, e) => s2 + e.share, 0))}</td>
-        <td class="r">${fmt(allEmployees.reduce((s2, e) => s2 + e.total, 0))}</td>
-      </tr>
-    </tfoot>
-  </table>` : ''}
+  </table>`).join('')}
 
   <div class="sign-row">
     <div>Direktor</div><div>Bosh hisobchi</div>
@@ -795,7 +724,7 @@ export function AdminFinance() {
             <small>Sof foyda</small>
             <strong style={{ color: total.net >= 0 ? '#0f172a' : '#dc2626' }}>{fmt(total.net)} soʻm</strong>
             <span className={`admin-stat-trend trend-${total.net >= 0 ? 'up' : 'down'}`}>
-              kirim − chiqim
+              kirim − ulush − maosh
             </span>
           </div>
         </div>
@@ -890,27 +819,6 @@ export function AdminFinance() {
           </div>
         </section>
 
-        <section className="admin-card">
-          <div className="admin-card-head">
-            <div><h2>Top texnik mahsulotlar</h2><small>sotuv va tannarx bo‘yicha</small></div>
-          </div>
-          <div className="admin-table-wrap">
-            <table className="admin-table">
-              <thead><tr><th>Mahsulot</th><th style={{ textAlign: 'right' }}>Dona</th><th style={{ textAlign: 'right' }}>Sotuv</th><th style={{ textAlign: 'right' }}>Foyda</th></tr></thead>
-              <tbody>
-                {topProducts.length === 0 && <tr><td colSpan={4} className="admin-cell-muted">Yo‘q.</td></tr>}
-                {topProducts.map(([name, v]) => (
-                  <tr key={name}>
-                    <td>{name}</td>
-                    <td style={{ textAlign: 'right' }}>{v.qty}</td>
-                    <td style={{ textAlign: 'right', color: '#16a34a' }}>{fmt(v.sale)}</td>
-                    <td style={{ textAlign: 'right', fontWeight: 600 }}>{fmt(v.sale - v.cost)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
       </div>
 
       <section className="admin-card" style={{ marginTop: 12 }}>
@@ -968,91 +876,6 @@ export function AdminFinance() {
               })()}
             </table>
           </div>
-      </section>
-
-      <section className="admin-card" style={{ marginTop: 12 }}>
-        <div className="admin-card-head" style={{ gap: 12, flexWrap: 'wrap' }}>
-          <div>
-            <h2>Birlashgan kirim-chiqim jurnali</h2>
-            <small>{ledgerFiltered.length} ta satr — {range.label}</small>
-          </div>
-          <div style={{ display: 'flex', gap: 4 }}>
-            {(['all', 'income', 'expense'] as const).map((k) => (
-              <button key={k}
-                className={`admin-btn ${filter === k ? 'admin-btn-primary' : 'admin-btn-ghost'}`}
-                onClick={() => setFilter(k)}>
-                {k === 'all' ? 'Barchasi' : k === 'income' ? 'Kirim' : 'Chiqim'}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="admin-table-wrap">
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th>Sana</th>
-                <th>Manba</th>
-                <th>Nomi</th>
-                <th style={{ textAlign: 'right' }}>Summa</th>
-                <th>Tur</th>
-              </tr>
-            </thead>
-            <tbody>
-              {ledgerFiltered.length === 0 && (
-                <tr><td colSpan={5} className="admin-cell-muted">Maʼlumot yo‘q.</td></tr>
-              )}
-              {ledgerPg.pageRows.map((r, i) => (
-                <tr key={i}>
-                  <td className="admin-cell-muted">{r.date}</td>
-                  <td>{r.source}</td>
-                  <td>
-                    <div>{r.label}</div>
-                    {r.sub && <div style={{ fontSize: 11, color: '#64748b' }}>{r.sub}</div>}
-                  </td>
-                  <td style={{ textAlign: 'right', fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: r.kind === 'income' ? '#16a34a' : '#dc2626' }}>
-                    {r.kind === 'income' ? '+' : '−'}{fmt(r.amount)} soʻm
-                  </td>
-                  <td>
-                    <span className={`admin-chip chip-${r.kind === 'income' ? 'ok' : 'danger'}`}>
-                      {r.kind === 'income' ? 'kirim' : 'chiqim'}
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-            {ledgerFiltered.length > 0 && (() => {
-              const sumInc = ledgerFiltered.filter((r) => r.kind === 'income').reduce((s, r) => s + r.amount, 0);
-              const sumExp = ledgerFiltered.filter((r) => r.kind === 'expense').reduce((s, r) => s + r.amount, 0);
-              const net = sumInc - sumExp;
-              return (
-                <tfoot>
-                  <tr style={{ background: '#f8fafc', fontWeight: 600 }}>
-                    <td colSpan={3} style={{ textAlign: 'right' }}>Jami kirim</td>
-                    <td style={{ textAlign: 'right', color: '#16a34a', fontVariantNumeric: 'tabular-nums' }}>
-                      +{fmt(sumInc)} soʻm
-                    </td>
-                    <td></td>
-                  </tr>
-                  <tr style={{ background: '#f8fafc', fontWeight: 600 }}>
-                    <td colSpan={3} style={{ textAlign: 'right' }}>Jami chiqim</td>
-                    <td style={{ textAlign: 'right', color: '#dc2626', fontVariantNumeric: 'tabular-nums' }}>
-                      −{fmt(sumExp)} soʻm
-                    </td>
-                    <td></td>
-                  </tr>
-                  <tr style={{ background: '#f1f5f9', fontWeight: 700 }}>
-                    <td colSpan={3} style={{ textAlign: 'right' }}>Sof foyda</td>
-                    <td style={{ textAlign: 'right', color: net >= 0 ? '#0f172a' : '#dc2626', fontVariantNumeric: 'tabular-nums', fontSize: 15 }}>
-                      {fmt(net)} soʻm
-                    </td>
-                    <td></td>
-                  </tr>
-                </tfoot>
-              );
-            })()}
-          </table>
-          <TablePagination {...ledgerPg} />
-        </div>
       </section>
 
       {modal && (

@@ -133,12 +133,20 @@ const subscribe = (l: () => void) => { listeners.add(l); return () => listeners.
 
 // Yagona kunlik to'lov (admin belgilaydi, barcha bemorlar uchun bir xil).
 let dailyFee = 0;
+export type StationaryRoom = { name: string; price: number };
+let rooms: StationaryRoom[] = [];
+/** Xona kunlik narxi; xona tanlanmagan bo'lsa — umumiy kunlik to'lov. */
+export function roomPrice(name: string, list: StationaryRoom[], fallback: number): number {
+  return list.find((r) => r.name === name)?.price ?? fallback;
+}
 
 let hydrated = false;
 async function hydrate() {
   if (hydrated || typeof window === 'undefined') return;
   hydrated = true;
   try {
+    const roomRes = await api<{ rooms: StationaryRoom[] }>('/stationary/rooms').catch(() => ({ rooms: [] }));
+    rooms = roomRes?.rooms ?? [];
     const [rows, feeRes] = await Promise.all([
       api<any[]>('/stationary'),
       api<{ fee: number }>('/stationary/daily-fee').catch(() => ({ fee: 0 })),
@@ -158,6 +166,17 @@ export function useStationaryDailyFee(): number {
 export async function setStationaryDailyFee(fee: number) {
   const res = await api<{ fee: number }>('/stationary/daily-fee', { method: 'PUT', body: JSON.stringify({ fee }) });
   dailyFee = Number(res?.fee) || 0;
+  hydrated = false;
+  await hydrate();
+}
+
+export function useStationaryRooms(): StationaryRoom[] {
+  useEffect(() => { hydrate(); }, []);
+  return useSyncExternalStore(subscribe, () => rooms, () => rooms);
+}
+
+export async function setStationaryRooms(list: StationaryRoom[]) {
+  await api('/stationary/rooms', { method: 'PUT', body: JSON.stringify({ rooms: list }) });
   hydrated = false;
   await hydrate();
 }

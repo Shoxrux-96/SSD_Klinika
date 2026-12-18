@@ -1,9 +1,11 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import { randomUUID } from "node:crypto";
-import { eq, type SQL, sql } from "drizzle-orm";
+import { and, eq, gt, type SQL } from "drizzle-orm";
 import { db } from "@workspace/db";
 import type { PgTable } from "drizzle-orm/pg-core";
-import { transactionsTable, queueItemsTable, treatmentsTable, employeesTable, servicesTable, patientsTable } from "@workspace/db";
+import { transactionsTable } from "@workspace/db";
+import { autoLinkPayment, checkTreatmentPayment, GuardError } from "./paymentGuards";
+import { syncLabFromPayment } from "./labFromPayment";
 import { safeErrorMessage } from "./safeError";
 import { writeAudit } from "./audit";
 
@@ -16,6 +18,11 @@ function extractTreatmentIdFromDescription(description: any): string | null {
   } catch {
     return null;
   }
+}
+
+async function syncLab(tx: any) {
+  const tid = tx?.type === 'income' ? extractTreatmentIdFromDescription(tx.description) : null;
+  if (tid) await syncLabFromPayment(tid).catch((e) => console.warn('lab record sync failed:', e));
 }
 
 type CrudOpts<T extends PgTable> = {
@@ -66,73 +73,50 @@ export function crudRouter<T extends PgTable>(opts: CrudOpts<T>): IRouter {
         ...(opts.defaults ? opts.defaults(req.body ?? {}) : {}),
         ...(req.body ?? {}),
       };
-      const row = opts.beforeWrite ? await opts.beforeWrite(base) : base;
-      const [created] = (await db.insert(table as any).values(row).returning()) as any[];
-      
-      // Agar bu transactions jadvali bo'lsa va income turiga murojaat bo'lsa, navbatga avtomatik qo'shamiz
-      if (opts.path === '/transactions' && created.type === 'income') {
-        const treatmentId = extractTreatmentIdFromDescription(created.description);
-        if (treatmentId) {
-          // Davolash ma'lumotlarini olish
-          const [treatment] = await db.select({
-            patientId: treatmentsTable.patientId,
-            patientJshshir: treatmentsTable.patientJshshir,
-            doctorId: treatmentsTable.doctorId,
-            serviceId: treatmentsTable.serviceId,
-          }).from(treatmentsTable).where(eq(treatmentsTable.id, treatmentId));
-          
-          if (treatment) {
-            // Patient nomini patients jadvalidan olish (patientId bo'lsa)
-            let patientName = treatment.patientJshshir || "";
-            if (treatment.patientId) {
-              const [patient] = await db.select({ fullName: patientsTable.fullName })
-                .from(patientsTable)
-                .where(eq(patientsTable.id, treatment.patientId));
-              patientName = patient?.fullName || treatment.patientJshshir || "";
-            }
-            
-            // Shifokor ismini olish
-            let doctorName = "";
-            if (treatment.doctorId) {
-              const [emp] = await db.select({ fullName: employeesTable.fullName })
-                .from(employeesTable)
-                .where(eq(employeesTable.id, treatment.doctorId));
-              doctorName = emp?.fullName || "";
-            }
-            
-            // Xizmat nomini olish
-            let serviceName = "";
-            if (treatment.serviceId) {
-              const [svc] = await db.select({ name: servicesTable.name })
-                .from(servicesTable)
-                .where(eq(servicesTable.id, treatment.serviceId));
-              serviceName = svc?.name || "";
-            }
-            
-            // Navbat raqami generirasib qo'shamiz
-            const qNumber = `A${String(Math.floor(Math.random() * 900) + 100).padStart(3, '0')}`;
-            
-            const qRow = {
-              id: `Q-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-              number: qNumber,
-              patient: patientName,
-              patientId: treatment.patientId ?? null,
-              doctor: doctorName,
-              service: serviceName,
-              serviceId: treatment.serviceId ?? null,
-              addedAt: Date.now(),
-              status: "navbatda",
-            };
-            
-            try {
-              await db.insert(queueItemsTable).values(qRow).catch((e) => console.warn('Auto-queue creation failed:', e));
-            } catch (e) {
-              console.warn('Auto-queue creation failed:', e);
-            }
-          }
+      const row: Record<string, any> = opts.beforeWrite ? await opts.beforeWrite(base) : base;
+
+      // Kassa kirimi: har to'lov aniq davolashga bog'lanadi, bemor mosligi va ortiqcha
+      // to'lov tekshiriladi (paymentGuards.ts). Xato bo'lsa 409 + tushunarli xabar.
+      if (opts.path === '/transactions' && row.type === 'income') {
+        try {
+          row.description = await autoLinkPayment(row);
+          await checkTreatmentPayment(row);
+        } catch (e) {
+          if (e instanceof GuardError) return res.status(e.status).json({ error: e.message });
+          throw e;
         }
       }
+
+      // Takroriy kirimdan himoya: bir xil davolash (yoki bemor+xizmat) uchun bir xil
+      // summa 2 daqiqa ichida ikkinchi marta yozilmaydi (tugmani ikki marta bosish,
+      // ikki oynadan bir vaqtda to'lash). 409 qaytaramiz — kassir xabarni ko'radi.
+      if (opts.path === '/transactions' && row.type === 'income' && Number(row.amount) > 0) {
+        const tid = extractTreatmentIdFromDescription(row.description);
+        const since = Date.now() - 2 * 60_000;
+        const recent = await db.select({
+          id: transactionsTable.id, patientId: transactionsTable.patientId,
+          serviceId: transactionsTable.serviceId, description: transactionsTable.description,
+        }).from(transactionsTable).where(and(
+          eq(transactionsTable.type, 'income'),
+          eq(transactionsTable.amount, Number(row.amount)),
+          gt(transactionsTable.createdAt, since),
+        ));
+        // Kalit: davolash + xizmat + qator (bir davolashdagi har xil xizmatlar alohida to'lanadi).
+        const lineOf = (d: unknown) => { try { return (typeof d === 'string' ? JSON.parse(d) : d as any)?.line ?? null; } catch { return null; } };
+        const sameSvc = (t: { serviceId: string | null; description: string | null }) =>
+          (t.serviceId ?? null) === (row.serviceId ?? null) && lineOf(t.description) === lineOf(row.description);
+        const dup = recent.find((t) => tid
+          ? extractTreatmentIdFromDescription(t.description) === tid && sameSvc(t)
+          : (!!row.patientId && t.patientId === row.patientId && sameSvc(t)));
+        if (dup) {
+          return res.status(409).json({ error: "Bu to'lov hozirgina qabul qilingan (takroriy to'lov). Kassa ro'yxatini tekshiring.", duplicateOf: dup.id });
+        }
+      }
+
+      const [created] = (await db.insert(table as any).values(row).returning()) as any[];
       
+      // To'langan laboratoriya yo'naltirishi → Laboratoriya sahifasida yozuv ochiladi (navbatga tegilmaydi).
+      if (opts.path === '/transactions') await syncLab(created);
       if (opts.audit) void writeAudit(req, "create", opts.audit, created?.id ?? null, null, created);
       res.status(201).json(created);
     } catch (e: any) {
@@ -173,6 +157,7 @@ export function crudRouter<T extends PgTable>(opts: CrudOpts<T>): IRouter {
       .where(eq(idColumn, req.params.id))
       .returning()) as any[];
     if (!row) return res.status(404).json({ error: "Not found" });
+    if (opts.path === '/transactions') await syncLab(row);
     if (opts.audit) void writeAudit(req, "delete", opts.audit, String(req.params.id), row, null);
     res.status(204).send();
   });

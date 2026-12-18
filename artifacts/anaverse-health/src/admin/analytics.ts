@@ -9,7 +9,7 @@
 import { useMemo } from 'react';
 import {
   useAssignments, useEmployees, useServices, useServiceCategories, makeShareLookup,
-  type Employee, type EmployeeRole, type Service, type ServiceCategory, type ServiceAssignment,
+  type Employee, type EmployeeRole, type Service, type ServiceCategory, type ServiceAssignment, effectiveRole,
 } from './store';
 import { useAttendance, salaryInRange } from './attendanceStore';
 import { useTreatments, useLabTests, type LabTestRecord } from './clinicalData';
@@ -19,8 +19,7 @@ import { usePaymentRows, paymentYmd, type Payment } from './paymentsStore';
 import { usePayroll, type PayrollEntry } from './pages/AdminPayroll';
 import {
   treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings, techReferralBonus,
-  labReferralBonus, type ShareFn,
-} from './earnings';
+  labReferralBonus, defaultLabBonus, type ShareFn, type LabContext, makeLabContext } from './earnings';
 
 export type TopRow = { label: string; sub?: string; value: number };
 
@@ -42,22 +41,7 @@ export const ROLE_LABEL: Record<string, string> = {
   hodim: 'Boshqa xodim',
 };
 
-/**
- * Xodimning roli. `role` maydoni bo'sh bo'lsa (login berilmagan xodim)
- * lavozim matnidan taxmin qilinadi — hisobotda "Boshqa" ga tushib qolmasligi uchun.
- */
-export function effectiveRole(e: Employee): RoleKey {
-  if (e.role) return e.role;
-  const p = `${e.position ?? ''} ${e.specialty ?? ''}`.toLowerCase();
-  if (/stomatolog|tish/.test(p)) return 'stomatolog';
-  if (/laborant|laborator/.test(p)) return 'laborant';
-  if (/hamshira|m[ie]ditsina ho?ms/.test(p)) return 'hamshira';
-  if (/texnik|zubnoy|protez/.test(p)) return 'texnik';
-  if (/registrat|qabul/.test(p)) return 'registrator';
-  if (/kassir|kassa/.test(p)) return 'kassir';
-  if (e.category === 'medical') return 'shifokor';
-  return 'hodim';
-}
+export { effectiveRole };
 
 /* ------------------------------------------------------------------ */
 /* Hisoblash uchun kerakli barcha ma'lumotlar                          */
@@ -75,6 +59,7 @@ export type StatsDeps = {
   treatments: any[];
   statEarnRows: any[];
   shareFor: ShareFn;
+  labCtx: LabContext;
   serviceByName: Map<string, Service>;
   stationaryIds: Set<string>;
   catNameById: Map<string, string>;
@@ -92,13 +77,14 @@ export function useStatsDeps(): StatsDeps {
   const nurseJobs = useNurseJobs();
   const treatments = useTreatments();
   const statEarnRows = useStationaryEarnings();
-  useAttendance(); // salaryInRange davomat store'iga tayanadi — hydrate bo'lishi kerak
+  const attendance = useAttendance(); // salaryInRange davomat store'iga tayanadi — hydrate bo'lishi kerak
 
   const shareFor = useMemo(
     () => makeShareLookup(employees, services, assignments),
     [employees, services, assignments],
   );
   const serviceByName = useMemo(() => new Map(services.map((s) => [s.name, s])), [services]);
+  const labCtx = useMemo(() => makeLabContext(employees, services, assignments, treatments as any), [employees, services, assignments, treatments]);
   const stationaryIds = useMemo(() => new Set(statEarnRows.map((r: any) => r.id)), [statEarnRows]);
   const catNameById = useMemo(
     () => new Map(categories.map((c) => [c.id, c.name])),
@@ -107,9 +93,9 @@ export function useStatsDeps(): StatsDeps {
 
   return useMemo(() => ({
     employees, services, categories, assignments, payroll, payments, labTests, nurseJobs, treatments,
-    statEarnRows, shareFor, serviceByName, stationaryIds, catNameById,
-  }), [employees, services, categories, assignments, payroll, payments, labTests, nurseJobs, treatments,
-    statEarnRows, shareFor, serviceByName, stationaryIds, catNameById]);
+    statEarnRows, shareFor, labCtx, serviceByName, stationaryIds, catNameById,
+  }), [attendance, employees, services, categories, assignments, payroll, payments, labTests, nurseJobs, treatments,
+    statEarnRows, shareFor, labCtx, serviceByName, stationaryIds, catNameById]);
 }
 
 /* ------------------------------------------------------------------ */
@@ -145,16 +131,16 @@ export type StaffStat = {
 
 /** Har bir xodim uchun davr ko'rsatkichlari — AdminPayroll bilan bir xil formulalar. */
 export function computeStaffStats(d: StatsDeps, from: string, to: string): StaffStat[] {
-  return d.employees.map((e) => {
+  return d.employees.filter((e) => e.role !== 'admin').map((e) => {
     const entry = d.payroll[e.id];
     const base = entry?.baseSalary ?? 0;
 
-    const treat = treatShareFromPayments(d.payments, from, to, e.id, e.fullName, d.shareFor, d.stationaryIds);
+    const treat = treatShareFromPayments(d.payments, from, to, e.id, e.fullName, d.shareFor, d.stationaryIds, d.labCtx.ownColumnIds);
     const stat = attributeStationaryEarnings(d.statEarnRows as any, from, to, e.id, e.fullName);
-    const labRef = labReferralBonus(d.labTests, from, to, e.id, e.fullName, entry?.labBonus ?? 0);
-    const lab = labWorkEarnings(d.payments, d.labTests, d.serviceByName as any, d.shareFor, from, to, e.id, e.fullName);
-    const nurse = nurseEarnings(d.nurseJobs as any, from, to, e.id);
-    const tech = techShareFromPayments(d.payments, d.services, d.assignments, from, to, e.id);
+    const labRef = labReferralBonus(d.labTests, from, to, e.id, e.fullName, entry?.labBonus ?? defaultLabBonus(e.role), { treatments: d.treatments as any[], payments: d.payments });
+    const lab = labWorkEarnings(d.payments, d.labTests, d.serviceByName as any, d.shareFor, from, to, e.id, e.fullName, d.labCtx);
+    const nurse = nurseEarnings(d.nurseJobs as any, from, to, e.id, { payments: d.payments, nurseIds: d.labCtx.nurseIds, shareFor: d.shareFor });
+    const tech = techShareFromPayments(d.payments, d.services, d.assignments, from, to, e.id, d.treatments, d.labCtx.texnikIds);
     const techRef = techReferralBonus(d.treatments as any, from, to, e.id, e.fullName, entry?.techBonus ?? 0);
     const sal = salaryInRange(e.id, base, from, to);
 

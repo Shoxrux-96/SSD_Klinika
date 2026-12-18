@@ -4,6 +4,7 @@
 // TUR va MAPPING shu yerdan olinadi — shunda sahifalar orasida maydonlar
 // farq qilib ketmaydi. Daromad FORMULALARI esa ./earnings.ts da yagona.
 import { useEffect } from 'react';
+import { tokenRole, canReadAllTransactions } from '../lib/tokenRole';
 import { useSyncExternalStore } from 'react';
 
 export type PayMethod = 'naqd' | 'plastik' | 'bank';
@@ -25,6 +26,13 @@ export type Payment = {
   usedPromoCode?: string;
   usedPromoAmount?: number;
   treatmentId?: string;
+  // To'lov paytida muzlatilgan xodim ulushi (%). Eski to'lovlarda bo'lmaydi —
+  // u holda ulush joriy biriktirishdan (serviceId bo'yicha) olinadi.
+  sharePct?: number;
+  // Kassa qatori: serviceId | 'tech' | 'all' — to'lov davolashning qaysi qismiga (kassaLines.ts).
+  line?: string;
+  // Bitta kassa to'lovi bir nechta davolashga (shifokor + yo'naltirish) bo'lingan bo'lsa — umumiy chek raqami.
+  receiptId?: string;
 };
 
 export const METHOD_TO_API: Record<PayMethod, string> = { naqd: 'naqd', plastik: 'karta', bank: 'transfer' };
@@ -54,6 +62,9 @@ export function paymentFromRow(row: any): Payment {
     usedPromoCode: extra.usedPromoCode,
     usedPromoAmount: extra.usedPromoAmount,
     treatmentId: extra.treatmentId,
+    sharePct: typeof extra.sharePct === 'number' ? extra.sharePct : undefined,
+    line: typeof extra.line === 'string' ? extra.line : undefined,
+    receiptId: typeof extra.receiptId === 'string' ? extra.receiptId : undefined,
   };
 }
 
@@ -78,10 +89,8 @@ async function hydrate() {
     // stomatolog / laborant 403 oladi — ular uchun o'ziga tegishli yozuvlarni
     // qaytaradigan /transactions/mine ga tushamiz. Shunday qilib daromad hisobi
     // barcha rollarda ishlaydi, ammo begona to'lovlar oshkor bo'lmaydi.
-    let res = await fetch('/api/transactions');
-    if (res.status === 401 || res.status === 403) {
-      res = await fetch('/api/transactions/mine');
-    }
+    // Rolga qarab to'g'ri endpoint — keraksiz 403 so'rovi yuborilmaydi.
+    const res = await fetch(canReadAllTransactions(tokenRole()) ? '/api/transactions' : '/api/transactions/mine');
     if (!res.ok) return;
     const rows = await res.json();
     state = (Array.isArray(rows) ? rows : [])

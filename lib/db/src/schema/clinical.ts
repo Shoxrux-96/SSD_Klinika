@@ -106,7 +106,32 @@ export const dentalRecordsTable = pgTable(
   }),
 );
 
+export const referralsTable = pgTable(
+  "referrals",
+  {
+    id: text("id").primaryKey(),
+    treatmentId: text("treatment_id"),
+    patientId: text("patient_id").notNull(),
+    patientName: text("patient_name").notNull().default(""),
+    doctorId: text("doctor_id").notNull(),
+    doctorName: text("doctor_name").notNull().default(""),
+    serviceId: text("service_id").notNull(),
+    serviceName: text("service_name").notNull().default(""),
+    categoryName: text("category_name").notNull().default(""),
+    price: integer("price").notNull().default(0),
+    status: text("status").notNull().default("kutilmoqda"), // kutilmoqda | navbatda | bajarilmoqda | tayyor
+    queueId: text("queue_id"),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+  },
+  (t) => ({
+    byPatient: index("ref_patient_idx").on(t.patientId),
+    byDoctor: index("ref_doctor_idx").on(t.doctorId),
+    byStatus: index("ref_status_idx").on(t.status),
+  }),
+);
+
 export type StationaryTreatment = typeof stationaryTreatmentsTable.$inferSelect;
 export type Treatment = typeof treatmentsTable.$inferSelect;
 export type LabResult = typeof labResultsTable.$inferSelect;
 export type DentalRecord = typeof dentalRecordsTable.$inferSelect;
+export type Referral = typeof referralsTable.$inferSelect;

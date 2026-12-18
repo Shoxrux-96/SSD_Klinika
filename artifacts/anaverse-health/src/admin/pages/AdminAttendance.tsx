@@ -4,11 +4,34 @@ import { useEmployees } from '../store';
 import { useAuth } from '../../auth/AuthContext';
 import {
   useAttendance, setAttendance, salaryInRange, dailyRateFor, workingDaysInMonth,
-  INCOME_TAX, type AttendanceStatus,
+  INCOME_TAX, getTaxConfig, setTaxConfig, type AttendanceStatus,
 } from '../attendanceStore';
 import { usePagination, TablePagination } from '../components/TablePagination';
 import { TYPE_OPTIONS, typeKeyFor } from './EmployeeList';
 import { CalendarField } from '../../components/ui/CalendarField';
+
+// Soliq stavkasi maydoni: yozilgan son 0,6 s dan keyin (yoki Enter/blur) avtomatik saqlanadi;
+// boshqa qurilmadan kelgan yangi qiymat (real-time) kiritilmayotgan paytda o'zi yangilanadi.
+function TaxRateInput({ rate, disabled, onCommit }: { rate: number; disabled: boolean; onCommit: (v: number) => void }) {
+  const [txt, setTxt] = useState(String(rate));
+  const [dirty, setDirty] = useState(false);
+  useEffect(() => { if (!dirty) setTxt(String(rate)); }, [rate, dirty]);
+  useEffect(() => {
+    if (!dirty) return;
+    const t = setTimeout(() => {
+      // Bo'sh yoki noto'g'ri qiymat saqlanmaydi (tasodifan 0% bo'lib qolmasin).
+      const n = Number(txt.replace(',', '.'));
+      if (txt.trim() === '' || !Number.isFinite(n)) { setDirty(false); return; }
+      onCommit(Math.min(50, Math.max(0, n))); setDirty(false);
+    }, 600);
+    return () => clearTimeout(t);
+  }, [txt, dirty]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <input type="number" min={0} max={50} step={0.5} value={txt} disabled={disabled}
+      onChange={(e) => { setTxt(e.target.value); setDirty(true); }}
+      style={{ width: 64, padding: '4px 6px', border: '1px solid #cbd5e1', borderRadius: 6 }} />
+  );
+}
 
 function fmtSom(n: number) {
   return new Intl.NumberFormat('ru-RU').format(Math.round(n)) + " soʻm";
@@ -150,24 +173,22 @@ async function upsertBase(employeeId: string, baseSalary: number) {
   pEmit();
 }
 
-// Oylik maosh ko'rinishi — HAMMA sahifada bir xil bo'lishi uchun yagona qoida:
-//  • shifokor/tibbiy xodim: admin belgilagan FIKS oylik (brutto), netto = brutto × (1−soliq), davomatga bog'liq emas.
-//  • boshqa xodimlar: davomatga qarab (kunlik stavka × kelgan kun).
+// Oylik maosh ko'rinishi — HAMMA sahifada va HAMMA rol uchun bir xil qoida:
+// maosh davomatga bog'liq (kunlik stavka × kelgan/kech kelgan kun). Kelmagan kun uchun maosh yozilmaydi.
 function salaryView(emp: { id: string; category?: string }, gross: number, from: string, to: string) {
-  const s = salaryInRange(emp.id, gross, from, to);
-  if (emp.category === 'medical' && gross > 0) {
-    return { ...s, gross, tax: gross * INCOME_TAX, net: gross * (1 - INCOME_TAX) };
-  }
-  return s;
+  return salaryInRange(emp.id, gross, from, to);
 }
 
-export function AdminAttendance({ title = 'Davomat' }: { title?: string } = {}) {
+export function AdminAttendance({ title = 'Davomat', selfOnly = false }: { title?: string; selfOnly?: boolean } = {}) {
   const { user } = useAuth();
   // Davomatni admin, registrator va kassir belgilaydi.
-  const canEdit = user?.role === 'admin' || user?.role === 'registrator' || user?.role === 'kassir';
+  const canEdit = !selfOnly && (user?.role === 'admin' || user?.role === 'registrator' || user?.role === 'kassir');
   const canEditSalary = user?.role === 'admin'; // oylik maoshni faqat admin tahrirlaydi (RBAC: /payrolls yozish — FINANCE)
   const canViewAll = canEdit;
-  const employees = useEmployees().filter((e) => !e.archived);
+  const allEmployees = useEmployees().filter((e) => !e.archived && e.role !== 'admin');
+  const SALARY_ROLES = new Set(['registrator', 'kassir', 'hamshira', 'hodim']);
+  // Faqat o'zini ko'radigan rollar (shifokor, laborant, hamshira, texnik, ...) uchun barcha xodimlar ichidan o'zi topiladi.
+  const employees = !canEdit ? allEmployees : allEmployees.filter((e) => SALARY_ROLES.has(e.role ?? ''));
   const records = useAttendance();
   const payroll = usePayroll();
 
@@ -270,7 +291,7 @@ export function AdminAttendance({ title = 'Davomat' }: { title?: string } = {}) 
             {canEdit ? (
               <>Faqat <strong>bugungi kun</strong> uchun belgilash mumkin · <Clock size={12} style={{ verticalAlign: '-2px' }} /> {nowLabel}</>
             ) : (
-              <>Davomatni faqat <strong>admin</strong> va <strong>registrator</strong> belgilaydi. Siz faqat koʻrishingiz mumkin.</>
+              <>Davomatni <strong>admin</strong>, <strong>registrator</strong> va <strong>kassir</strong> belgilaydi. Siz faqat oʻz davomatingizni koʻrishingiz mumkin. Kelmagan kun uchun oylik yozilmaydi.</>
             )}
           </p>
         </div>
@@ -335,6 +356,7 @@ export function AdminAttendance({ title = 'Davomat' }: { title?: string } = {}) 
           );
         }
         const gross = payroll[emp.id]?.baseSalary ?? 0;
+        const noSalary = gross <= 0; // oylik 0 (ulush asosida ishlaydi yoki belgilanmagan)
         const s = salaryView(emp, gross, from, to);
         let keldi = 0, kech = 0, kelmagan = 0;
         for (const dd of days) {
@@ -343,6 +365,7 @@ export function AdminAttendance({ title = 'Davomat' }: { title?: string } = {}) 
           else if (st === 'kech') kech++;
           else if (st === 'kelmagan') kelmagan++;
         }
+        const rateNet = dailyRateFor(gross, month);
         const [yy, mm] = month.split('-').map(Number);
         const lead = (new Date(yy, mm - 1, 1).getDay() + 6) % 7; // Dushanbadan boshlab bo'sh kataklar
         return (
@@ -365,6 +388,7 @@ export function AdminAttendance({ title = 'Davomat' }: { title?: string } = {}) 
                     <div key={dd} className={`att-cal-cell ${st ? `is-${st}` : ''} ${isToday ? 'is-today' : ''}`} title={st ? `${dd} — ${TITLE[st]}` : dd}>
                       <span className="att-cal-dnum">{Number(dd.slice(8))}</span>
                       {st && <span className="att-cal-badge">{TITLE[st]}</span>}
+                      {st && gross > 0 && <span className="att-cal-amt">{st === 'kelmagan' ? '0' : new Intl.NumberFormat('ru-RU').format(Math.round(rateNet))}</span>}
                     </div>
                   );
                 })}
@@ -385,8 +409,11 @@ export function AdminAttendance({ title = 'Davomat' }: { title?: string } = {}) 
                 </div>
                 <div className="att-cal-side-div" />
                 <div className="att-cal-side-row"><small>Ishlagan kunlar</small><strong>{s.worked}{s.late > 0 ? ` (kech: ${s.late})` : ''}</strong></div>
+                {noSalary && <div className="att-cal-side-note">Sizga oylik maosh belgilanmagan (ish ulushi asosida ishlaysiz) — maosh 0 so'm. Davomat faqat ma'lumot uchun.</div>}
+                <div className="att-cal-side-row"><small>Kunlik stavka (netto)</small><strong>{gross > 0 ? fmtSom(rateNet) : '—'}</strong></div>
                 <div className="att-cal-side-row"><small>Oylik (brutto)</small><strong>{gross > 0 ? fmtSom(gross) : '—'}</strong></div>
-                <div className="att-cal-side-row"><small>Oylik (netto)</small><strong className="att-netto">{fmtSom(s.net)}</strong></div>
+                <div className="att-cal-side-row"><small>Jami oylik (netto)</small><strong className="att-netto">{fmtSom(s.net)}</strong></div>
+                {!noSalary && <div className="att-cal-side-note">{s.worked} kun × {gross > 0 ? fmtSom(rateNet) : '0'} = {fmtSom(s.net)}. Kelmagan {kelmagan} kun uchun oylik yozilmaydi.</div>}
               </aside>
             </div>
           </section>
@@ -408,11 +435,25 @@ export function AdminAttendance({ title = 'Davomat' }: { title?: string } = {}) 
           <select className="admin-input att-role-select" value={filter}
             onChange={(e) => setFilter(e.target.value)} style={{ minWidth: 170 }}>
             <option value="all">Barcha rollar</option>
-            {TYPE_OPTIONS.map((o) => (
+            {TYPE_OPTIONS.filter((o) => SALARY_ROLES.has(o.key)).map((o) => (
               <option key={o.key} value={o.key}>{o.label}</option>
             ))}
           </select>
           )}
+        {canEditSalary && (() => {
+          const tc = getTaxConfig();
+          return (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, background: '#fff', border: '1px solid #cbd5e1', borderRadius: 8, padding: '0 10px', height: 36, fontSize: 13, whiteSpace: 'nowrap' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontWeight: 600 }}>
+                <input type="checkbox" checked={tc.enabled} onChange={(e) => setTaxConfig({ ...tc, enabled: e.target.checked })} />
+                Daromad solig'i
+              </label>
+              <TaxRateInput rate={tc.rate} disabled={!tc.enabled} onCommit={(v) => setTaxConfig({ ...tc, rate: v })} />
+              <span>%</span>
+              <span style={{ color: tc.enabled && tc.rate > 0 ? '#64748b' : '#16a34a' }}>{tc.enabled && tc.rate > 0 ? 'olinadi' : 'olinmaydi'}</span>
+            </div>
+          );
+        })()}
           <div className="att-legend">
             <span className="att-legend-item"><i style={{ background: COLOR.keldi }} /> Keldi</span>
             <span className="att-legend-item"><i style={{ background: COLOR.kech }} /> Kech</span>
@@ -427,7 +468,7 @@ export function AdminAttendance({ title = 'Davomat' }: { title?: string } = {}) 
               <tr>
                 <th className="att-sticky-left">Hodim</th>
                 <th className="att-th-num">Oylik (brutto)</th>
-                <th className="att-th-num att-th-muted">Soliq (12%)</th>
+                <th className="att-th-num att-th-muted">Soliq ({+(INCOME_TAX * 100).toFixed(1)}%)</th>
                 <th className="att-th-num">Kunlik stavka</th>
                 {days.map((d) => (
                   <th key={d} className={`att-day-th ${d === today ? 'is-today' : ''}`}>
@@ -488,8 +529,12 @@ export function AdminAttendance({ title = 'Davomat' }: { title?: string } = {}) 
                     {days.map((d) => {
                       const st = recMap.get(`${e.id}|${d}`);
                       const isToday = d === today;
-                      const interactable = canEdit && isToday && !st;
-                      const title = st
+                      // Hodim qo'shilgan sanadan oldingi kunlar — hisobga olinmaydi.
+                      const joinD = new Date(e.addedAt);
+                      const joinStr = `${joinD.getFullYear()}-${String(joinD.getMonth() + 1).padStart(2, '0')}-${String(joinD.getDate()).padStart(2, '0')}`;
+                      const beforeJoin = d < joinStr;
+                      const interactable = canEdit && isToday && !st && !beforeJoin;
+                      const title = beforeJoin ? `${d} — hodim hali ishga qo'shilmagan (${joinStr} dan boshlab)` : st
                         ? `${d} — ${TITLE[st]} (qulflangan)`
                         : isToday
                           ? `${d} — belgilash uchun bosing`
@@ -523,7 +568,7 @@ export function AdminAttendance({ title = 'Davomat' }: { title?: string } = {}) 
 
         <div className="att-foot">
           <CalendarCheck size={14} />{' '}
-          <span>Formula: <code>netto = brutto × (1 − {Math.round(INCOME_TAX * 100)}%)</code> · <code>kunlik stavka = netto ÷ ish kunlari</code> · <code>oylik = stavka × (keldi + kech)</code></span>
+          <span>Formula: <code>netto = brutto × (1 − {+(INCOME_TAX * 100).toFixed(1)}%)</code> · <code>kunlik stavka = netto ÷ ish kunlari</code> · <code>oylik = stavka × (keldi + kech)</code></span>
         </div>
       </section>
       )}
@@ -551,6 +596,16 @@ export function AdminAttendance({ title = 'Davomat' }: { title?: string } = {}) 
 }
 
 const attStyles = `
+@media (max-width: 520px) {
+  .att-cal-body { gap: 12px; }
+  .att-cal-grid { flex: 1 1 100%; min-width: 0; gap: 3px; }
+  .att-cal-cell { min-width: 0; padding: 3px 2px; overflow: hidden; }
+  .att-cal-badge { display: none; }
+  .att-cal-amt { font-size: 8.5px; }
+  .att-cal-card { padding-left: 10px; padding-right: 10px; }
+}
+.att-cal-amt { font-size: 10.5px; font-weight: 700; margin-top: 2px; opacity: .85; font-variant-numeric: tabular-nums; }
+.att-cal-side-note { margin-top: 8px; font-size: 11.5px; color: #64748b; line-height: 1.4; }
 .att-page { --brand: #4f46e5; }
 .att-sub { color: #64748b; margin-top: 2px; }
 .att-sub strong { color: #0f172a; }

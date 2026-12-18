@@ -42,3 +42,6 @@ upsert hodim@ssdklinika.uz       'Hodim@2026'       hodim       "Hodim Xodimov" 
 
 echo ""
 echo "✅ Barcha foydalanuvchilar tayyor."
+
+# Login/parol (2026-12-17): xodimlarda login = telefon 9 raqami (+998 siz), parol = shu raqam.
+# scripts/sync-phone-logins.mjs har start.sh da yangi/eski-email xodimlarni shunga keltiradi.

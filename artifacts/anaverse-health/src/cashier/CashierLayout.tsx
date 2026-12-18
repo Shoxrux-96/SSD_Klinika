@@ -1,7 +1,7 @@
 import {
   BedDouble,
   LayoutDashboard, Receipt, Wallet,
-  Users, UserCog, CalendarClock,
+  Users, UserCog, CalendarClock, CalendarCheck,
 } from 'lucide-react';
 import { RoleLayout, type NavItem, type NavSection } from '../auth/RoleLayout';
 
@@ -21,6 +21,7 @@ const topItems: NavItem[] = [
   { to: '/cashier/payroll', icon: Wallet, label: 'Hodimlar daromadi' },
   // Davomat: barcha hodimlarning davomati (belgilash imkoni bilan)
   { to: '/cashier/attendance', icon: CalendarClock, label: 'Hodimlar davomati' },
+  { to: '/cashier/my-attendance', icon: CalendarCheck, label: 'Mening davomatim' },
 ];
 
 const sections: NavSection[] = [];

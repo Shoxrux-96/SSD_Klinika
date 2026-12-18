@@ -68,10 +68,29 @@ const STEPS: string[] = [
      version TEXT PRIMARY KEY,
      applied_at BIGINT NOT NULL
    )`,
+  // Yo'naltirishlar jadvali
+  `CREATE TABLE IF NOT EXISTS referrals (
+     id TEXT PRIMARY KEY,
+     treatment_id TEXT,
+     patient_id TEXT NOT NULL,
+     patient_name TEXT NOT NULL DEFAULT '',
+     doctor_id TEXT NOT NULL,
+     doctor_name TEXT NOT NULL DEFAULT '',
+     service_id TEXT NOT NULL,
+     service_name TEXT NOT NULL DEFAULT '',
+     category_name TEXT NOT NULL DEFAULT '',
+     price INTEGER NOT NULL DEFAULT 0,
+     status TEXT NOT NULL DEFAULT 'kutilmoqda',
+     queue_id TEXT,
+     created_at BIGINT NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS ref_patient_idx ON referrals (patient_id)`,
+  `CREATE INDEX IF NOT EXISTS ref_doctor_idx  ON referrals (doctor_id)`,
+  `CREATE INDEX IF NOT EXISTS ref_status_idx  ON referrals (status)`,
 ];
 
 // Har bir STEPS to'plami o'zgarganda bu versiyani oshiring (sana-tartib).
-const SCHEMA_VERSION = "2026-12-11.2";
+const SCHEMA_VERSION = "2026-12-15.1";
 
 export async function ensureSchema(): Promise<void> {
   for (const stmt of STEPS) {

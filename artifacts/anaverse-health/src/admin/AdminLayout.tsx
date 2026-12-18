@@ -26,8 +26,6 @@ import {
   Package,
   Receipt,
   Shield,
-  Stethoscope,
-  Syringe,
   UserCog,
   Users,
   Wallet,
@@ -45,19 +43,19 @@ const LAB: Role[] = ['admin', 'laborant', 'shifokor'];
 const REPORTS: Role[] = ['admin', 'kassir', 'shifokor'];
 
 const topItems: NavItem[] = [
-  { to: '/admin', end: true, icon: LayoutDashboard, label: 'Dashboard', roles: ALL },
+  { to: '/admin', end: true, icon: LayoutDashboard, label: 'Dashboard', roles: [...ALL, 'texnik'] },
   { to: '/admin/finance', icon: Wallet, label: 'Moliya', roles: FINANCE_REG },
   { to: '/admin/cashier', icon: Receipt, label: 'Kassa', roles: FINANCE_REG },
   { to: '/admin/appointments', icon: CalendarCheck, label: 'Qabullar', roles: FRONTDESK },
   { to: '/admin/queue', icon: ListOrdered, label: 'Navbat', roles: FRONTDESK },
-  { to: '/admin/patients', icon: Users, label: 'Bemorlar', roles: ALL },
+  { to: '/admin/patients', icon: Users, label: 'Bemorlar', roles: [...ALL, 'texnik'] },
   { to: '/admin/treatments', icon: ClipboardList, label: 'Davolash tarixi', roles: DOCTORS },
   { to: '/admin/laboratory', icon: FlaskConical, label: 'Laboratoriya', roles: LAB },
+  { to: '/admin/tech-work', icon: Package, label: 'Buyurtmalar', roles: ['texnik'], adminHidden: true },
   { to: '/admin/my-earnings', icon: Wallet, label: 'Mening daromadim', roles: ['texnik'], adminHidden: true },
-  { to: '/admin/staff', icon: UserCog, label: 'Hodimlar', roles: ALL },
+  { to: '/admin/staff', icon: UserCog, label: 'Hodimlar', roles: ['admin', 'registrator'] },
   { to: '/admin/services', icon: Briefcase, label: 'Xizmatlar', roles: ALL },
-  { to: '/admin/assignments', icon: Link2, label: 'Xizmat biriktirish', roles: ADMIN },
-  { to: '/admin/nurse-services', icon: Syringe, label: 'Hamshira xizmatlari', roles: ADMIN },
+  { to: '/admin/assignments', icon: Link2, label: 'Xizmat biriktirish', roles: ['admin', 'registrator'] },
   { to: '/admin/attendance', icon: Clock, label: 'Davomat va oylik', roles: [...FINANCE_REG, 'texnik'] },
   { to: '/admin/call-center', icon: PhoneCall, label: 'Call markaz', roles: FRONTDESK },
   { to: '/admin/reports', icon: FileBarChart, label: 'Hisobotlar', roles: REPORTS },
@@ -87,11 +85,11 @@ export function AdminLayout() {
   const role = user?.role;
 
   const visibleTopItems = topItems.filter((it) => canSee(it, role));
-  // Texnik xodim faqat o'z daromadi va davomat sahifasini ko'radi
+  // Texnik xodim: buyurtmalar, o'z daromadi, davomat va bemorlar sahifasi
   const path = location.pathname.replace(/^\/+/, '/');
-  const TEXNIK_PATHS = ['/admin/my-earnings', '/admin/attendance'];
-  if (role === 'texnik' && !TEXNIK_PATHS.some((pfx) => path.startsWith(pfx))) {
-    return <Navigate to="/admin/my-earnings" replace />;
+  const TEXNIK_PATHS = ['/admin/tech-work', '/admin/my-earnings', '/admin/attendance', '/admin/patients'];
+  if (role === 'texnik' && path.replace(/\/$/, '') !== '/admin' && !TEXNIK_PATHS.some((pfx) => path.startsWith(pfx))) {
+    return <Navigate to="/admin" replace />;
   }
   return (
     <div className={`admin-shell${sidebarOpen ? ' is-mobile-open' : ''}`}>
@@ -147,7 +145,7 @@ export function AdminLayout() {
           <button className="admin-menu-toggle" type="button" onClick={() => setSidebarOpen(true)} aria-label="Menyuni ochish">
             <Menu size={20} />
           </button>
-          {role !== 'texnik' && <PatientSearch />}
+          <PatientSearch />
           <div className="admin-topbar-actions">
             {role === 'admin' ? (
               <ServerExpenseBell />

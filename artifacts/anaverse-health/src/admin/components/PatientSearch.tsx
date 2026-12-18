@@ -7,6 +7,7 @@ import { useAuth } from '../../auth/AuthContext';
 // Har bir rol o'z hududida bemor sahifasini ochadi. Bemor ruxsati yo'q rollar (texnik, hodim) — yo'q.
 const ROLE_AREA: Record<string, string> = {
   admin: '/admin',
+  texnik: '/admin',
   shifokor: '/clinic',
   laborant: '/clinic',
   hamshira: '/clinic',

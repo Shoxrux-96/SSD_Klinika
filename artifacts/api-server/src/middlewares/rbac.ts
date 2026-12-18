@@ -24,7 +24,7 @@ type Rule = {
 // --- Rol guruhlari (nomlangan) ---
 // Har bir guruh ma'noga ega — RBAC qoidalari oson o'qiladi va mos ravishda tozalanadi.
 const ADMIN_ONLY: Role[] = ["admin"];
-const ALL_STAFF: Role[] = ["admin", "shifokor", "laborant", "registrator", "kassir", "hamshira"];
+const ALL_STAFF: Role[] = ["admin", "shifokor", "laborant", "registrator", "kassir", "hamshira", "texnik"];
 const CLINIC_STAFF: Role[] = ["admin", "shifokor", "laborant", "hamshira"]; // tibbiy jamoa
 const FRONT_DESK: Role[] = ["admin", "registrator"];                       // qabulxona
 const FINANCE: Role[] = ["admin", "kassir"];                               // moliya (kassir — yagona to'liq moliya roli)
@@ -44,13 +44,15 @@ const RULES: Rule[] = [
   { path: "/server-expenses", roles: ADMIN_ONLY },
   { path: "/settings", methods: ["GET"], roles: ALL_STAFF },
   // Navbat xona sozlamasi — barcha tibbiy/xizmat xodimlari yozadi (o'z xonasi)
-  { path: "/settings/queue-rooms", methods: ["GET"], roles: [...ALL_STAFF, "texnik"] },
+  { path: "/settings/queue-rooms", methods: ["GET"], roles: ALL_STAFF },
   { path: "/settings/queue-rooms", methods: ["PUT", "PATCH"], roles: ALL_STAFF },
+  // Daromad solig'i stavkasi — FAQAT admin o'zgartiradi.
+  { path: "/settings/ssd-income-tax", methods: ["PUT", "PATCH", "DELETE", "POST"], roles: ADMIN_ONLY },
   // Tizim sozlamalarini o'zgartirish — admin va registrator (admin qo'shimcha ruxsat bergan).
   { path: "/settings", methods: ["PUT", "PATCH", "DELETE", "POST"], roles: ["admin", "registrator"] },
 
   // --- Hodimlar ---
-  { path: "/employees", methods: ["GET"], roles: [...ALL_STAFF, "texnik"] },
+  { path: "/employees", methods: ["GET"], roles: ALL_STAFF },
   // Hodim qo'shish/tahrirlash — admin va registrator (admin qo'shimcha ruxsat bergan).
   { path: "/employees", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ["admin", "registrator"] },
 
@@ -60,7 +62,7 @@ const RULES: Rule[] = [
   { path: "/patients", methods: ["POST"], roles: FINANCE_PLUS_REG },
   // Tahrirlash — barcha xodimlar (ko'rish va tahrirlash hamma uchun ochiq).
   { path: "/patients", methods: ["PUT", "PATCH"], roles: ALL_STAFF },
-  { path: "/patients", methods: ["DELETE"], roles: ADMIN_ONLY },
+  { path: "/patients", methods: ["DELETE"], roles: ["admin", "registrator"] },
 
   // --- Qabul va navbat ---
   { path: "/appointments", methods: ["GET"], roles: ALL_STAFF },
@@ -76,18 +78,26 @@ const RULES: Rule[] = [
   { path: "/service-categories", methods: ["GET"], roles: ALL_STAFF },
   { path: "/service-categories", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ADMIN_ONLY },
   // GET /assignments: anonim → bo'sh ro'yxat (services.ts); xodim → to'liq.
-  { path: "/assignments",       methods: ["GET"], roles: [...ALL_STAFF, "texnik", "hodim"] },
-  { path: "/assignments",       methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ADMIN_ONLY },
+  { path: "/assignments",       methods: ["GET"], roles: [...ALL_STAFF, "hodim"] },
+  { path: "/assignments",       methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ["admin", "registrator"] },
 
   // --- Klinik yozuvlar (ko'rish — hamma, yozish — shifokor/laborant alohida) ---
   { path: "/treatments", methods: ["GET"], roles: ALL_STAFF },
-  { path: "/treatments", methods: ["POST", "PUT", "PATCH"], roles: DOCTOR_WRITE },
+  { path: "/treatments", methods: ["POST", "PUT", "PATCH"], roles: [...DOCTOR_WRITE, "texnik"] },
   // Davolash yozuvini o'chirish — faqat admin (shifokor o'chira olmaydi).
   { path: "/treatments", methods: ["DELETE"], roles: ADMIN_ONLY },
+
+  // Yo'naltirishlar — barcha xodimlar ko'radi, shifokor/admin yaratadi
+  { path: "/referrals", methods: ["GET"], roles: ALL_STAFF },
+  { path: "/referrals", methods: ["POST"], roles: [...DOCTOR_WRITE, "texnik"] },
+  { path: "/referrals", methods: ["PATCH"], roles: ALL_STAFF },
+  { path: "/referrals", methods: ["DELETE"], roles: ADMIN_ONLY },
 
   // Statsionar kunlik to'lov — hamma ko'radi, faqat admin o'zgartiradi (aniqroq prefiks, /stationary dan oldin)
   { path: "/stationary/daily-fee", methods: ["GET"], roles: ALL_STAFF },
   { path: "/stationary/daily-fee", methods: ["PUT"], roles: ADMIN_ONLY },
+  { path: "/stationary/rooms", methods: ["GET"], roles: ALL_STAFF },
+  { path: "/stationary/rooms", methods: ["PUT"], roles: ADMIN_ONLY },
   { path: "/stationary", methods: ["GET"], roles: ALL_STAFF },
   { path: "/stationary", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: DOCTOR_WRITE },
 
@@ -110,7 +120,7 @@ const RULES: Rule[] = [
   { path: "/transactions", methods: ["GET"], roles: FINANCE_PLUS_REG },
   { path: "/transactions", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: FINANCE_PLUS_REG },
   // Har bir xodim o'z oyligini ko'ra oladi (crud'dan oldin, aniqroq prefiks).
-  { path: "/payrolls/me",  methods: ["GET"], roles: [...ALL_STAFF, "texnik"] },
+  { path: "/payrolls/me",  methods: ["GET"], roles: ALL_STAFF },
   { path: "/my-earnings", methods: ["GET"], roles: ["shifokor", "laborant", "registrator", "kassir", "texnik", "hamshira"], },
   { path: "/payrolls",     methods: ["GET"], roles: [...FINANCE_PLUS_REG] },
   { path: "/payrolls",     methods: ["POST", "PUT", "PATCH", "DELETE"], roles: FINANCE },
@@ -134,11 +144,11 @@ const RULES: Rule[] = [
   // --- Inventar (texnik mahsulotlar va buyurtmalar) ---
   { path: "/tech-products", methods: ["GET"], roles: ["admin", "shifokor", "kassir", "texnik", "registrator", "hamshira"] },
   { path: "/tech-products", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ADMIN_ONLY },
-  { path: "/tech-orders",   methods: ["GET"], roles: ["admin", "shifokor", "kassir"] },
-  { path: "/tech-orders",   methods: ["POST", "PUT", "PATCH", "DELETE"], roles: DOCTOR_WRITE },
+  { path: "/tech-orders",   methods: ["GET"], roles: ["admin", "shifokor", "kassir", "texnik"] },
+  { path: "/tech-orders",   methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ["admin", "shifokor", "texnik"] },
 
   // --- Hamshira xizmatlari katalogi — admin yaratadi/narxlaydi; hamshira va registrator ko'radi.
-  { path: "/nurse-services", methods: ["GET"], roles: ["admin", "hamshira", "registrator", "kassir"] },
+  { path: "/nurse-services", methods: ["GET"], roles: [...ALL_STAFF, "stomatolog", "texnik"] }, // narx ro'yxati — shifokor statsionar kunlik rejasida tanlaydi
   { path: "/nurse-services", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ADMIN_ONLY },
   // --- Hamshira ishlari jurnali — hamshira o'zi kiritadi; admin/registrator nazorat qiladi.
   { path: "/nurse-jobs",    methods: ["GET"], roles: NURSE_OVERSIGHT },
@@ -150,12 +160,12 @@ const RULES: Rule[] = [
   { path: "/nurse-assignments", methods: ["PATCH"], roles: ["admin", "shifokor", "hamshira"] },
 
   // --- Tish kartasi: hamma ko'radi; yozish — admin, shifokor (stomatolog), texnik ---
-  { path: "/dental-chart", methods: ["GET"], roles: [...ALL_STAFF, "texnik"] },
+  { path: "/dental-chart", methods: ["GET"], roles: ALL_STAFF },
   { path: "/dental-chart", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ["admin", "shifokor", "texnik"] },
 
   // --- Davomat: barcha hodim ko'radi, faqat admin va registrator yozadi/o'chiradi ---
   // Texnik ham o'z davomatini ko'radi (faqat o'zinikini).
-  { path: "/attendance", methods: ["GET"], roles: [...ALL_STAFF, "texnik"] },
+  { path: "/attendance", methods: ["GET"], roles: ALL_STAFF },
   { path: "/attendance", methods: ["POST", "PUT", "PATCH", "DELETE"], roles: ["admin", "registrator", "kassir"] },
 ];
 

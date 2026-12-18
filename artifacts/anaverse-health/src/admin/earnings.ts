@@ -16,17 +16,20 @@
 //   * Maosh             -> salaryInRange() (davomatga bog'langan).
 // ===========================================================================
 import type { Payment } from './paymentsStore';
-import type { ServiceAssignment } from './store';
+import type { ServiceAssignment, Employee } from './store';
+import { effectiveRole } from './store';
 import { paymentYmd } from './paymentsStore';
 import { labTestDate, type LabTestRecord } from './clinicalData';
 
-export type ShareFn = (name: string | null | undefined, serviceName: string) => number;
+export type ShareFn = (name: string | null | undefined, serviceName: string, serviceId?: string | null) => number;
 
 /** Xizmat narxini so'mda beradi (valyuta maydonlarini hisobga olib). */
 // Admin har bir shifokor/stomatolog uchun labBonusni alohida belgilashi mumkin.
 // Agar belgilanmagan bo'lsa standart 50 000 so'm ishlatiladi (admin istalgan
 // vaqt AdminPayroll modalida tahrirlab 0 ga ham o'zgartirishi mumkin).
 export const DEFAULT_LAB_BONUS = 50000;
+/** Standart lab-yo'naltirish bonusi rolga qarab: stomatolog bonus OLMAYDI (klinika qoidasi) — yangi stomatologlarda ham 0. */
+export const defaultLabBonus = (role?: string | null) => (role === 'stomatolog' ? 0 : DEFAULT_LAB_BONUS);
 
 export function servicePriceSom(svc: { currency?: string; price?: number; somValue?: number } | undefined): number {
   if (!svc) return 0;
@@ -38,7 +41,8 @@ function inRange(d: string | null | undefined, from: string, to: string): boolea
 }
 
 function isMe(id: string | null | undefined, name: string | null | undefined, empId: string, empName: string): boolean {
-  if (empId && id && id === empId) return true;
+  // To'lovda xodim id si bor bo'lsa — faqat id (bir xil ismli ikki xodimga ikki marta yozilmasin).
+  if (empId && id) return id === empId;
   if (empName && name && name === empName) return true;
   return false;
 }
@@ -75,9 +79,12 @@ export function treatShareFromPayments(
   empName: string,
   shareFor: ShareFn,
   excludeTreatmentIds?: Set<string>,
+  ownColumnIds?: Set<string>,
 ): { total: number; revenue: number; count: number; rows: TreatShareRow[] } {
   let total = 0, revenue = 0;
   const rows: TreatShareRow[] = [];
+  // Har rol ulushi o'z ustunida: laborant → Laboratoriya, texnik → Texnik, hamshira → Hamshira.
+  if (ownColumnIds?.has(empId)) return { total, revenue, count: 0, rows };
   for (const p of payments) {
     if (!isMe(p.doctorId, p.doctorName, empId, empName)) continue;
     const d = paymentYmd(p.date);
@@ -87,7 +94,8 @@ export function treatShareFromPayments(
     if (tid.startsWith('lab:')) continue;
     if (tid && excludeTreatmentIds?.has(tid)) continue;
     const paid = Number(p.total) || 0;
-    const pct = shareFor(empName, p.serviceName);
+    // To'lov paytida muzlatilgan foiz birinchi; bo'lmasa joriy biriktirish (serviceId bo'yicha).
+    const pct = typeof p.sharePct === 'number' ? p.sharePct : shareFor(empName, p.serviceName, p.serviceId);
     const share = (paid * pct) / 100;
     revenue += paid;
     total += share;
@@ -100,47 +108,130 @@ export function treatShareFromPayments(
   return { total, revenue, count: rows.length, rows };
 }
 
+/** Xodim NOMIGA yozilgan kassa to'lovlaridan ulush (texnik va hamshira o'z ustuni uchun). */
+function directShares(payments: Payment[], from: string, to: string, empId: string, shareFor?: ShareFn): TreatShareRow[] {
+  const rows: TreatShareRow[] = [];
+  for (const p of payments) {
+    if (p.doctorId !== empId) continue;
+    const d = paymentYmd(p.date);
+    if (!inRange(d, from, to) || /^(nj|lab):/.test(p.treatmentId ?? '')) continue;
+    const pct = typeof p.sharePct === 'number' ? p.sharePct : (shareFor?.(empId, p.serviceName, p.serviceId) ?? 0);
+    const paid = Number(p.total) || 0;
+    if (pct > 0) rows.push({ paymentId: p.id, date: d, patientName: p.patientName, serviceName: p.serviceName, paid, pct, share: (paid * pct) / 100 });
+  }
+  return rows;
+}
+
 /* ------------------------------------------------------------------ */
-/* 2) TEXNIK — xizmat biriktirish (assignments) + kassa to'lovlari      */
+/* 2) TEXNIK — davolash kartasidagi techOrder asosida kassa to'lovlari  */
 /* ------------------------------------------------------------------ */
 
 export type TechShareRow = { paymentId: string; date: string; patientName: string; serviceName: string; paid: number; pct: number; share: number };
 
 /**
- * Texnik xodim daromadi — xizmat biriktirish sahifasidan. Davolash yoki
- * texnik ish oqimi emas: har bir kassa to'lovida, agar shu xizmatga texnik
- * biriktirilgan bo'lsa (`assignments` jadvalida empId + serviceId juftligi
- * uchun `doctorShare > 0`), texnikga `paid * doctorShare%` ulush beriladi.
- * Shifokor ulushi va texnik ulushi alohida biriktirishlardan keladi, ular
- * bir-birini bloklamaydi.
+ * Texnik xodim daromadi — faqat shifokor techOrder yaratgan davolashlardan.
+ * Har bir kassa to'lovida, agar shu to'lovning treatmentId'siga tegishli
+ * davolash kartasida techOrder.enabled === true va techOrder.techId === empId
+ * bo'lsa, techOrder.rows'dan xizmat ulushi (sharePct) olinadi.
  */
 export function techShareFromPayments(
   payments: Payment[], services: { id: string; name: string }[], assignments: ServiceAssignment[],
   from: string, to: string, empId: string,
+  treatments?: Array<{ id: string; techOrder?: any; techOrderEnabled?: boolean; techStaffItems?: Array<{ employeeId: string; amount: number; service?: string }>; amount?: number }>,
+  texnikIds?: Set<string>,
 ): { total: number; count: number; rows: TechShareRow[] } {
+  const treatmentMap = new Map<string, any>();
+  if (treatments) {
+    for (const t of treatments) treatmentMap.set(t.id, t);
+  }
   const serviceIdByName = new Map(services.map((x) => [x.name, x.id]));
-  const myShareByServiceId = new Map(
-    assignments
-      .filter((a) => a.employeeId === empId && (a.doctorShare ?? 0) > 0)
-      .map((a) => [a.serviceId, a.doctorShare ?? 0]),
-  );
-  if (myShareByServiceId.size === 0) return { total: 0, count: 0, rows: [] };
   let total = 0;
   const rows: TechShareRow[] = [];
+  // Eski (legacy) davolashlar: texnik xodim summasi (techStaffItems) bemor to'loviga
+  // qo'shilgan edi. Texnikka shu summa kassaga tushgan pul hisobidan, davolash
+  // bo'yicha jami summadan oshmagan holda (eng eski to'lovdan boshlab) yoziladi.
+  const legacyPaidSoFar = new Map<string, number>();
+  const chrono = [...payments].sort((a, b) => a.date - b.date);
+  for (const p of chrono) {
+    const tid = p.treatmentId ?? '';
+    const tr = tid ? treatmentMap.get(tid) : undefined;
+    if (!tr || tr.techOrder?.enabled || !tr.techOrderEnabled || !Array.isArray(tr.techStaffItems)) continue;
+    const mine = tr.techStaffItems.filter((it: any) => it.employeeId === empId)
+      .reduce((s2: number, it: any) => s2 + (Number(it.amount) || 0), 0);
+    if (mine <= 0) continue;
+    const staffTotal = tr.techStaffItems.reduce((s2: number, it: any) => s2 + (Number(it.amount) || 0), 0);
+    const before = legacyPaidSoFar.get(tid) ?? 0;
+    const paid = Number(p.total) || 0;
+    // Bemor avval xizmat (amount) qismini, keyin texnik qismni to'lagan deb hisoblanadi.
+    const svcPart = Number(tr.amount) || 0;
+    const techPaidBefore = Math.max(0, before - svcPart);
+    const techPaidAfter = Math.min(staffTotal, Math.max(0, before + paid - svcPart));
+    legacyPaidSoFar.set(tid, before + paid);
+    const gained = Math.max(0, techPaidAfter - techPaidBefore) * (mine / staffTotal);
+    const d = paymentYmd(p.date);
+    if (gained <= 0 || !inRange(d, from, to)) continue;
+    total += gained;
+    rows.push({ paymentId: p.id, date: d, patientName: p.patientName, serviceName: p.serviceName, paid, pct: paid > 0 ? Math.round((gained / paid) * 1000) / 10 : 0, share: gained });
+  }
+  // Davolash bitta to'lov bilan to'lanadi (bir nechta xizmat): texnik ulushi = to'lov ×
+  // Σ(xizmat summasi × texnik %) / davolash summasi; davolash bo'yicha jami texnik summasidan
+  // (techOrder qatorlari techAmount) oshmaydi. Eng eski to'lovdan boshlab hisoblanadi.
+  const combinedShare = new Map<string, { pct: number; share: number }>();
+  const capUsed = new Map<string, number>();
+  for (const p of chrono) {
+    if (p.line) continue;
+    const tid = p.treatmentId ?? '';
+    const tr = tid ? treatmentMap.get(tid) : undefined;
+    const o = tr?.techOrder;
+    if (!o?.enabled || o.techId !== empId || !Array.isArray(o.rows)) continue;
+    const lineTotal = (r: any) => Number(r.lineTotal) || 0;
+    const rowShare = (r: any) => Number(r.techAmount) || (lineTotal(r) * (Number(r.sharePct) || 0)) / 100;
+    const base = Number(tr.amount) || o.rows.reduce((s2: number, r: any) => s2 + lineTotal(r), 0);
+    if (base <= 0) continue;
+    const cap = o.rows.reduce((s2: number, r: any) => s2 + rowShare(r), 0);
+    const paid = Number(p.total) || 0;
+    const used = capUsed.get(tid) ?? 0;
+    const share = Math.max(0, Math.min(cap - used, (paid * cap) / base));
+    capUsed.set(tid, used + share);
+    combinedShare.set(p.id, { pct: paid > 0 ? Math.round((share / paid) * 1000) / 10 : 0, share });
+  }
   for (const p of payments) {
     const d = paymentYmd(p.date);
     if (!inRange(d, from, to)) continue;
     const tid = p.treatmentId ?? '';
     if (tid.startsWith('nj:')) continue;
     if (tid.startsWith('lab:')) continue;
-    const sid = serviceIdByName.get(p.serviceName);
+    if (!tid) continue;
+    const tr = treatmentMap.get(tid);
+    if (!tr) continue;
+    const techOrd = tr.techOrder;
+    if (!techOrd || !techOrd.enabled || techOrd.techId !== empId) continue;
+    // Butun davolash uchun bitta to'lov (qatorsiz) — vaznli ulush (yuqorida hisoblangan).
+    if (!p.line) {
+      const c = combinedShare.get(p.id);
+      if (!c || c.share <= 0) continue;
+      total += c.share;
+      rows.push({ paymentId: p.id, date: d, patientName: p.patientName, serviceName: p.serviceName, paid: Number(p.total) || 0, pct: c.pct, share: c.share });
+      continue;
+    }
+    const sid = p.serviceId || serviceIdByName.get(p.serviceName);
     if (!sid) continue;
-    const pct = myShareByServiceId.get(sid);
+    const ordRow = Array.isArray(techOrd.rows) && (techOrd.rows.find((r: any) => r.serviceId === sid)
+      ?? techOrd.rows.find((r: any) => r.serviceName === p.serviceName));
+    const pct = ordRow ? Number(ordRow.sharePct) || 0 : 0;
     if (!pct) continue;
     const paid = Number(p.total) || 0;
     const share = (paid * pct) / 100;
     total += share;
     rows.push({ paymentId: p.id, date: d, patientName: p.patientName, serviceName: p.serviceName, paid, pct, share });
+  }
+  if (texnikIds?.has(empId)) {
+    const counted = new Set(rows.map((r) => r.paymentId));
+    for (const r of directShares(payments, from, to, empId)) {
+      if (counted.has(r.paymentId)) continue;
+      total += r.share;
+      rows.push(r);
+    }
   }
   rows.sort((a, b) => b.date.localeCompare(a.date));
   return { total, count: rows.length, rows };
@@ -155,24 +246,62 @@ export type LabWorkRow = {
   status: string; price: number; pct: number; share: number;
 };
 
+/** Laborant daromadini aniqlash uchun kontekst (makeLabContext bilan yasaladi). */
+export type LabContext = {
+  /** serviceId → shu xizmatga ulushi > 0 bo'lgan LABORANT rolidagi xodimlar. */
+  laborantsByService: Map<string, Array<{ id: string; name: string }>>;
+  serviceIdByName: Map<string, string>;
+  /** treatmentId → kabinetga chaqirgan laborant (navbat orqali kelgan lab tahlillari). */
+  treatmentLaborant: Map<string, string>;
+  /** Laborant rolidagi xodimlar id'lari. */
+  laborantIds: Set<string>;
+  texnikIds: Set<string>;
+  nurseIds: Set<string>;
+  /** Ulushi "Davolash"ga EMAS, o'z ustuniga yoziladiganlar (laborant, texnik, hamshira). */
+  ownColumnIds: Set<string>;
+};
+
+export function makeLabContext(
+  employees: Employee[],
+  services: Array<{ id: string; name: string }>,
+  assignments: ServiceAssignment[],
+  treatments: Array<{ id: string; laborant?: string; laborantId?: string }> = [],
+): LabContext {
+  const labEmp = new Map(employees.filter((e) => effectiveRole(e) === 'laborant').map((e) => [e.id, e.fullName]));
+  const laborantsByService = new Map<string, Array<{ id: string; name: string }>>();
+  for (const a of assignments) {
+    const name = labEmp.get(a.employeeId);
+    if (!name || !(Number(a.doctorShare) > 0)) continue;
+    const list = laborantsByService.get(a.serviceId) ?? [];
+    list.push({ id: a.employeeId, name });
+    laborantsByService.set(a.serviceId, list);
+  }
+  const idsOf = (...roles: string[]) => new Set(employees.filter((e) => roles.includes(effectiveRole(e))).map((e) => e.id));
+  const treatmentLaborant = new Map<string, string>();
+  for (const t of treatments) {
+    const who = t.laborantId || t.laborant;
+    if (who) treatmentLaborant.set(t.id, who);
+  }
+  return { laborantsByService, serviceIdByName: new Map(services.map((x) => [x.name, x.id])), treatmentLaborant, laborantIds: new Set(labEmp.keys()),
+    texnikIds: idsOf('texnik'), nurseIds: idsOf('hamshira'), ownColumnIds: idsOf('laborant', 'texnik', 'hamshira') };
+}
+
 /**
  * Laborant daromadi — YAGONA KASSA TO'LOVIDAN.
  *
- * Avval laborant daromadi lab testi "tayyor" bo'lishiga qarab hisoblanardi
- * (narx × ulush %). Endi yagona kassa tizimida lab testiga bemor kassada
- * to'lov qilgandagina daromad qayd etiladi. Bir lab testi qisman to'langan
- * bo'lsa (partial payment), laborant ulushi ham shunga mutanosib ko'payadi.
+ * Ikki yo'l bilan kelgan lab to'lovlari hisoblanadi:
+ *   1) Laboratoriya to'lovi: Payment.treatmentId === "lab:<labResultId>".
+ *   2) Navbat → kabinet orqali kelgan tahlil: oddiy davolash to'lovi, ammo xizmat
+ *      laborantga biriktirilgan (ulush > 0). Shu yo'l ilgari hisobga olinmasdi va
+ *      laborant hech narsa olmasdi.
  *
- * Qoida:
- *   * Payment.treatmentId === "lab:<labResultId>"  -> lab to'lovi
- *   * labTests ichidan shu id orqali topamiz; laborant = empId/empName bo'lsa
- *     share = paid × shareFor(empName, testType) / 100
- *   * Sana: payment.date (kassa qabul qilgan sana)
- *
- * WebSocket (`ssd:data-changed`) ikkala `payments` va `labTests` store'larini
- * qayta yuklaydi; bu funksiya `useMemo` ichida chaqiriladi, shuning uchun
- * yangi to'lov tushganda admin va laborantning Mening daromadim sahifasida
- * avtomatik yangilanadi (sahifani qo'lda yangilash shart emas).
+ * Kim oladi — FAQAT tahlilni BAJARGAN laborant (taxmin yo'q):
+ *   * lab natijasida yozilgan laborant, yoki
+ *   * bemorni kabinetga chaqirgan laborant (davolash notes.laborantId).
+ * Bajaruvchi qayd etilmagan to'lov uchun hech kimga laborant ulushi yozilmaydi
+ * (ilgari biriktirilgan laborantlarga teng bo'lib berilardi — bajarmagan xodim ham
+ * daromad olardi). Yangi oqimda yo'naltirish kassada laborant nomiga to'lanadi va
+ * ulush davolash ulushida (treatShareFromPayments) hisoblanadi.
  */
 export function labWorkEarnings(
   payments: Payment[],
@@ -180,40 +309,50 @@ export function labWorkEarnings(
   _serviceByName: Map<string, any>,
   shareFor: ShareFn,
   from: string, to: string, empId: string, empName: string,
+  ctx?: LabContext,
 ): { total: number; revenue: number; count: number; rows: LabWorkRow[] } {
-  // Lab testida qayd etilgan laborant (optional) -> aniqlashtirish uchun.
   const labById = new Map<string, any>();
   for (const l of labTests as any[]) labById.set(l.id, l);
+  const isMeRef = (who: string) => who === empId || who === empName;
 
   let total = 0, revenue = 0;
   const rows: LabWorkRow[] = [];
   for (const p of payments) {
     const tid = p.treatmentId ?? '';
-    if (!tid.startsWith('lab:')) continue;
+    if (tid.startsWith('nj:')) continue;
     const d = paymentYmd(p.date);
     if (!inRange(d, from, to)) continue;
 
-    const labId = tid.slice(4);
-    const l = labById.get(labId);
-    // Agar lab testda konkret laborant yozilgan bo'lsa (l.laborant), FAQAT
-    // o'shanga daromad beramiz. Aks holda xizmat biriktirish (service_assignments)
-    // orqali: xodimning shu xizmatga ulushi > 0 bo'lgan laborantga daromad beradi.
-    // Bu ko'p laborantli tizimda ham to'g'ri ishlaydi — har laborantning o'z
-    // biriktirilgan ulush foiziga qarab mustaqil hisoblanadi.
-    if (l && l.laborant && l.laborant !== empName && l.laborant !== empId) continue;
+    let testType = p.serviceName;
+    let recorded: string | undefined;
+    let status = 'tayyor';
+    let patientName = p.patientName;
+    if (tid.startsWith('lab:')) {
+      const l = labById.get(tid.slice(4));
+      testType = l?.testType ?? p.serviceName;
+      recorded = l?.laborant || undefined;
+      status = l?.status ?? status;
+      patientName = l?.patientName ?? patientName;
+    } else {
+      if (!ctx) continue; // kontekstsiz faqat lab: to'lovlari (eski xatti-harakat)
+      // To'lov laborant nomiga yozilgan bo'lsa — bajaruvchi o'sha; boshqaga berilmaydi.
+      if (p.doctorId && ctx.laborantIds.has(p.doctorId)) recorded = p.doctorId;
+      else if (p.doctorId === empId) continue; // shifokorning o'z xizmati — davolash ulushida
+      else recorded = tid ? ctx.treatmentLaborant.get(tid) : undefined;
+    }
 
-    const testType = l?.testType ?? p.serviceName;
-    const pct = shareFor(empName, testType);
+    // Bajaruvchi qayd etilmagan yoki boshqa xodim — bu xodimga ulush yo'q.
+    if (!recorded || !isMeRef(recorded)) continue;
+    const sid = p.serviceId || ctx?.serviceIdByName.get(testType) || '';
+    // To'lovda muzlatilgan foiz birinchi (davolash ulushi bilan bir xil qoida).
+    const pct = p.doctorId === empId && typeof p.sharePct === 'number' ? p.sharePct : shareFor(empName, testType, sid || undefined);
     if (pct <= 0) continue;
 
     const paid = Number(p.total) || 0;
     const share = (paid * pct) / 100;
     revenue += paid;
     total += share;
-    rows.push({
-      id: p.id, date: d, patientName: l?.patientName ?? p.patientName,
-      testType, status: l?.status ?? 'tayyor', price: paid, pct, share,
-    });
+    rows.push({ id: p.id, date: d, patientName, testType, status, price: paid, pct, share });
   }
   rows.sort((a, b) => b.date.localeCompare(a.date));
   return { total, revenue, count: rows.length, rows };
@@ -225,16 +364,51 @@ export function labWorkEarnings(
 
 export type LabRefRow = { id: string; date: string; patientName: string; testType: string; status: string; laborant?: string };
 
-/** Shifokorning laboratoriyaga yo'naltirishlari: soni x admin belgilagan bonus. */
+/**
+ * Shifokorning laboratoriyaga yo'naltirishlari: soni × admin belgilagan bonus.
+ *
+ * Yangi oqim (`ref` berilsa): bitta yo'naltirish = davolash yozuvidagi bitta laboratoriya
+ * yozuvi (kind 'lab_referral'), necha tahlil bo'lishidan qat'i nazar BITTA bonus. Bonus
+ * kassada to'langandan keyin, birinchi to'lov sanasida hisoblanadi (to'lanmagan yo'naltirish
+ * uchun bonus yo'q). Eski lab natijalari (labDoctor) ham sanaladi, ammo shu bemorga shu kuni
+ * yo'naltirish yozuvi bo'lsa — takror sanalmaydi.
+ */
 export function labReferralBonus(
   labTests: LabTestRecord[], from: string, to: string, empId: string, empName: string, bonusPer: number,
+  ref?: { treatments: Array<any>; payments: Payment[] },
 ): { total: number; count: number; rows: LabRefRow[] } {
   const rows: LabRefRow[] = [];
+  const refKeys = new Set<string>();
+  if (ref) {
+    const firstPaid = new Map<string, number>();
+    for (const p of ref.payments) {
+      if (!p.treatmentId) continue;
+      const cur = firstPaid.get(p.treatmentId);
+      if (cur === undefined || p.date < cur) firstPaid.set(p.treatmentId, p.date);
+    }
+    for (const t of ref.treatments) {
+      if (t.kind !== 'lab_referral' || t.cancelled) continue;
+      refKeys.add(`${t.patientId ?? t.patient}|${t.date}`);
+      if (t.referredById !== empId && t.referredBy !== empName) continue;
+      const paidAt = firstPaid.get(t.id);
+      if (paidAt === undefined) continue;
+      const d = paymentYmd(paidAt);
+      if (!inRange(d, from, to)) continue;
+      rows.push({
+        id: t.id, date: d, patientName: t.patient ?? '',
+        testType: (Array.isArray(t.services) ? t.services : [t.service]).filter(Boolean).join(', '),
+        status: t.status ?? '', laborant: t.doctor,
+      });
+    }
+  }
+  const refIds = new Set((ref?.treatments ?? []).filter((t) => t.kind === 'lab_referral').map((t) => t.id));
   for (const l of labTests as any[]) {
-    const ref = l.labDoctor;
-    if (!ref || (ref !== empId && ref !== empName)) continue;
+    if (l.treatmentId && refIds.has(l.treatmentId)) continue; // yo'naltirish bonusi yuqorida sanalgan
+    const who = l.labDoctor;
+    if (!who || (who !== empId && who !== empName)) continue;
     const d = labTestDate(l);
     if (!inRange(d, from, to)) continue;
+    if (refKeys.has(`${l.patientId ?? l.patientName}|${d}`)) continue;
     rows.push({
       id: l.id, date: d as string, patientName: l.patientName ?? '',
       testType: l.testType, status: l.status, laborant: l.laborant,
@@ -250,24 +424,12 @@ export function labReferralBonus(
 
 export type NurseRow = { id: string; date: string; serviceName: string; patientName: string; amount: number };
 
-/** Hamshira daromadi: bajargan nurse_jobs summalari. */
+/** Hamshiralar ulush asosida ISHLAMAYDI (faqat maosh) — daromad sahifalarida doim 0. */
 export function nurseEarnings(
-  nurseJobs: any[], from: string, to: string, empId: string,
+  _nurseJobs: any[], _from: string, _to: string, _empId: string,
+  _direct?: { payments: Payment[]; nurseIds: Set<string>; shareFor?: ShareFn },
 ): { total: number; count: number; rows: NurseRow[] } {
-  let total = 0;
-  const rows: NurseRow[] = [];
-  for (const j of nurseJobs) {
-    if (j.employeeId !== empId) continue;
-    if (!inRange(j.date, from, to)) continue;
-    const amount = Number(j.amount) || 0;
-    total += amount;
-    rows.push({
-      id: j.id, date: j.date, serviceName: j.serviceName ?? '',
-      patientName: j.patientName ?? '', amount,
-    });
-  }
-  rows.sort((a, b) => b.date.localeCompare(a.date));
-  return { total, count: rows.length, rows };
+  return { total: 0, count: 0, rows: [] };
 }
 
 /* ------------------------------------------------------------------ */
@@ -292,7 +454,7 @@ export type TechRefRow = { id: string; date: string; patientName: string; servic
 export function techReferralBonus(
   treatments: Array<{
     id: string; patient?: string; service?: string; date?: string | number | Date; doctor?: string;
-    techOrderEnabled?: boolean; techOrderItems?: Array<{ name: string; qty?: number }>;
+    techOrderEnabled?: boolean; techOrderItems?: Array<{ name: string; qty?: number }>; techOrder?: any;
   }>,
   from: string, to: string, empId: string, empName: string, bonusPer: number,
 ): { total: number; count: number; rows: TechRefRow[] } {
@@ -300,8 +462,10 @@ export function techReferralBonus(
   for (const t of treatments as any[]) {
     const ref = t.doctor;
     if (!ref || (ref !== empId && ref !== empName)) continue;
-    if (!t.techOrderEnabled) continue;
-    if (!Array.isArray(t.techOrderItems) || t.techOrderItems.length === 0) continue;
+    // Eski oqim: texnik mahsulotlari (techOrderItems). Yangi oqim: texnik XIZMATLARI (techOrder.rows).
+    const legacy = !!t.techOrderEnabled && Array.isArray(t.techOrderItems) && t.techOrderItems.length > 0;
+    const modern = !!t.techOrder?.enabled && Array.isArray(t.techOrder.rows) && t.techOrder.rows.length > 0;
+    if (!legacy && !modern) continue;
     let d = '';
     if (typeof t.date === 'number') d = new Date(t.date).toISOString().slice(0, 10);
     else if (t.date instanceof Date) d = t.date.toISOString().slice(0, 10);

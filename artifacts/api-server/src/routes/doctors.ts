@@ -1,11 +1,16 @@
 import { Router, type IRouter } from "express";
 import { randomUUID } from "node:crypto";
-import { db, employeesTable } from "@workspace/db";
+import { db, employeesTable, serviceAssignmentsTable, payrollsTable, attendanceTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { hashPassword } from "./auth";
 import { safeErrorMessage } from "../lib/safeError";
 
 const router: IRouter = Router();
+
+function phoneToDigits9(raw: string): string | null {
+  const digits = raw.replace(/\D/g, "").replace(/^998/, "");
+  return digits.length === 9 ? digits : null;
+}
 
 const VALID_ROLES = new Set([
   "admin",
@@ -72,11 +77,16 @@ router.post("/employees", async (req, res) => {
       specialty: b.specialty ?? "",
       experience: b.experience ?? "",
       diploma: b.diploma ?? "",
-      addedAt: b.addedAt ?? Date.now(),
+      // Qo'shilgan sana — tizim avtomatik qo'yadi (mijozdan qabul qilinmaydi) va keyin o'zgarmaydi.
+      addedAt: Date.now(),
       archived: Boolean(b.archived),
-      // Auth maydonlari
-      username: typeof b.username === "string" && b.username.trim().length > 0 ? b.username.trim() : null,
-      passwordHash: typeof b.password === "string" && b.password.length >= 8 ? hashPassword(b.password) : null,
+      // Auth maydonlari — agar login/parol berilmagan bo'lsa, telefon raqamidan avtomatik yaratiladi
+      username: typeof b.username === "string" && b.username.trim().length > 0
+        ? b.username.trim()
+        : (typeof b.phone === "string" ? phoneToDigits9(b.phone) : null),
+      passwordHash: typeof b.password === "string" && b.password.length >= 8
+        ? hashPassword(b.password)
+        : (typeof b.phone === "string" && phoneToDigits9(b.phone) ? hashPassword(`SSD${phoneToDigits9(b.phone)!}`) : null),
       role,
     };
     const [created] = await db.insert(employeesTable).values(row).returning();
@@ -130,10 +140,17 @@ router.put("/employees/:id", updateEmployee);
 router.patch("/employees/:id", updateEmployee);
 
 router.delete("/employees/:id", async (req, res) => {
-  const [row] = await db
-    .delete(employeesTable)
-    .where(eq(employeesTable.id, req.params.id))
-    .returning();
+  const id = req.params.id;
+  // Bog'liq yozuvlar (ulush foizlari, oylik sozlamasi, davomat) yetim bo'lib qolmasin.
+  // Kassa/davolash tarixi saqlanadi (moliyaviy hisobot uchun).
+  const row = await db.transaction(async (tx) => {
+    const [r] = await tx.delete(employeesTable).where(eq(employeesTable.id, id)).returning();
+    if (!r) return null;
+    await tx.delete(serviceAssignmentsTable).where(eq(serviceAssignmentsTable.employeeId, id));
+    await tx.delete(payrollsTable).where(eq(payrollsTable.employeeId, id));
+    await tx.delete(attendanceTable).where(eq(attendanceTable.employeeId, id));
+    return r;
+  });
   if (!row) return res.status(404).json({ error: "Not found" });
   res.status(204).send();
 });

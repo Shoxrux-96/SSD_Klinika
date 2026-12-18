@@ -12,13 +12,16 @@ const CHECK_RE = /violates check constraint/i;
 export function safeErrorMessage(e: Err, fallback: string): string {
   // Explicitly whitelisted public messages (e.g. validation errors) bypass sanitizer.
   if (e?.publicMessage && typeof e.publicMessage === "string") return e.publicMessage;
-  const raw = String(e?.message ?? "");
+  // drizzle xatoni "Failed query: ..." deb o'raydi; haqiqiy sabab e.cause da.
+  const causeMsg = String(e?.cause?.message ?? "");
+  const raw = causeMsg || String(e?.message ?? "");
   if (UNIQUE_RE.test(raw)) return "Takroriy qiymat — bunday yozuv allaqachon mavjud";
   if (FK_RE.test(raw))     return "Bog'langan ma'lumotlar bilan ziddiyat";
   if (NOT_NULL_RE.test(raw)) return "Majburiy maydon to'ldirilmagan";
   if (CHECK_RE.test(raw))    return "Noto'g'ri qiymat";
 
-  if (process.env.NODE_ENV === "production") return fallback;
+  // SQL matni va parametrlar hech qachon mijozga chiqmasin (dev rejimida ham).
+  if (process.env.NODE_ENV === "production" || /^Failed query/i.test(String(e?.message ?? ""))) return fallback;
   // Dev: aslida e.message qaytadi
   return raw || fallback;
 }

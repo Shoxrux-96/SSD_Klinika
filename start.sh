@@ -56,6 +56,9 @@ if [ "${USERS_COUNT:-0}" = "0" ]; then
   node scripts/seed-users.mjs || echo "[seed] ⚠ seed xato bergan bo'lsa, qo'lda bash scripts/seed-users.sh"
 fi
 
+# 4b) Login = telefon (9 raqam), parol = shu raqam — yangi/eski-email xodimlar uchun (idempotent)
+node scripts/sync-phone-logins.mjs || echo "[logins] ⚠ sinxronlashda xato"
+
 # 5) Build API — har safar qayta quramiz, source o'zgarishlari doim joriy bo'lsin
 echo "[api] build"
 pnpm --filter @workspace/api-server run build >/dev/null

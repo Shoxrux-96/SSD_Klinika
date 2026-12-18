@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import {
   db,
   labResultsTable,
-  queueItemsTable,
   treatmentsTable,
   stationaryTreatmentsTable,
   settingsTable,
@@ -12,9 +11,11 @@ import {
   serviceCategoriesTable,
   transactionsTable,
   patientsTable,
+  referralsTable,
 } from "@workspace/db";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { crudRouter } from "../lib/crud";
+import { GuardError, guardTreatmentDelete, guardTreatmentUpdate } from "../lib/paymentGuards";
 import { safeErrorMessage } from "../lib/safeError";
 import { writeAudit } from "../lib/audit";
 
@@ -88,6 +89,17 @@ router.get("/treatments/:id", async (req, res) => {
     res.status(500).json({ error: safeErrorMessage(e, "Davolashni olishda xatolik") });
   }
 });
+// To'lovi bor davolashni o'chirish va narxini to'langan summadan pastga tushirish taqiqlanadi
+// (aks holda kassadagi to'lov "yetim" qoladi yoki ortiqcha to'lov ko'rinmay ketadi).
+const guardRoute = (fn: (req: any) => Promise<void>) => async (req: any, res: any, next: any) => {
+  try { await fn(req); next(); } catch (e) {
+    if (e instanceof GuardError) return res.status(e.status).json({ error: e.message });
+    next(e);
+  }
+};
+router.delete("/treatments/:id", guardRoute((req) => guardTreatmentDelete(req.params.id)));
+router.patch("/treatments/:id", guardRoute((req) => guardTreatmentUpdate(req.params.id, req.body ?? {})));
+router.put("/treatments/:id", guardRoute((req) => guardTreatmentUpdate(req.params.id, req.body ?? {})));
 router.use(crudRouter({
   path: "/treatments",
   table: treatmentsTable,
@@ -103,6 +115,40 @@ let statFeeCache = 0;
 db.select().from(settingsTable).where(eq(settingsTable.key, STAT_FEE_KEY))
   .then(([row]) => { statFeeCache = Math.max(0, Math.round(Number(row?.value) || 0)); })
   .catch(() => { /* jadval hali yo'q bo'lsa — 0 */ });
+
+// --- Statsionar xonalari: har xonaning kunlik narxi (admin). Yozuv narxi tanlangan xonadan olinadi. ---
+type Room = { name: string; price: number };
+const STAT_ROOMS_KEY = "stationary_rooms";
+let roomsCache: Room[] = [];
+db.select().from(settingsTable).where(eq(settingsTable.key, STAT_ROOMS_KEY))
+  .then(([row]) => { roomsCache = Array.isArray(row?.value) ? row.value as Room[] : []; })
+  .catch(() => {});
+const priceFor = (room: unknown) => roomsCache.find((r) => r.name === room)?.price ?? statFeeCache;
+
+router.get("/stationary/rooms", (_req, res) => { res.json({ rooms: roomsCache }); });
+router.put("/stationary/rooms", async (req, res) => {
+  try {
+    const list: Room[] = (Array.isArray(req.body?.rooms) ? req.body.rooms : [])
+      .map((r: any) => ({ name: String(r?.name ?? "").trim(), price: Math.round(Number(r?.price)) }));
+    if (list.some((r) => !r.name || !Number.isFinite(r.price) || r.price < 0 || r.price > 1_000_000_000)) {
+      return res.status(400).json({ error: "Xona nomi yoki narxi noto'g'ri" });
+    }
+    if (new Set(list.map((r) => r.name)).size !== list.length) return res.status(400).json({ error: "Xona nomlari takrorlanmasin" });
+    const now = Date.now();
+    await db.insert(settingsTable).values({ key: STAT_ROOMS_KEY, value: list, updatedAt: now })
+      .onConflictDoUpdate({ target: settingsTable.key, set: { value: list, updatedAt: now } });
+    roomsCache = list;
+    // Faqat hozir yotganlar yangi narxda qayta hisoblanadi — chiqarilganlar o'zgarmaydi.
+    for (const r of list) {
+      await db.update(stationaryTreatmentsTable)
+        .set({ dailyPrice: r.price, totalAmount: sql`${stationaryTreatmentsTable.days} * ${r.price}` })
+        .where(and(eq(stationaryTreatmentsTable.roomNo, r.name), eq(stationaryTreatmentsTable.status, "yotibdi")));
+    }
+    res.json({ rooms: list });
+  } catch (e: any) {
+    res.status(400).json({ error: safeErrorMessage(e, "Xonalarni saqlashda xatolik") });
+  }
+});
 
 router.get("/stationary/daily-fee", (_req, res) => {
   res.json({ fee: statFeeCache });
@@ -122,7 +168,9 @@ router.put("/stationary/daily-fee", async (req, res) => {
     statFeeCache = value;
     // Mavjud barcha statsionar yozuvlarni yangi narx bo'yicha qayta hisoblaymiz.
     await db.update(stationaryTreatmentsTable)
-      .set({ dailyPrice: value, totalAmount: sql`${stationaryTreatmentsTable.days} * ${value}` });
+      .set({ dailyPrice: value, totalAmount: sql`${stationaryTreatmentsTable.days} * ${value}` })
+      // Xonasi belgilangan yozuvlarga tegilmaydi — ularning narxi xonadan.
+      .where(sql`coalesce(${stationaryTreatmentsTable.roomNo}, '') <> all(${sql.param(roomsCache.map((r) => r.name))}::text[])`);
     res.json({ fee: value });
   } catch (e: any) {
     res.status(400).json({ error: safeErrorMessage(e, "Kunlik to'lovni saqlashda xatolik") });
@@ -270,11 +318,12 @@ router.use(crudRouter({
   beforeWrite: async (body) => {
     await assertStationaryRole(body.doctorId, "doctor");
     await assertStationaryRole(body.referrerId, "referrer");
-    const out: Record<string, unknown> = { ...body, dailyPrice: statFeeCache };
+    const price = priceFor(body.roomNo);
+    const out: Record<string, unknown> = { ...body, dailyPrice: price };
     if (body.days !== undefined) {
       const days = Math.max(1, Math.round(Number(body.days)) || 1);
       out.days = days;
-      out.totalAmount = days * statFeeCache;
+      out.totalAmount = days * price;
     }
     return out;
   },
@@ -316,14 +365,6 @@ router.post("/lab-results", async (req, res) => {
     };
 
     // Transaction avtomatik yaratilmaydi, chunki narx patient traktatdan keladi
-    // Agar navbat item bo'lsa, uning statusini yangilash
-    if (row.queueItemId) {
-      await db
-        .update(queueItemsTable)
-        .set({ status: "laborattaydigan" }) // Laboraga yuborilgan
-        .where(eq(queueItemsTable.id, row.queueItemId));
-    }
-
     const [created] = await db
       .insert(labResultsTable)
       .values(row)
@@ -574,6 +615,106 @@ router.post("/lab-payments", async (req, res) => {
     res.status(out.status).json(out.body);
   } catch (e: any) {
     res.status(400).json({ error: safeErrorMessage(e, "To'lovni qayd etishda xatolik") });
+  }
+});
+
+// ─── Yo'naltirishlar (Referrals) ───────────────────────────────
+router.get("/referrals", async (_req, res) => {
+  try {
+    const rows = await db.select().from(referralsTable).orderBy(referralsTable.createdAt);
+    res.json(rows);
+  } catch (e: any) {
+    res.status(500).json({ error: safeErrorMessage(e, "Yo'naltirishlarni olishda xatolik") });
+  }
+});
+
+router.post("/referrals", async (req, res) => {
+  try {
+    const items: Array<{
+      treatmentId?: string;
+      patientId: string;
+      patientName: string;
+      doctorId: string;
+      doctorName: string;
+      serviceId: string;
+      serviceName: string;
+      categoryName: string;
+      price: number;
+    }> = Array.isArray(req.body) ? req.body : [req.body];
+
+    const created = [];
+    for (const item of items) {
+      // Duplikat himoya: shu bemor+xizmat uchun ochiq (kutilmoqda/navbatda) referral bo'lsa, qayta yaratmaslik
+      if (item.patientId && item.serviceId) {
+        const existing = await db.select().from(referralsTable).where(
+          and(
+            eq(referralsTable.patientId, item.patientId),
+            eq(referralsTable.serviceId, item.serviceId),
+            inArray(referralsTable.status, ["kutilmoqda", "navbatda"]),
+          ),
+        );
+        if (existing.length > 0) {
+          created.push(existing[0]);
+          continue;
+        }
+      }
+      const id = `REF-${randomUUID().slice(0, 8).toUpperCase()}`;
+      const row = {
+        id,
+        treatmentId: item.treatmentId ?? null,
+        patientId: item.patientId,
+        patientName: item.patientName ?? "",
+        doctorId: item.doctorId,
+        doctorName: item.doctorName ?? "",
+        serviceId: item.serviceId,
+        serviceName: item.serviceName ?? "",
+        categoryName: item.categoryName ?? "",
+        price: item.price ?? 0,
+        status: "kutilmoqda",
+        queueId: null,
+        createdAt: Date.now(),
+      };
+      await db.insert(referralsTable).values(row);
+      created.push(row);
+      void writeAudit(req, "referral_create", "referral", id, null, {
+        patientId: item.patientId,
+        serviceId: item.serviceId,
+      });
+    }
+    res.status(201).json(created.length === 1 ? created[0] : created);
+  } catch (e: any) {
+    res.status(400).json({ error: safeErrorMessage(e, "Yo'naltirishni yaratishda xatolik") });
+  }
+});
+
+router.patch("/referrals/:id", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const patch: Record<string, any> = { ...req.body };
+    delete patch.id;
+    delete patch.createdAt;
+
+    const updateData: Record<string, any> = {};
+    if (patch.status !== undefined) updateData.status = patch.status;
+    if (patch.queueId !== undefined) updateData.queueId = patch.queueId;
+
+    if (Object.keys(updateData).length === 0) return res.json({ ok: true });
+
+    await db.update(referralsTable).set(updateData).where(eq(referralsTable.id, id));
+    void writeAudit(req, "referral_update", "referral", id, null, updateData);
+    res.json({ ok: true, id, ...updateData });
+  } catch (e: any) {
+    res.status(400).json({ error: safeErrorMessage(e, "Yo'naltirishni yangilashda xatolik") });
+  }
+});
+
+router.delete("/referrals/:id", async (req, res) => {
+  try {
+    await db.delete(referralsTable).where(eq(referralsTable.id, req.params.id));
+    void writeAudit(req, "referral_delete", "referral", req.params.id, null, {});
+    res.json({ ok: true });
+  } catch (e: any) {
+    res.status(400).json({ error: safeErrorMessage(e, "Yo'naltirishni o'chirishda xatolik") });
   }
 });
 

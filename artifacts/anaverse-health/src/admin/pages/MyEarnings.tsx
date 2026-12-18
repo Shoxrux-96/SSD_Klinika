@@ -7,8 +7,7 @@ import { useStationaryEarnings, attributeStationaryEarnings, type StationaryEarn
 import { usePaymentRows } from '../paymentsStore';
 import {
   treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings,
-  labReferralBonus, techReferralBonus, DEFAULT_LAB_BONUS,
-} from '../earnings';
+  labReferralBonus, techReferralBonus, defaultLabBonus, makeLabContext } from '../earnings';
 import { useNurseJobs } from '../nurseStore';
 import { usePayroll } from './AdminPayroll';
 import { useAttendance, salaryInRange, INCOME_TAX } from '../attendanceStore';
@@ -48,6 +47,8 @@ type UnifiedRow = {
   patient: string;
   detail: string;
   meta?: string;
+  paid?: number;   // kassa to'lovi
+  pct?: number;    // ulush foizi
   amount: number;
 };
 
@@ -74,7 +75,9 @@ function StaffEarnings() {
   // Faqat tegishli rollar uchun yuklaymiz — aks holda RBAC 403 (console shovqini).
   const nurseJobs = useNurseJobs(isNurse);
   const payroll = usePayroll();
-  useAttendance(notTexnik); // davomat yozuvlarini yuklash (salaryInRange shundan o'qiydi)
+  // davomat (server o'zinikini qaytaradi; texnik ham o'z davomatini o'qiy oladi) — salaryInRange shundan o'qiydi.
+  // Qaytgan ro'yxat useMemo bog'liqligida bo'lishi shart: davomat to'lovdan KEYIN kelsa oylik qayta hisoblansin.
+  const attendance = useAttendance();
 
   const t = todayParts();
   const [period, setPeriod] = useState<Period>('monthly');
@@ -91,6 +94,7 @@ function StaffEarnings() {
 
   const serviceByName = useMemo(() => new Map(services.map((s) => [s.name, s])), [services]);
   const shareFor = useMemo(() => makeShareLookup(employees, services, assignments), [employees, services, assignments]);
+  const labCtx = useMemo(() => makeLabContext(employees, services, assignments, treatments as any), [employees, services, assignments, treatments]);
 
   const data = useMemo(() => {
     if (!me) return null;
@@ -107,7 +111,7 @@ function StaffEarnings() {
     // 2) Davolash ulushi — KASSA TO'LOVI asosida (admin/earnings.ts, yagona formula).
     // Statsionar to'lovlari chiqariladi — 3-bandda alohida hisoblanadi.
     const statIds = new Set(statEarnRows.map((r) => r.id));
-    const treat = treatShareFromPayments(payments, from, to, me.id, me.fullName, shareFor, statIds);
+    const treat = treatShareFromPayments(payments, from, to, me.id, me.fullName, shareFor, statIds, labCtx.ownColumnIds);
     const shareAmount = treat.total;
     const shareRows = treat.rows.map((r) => ({
       date: r.date, service: r.serviceName, price: r.paid, pct: r.pct, share: r.share, patient: r.patientName,
@@ -127,20 +131,20 @@ function StaffEarnings() {
     // Laborant texnik ulush olmaydi (u faqat laboratoriya xizmatlarini bajaradi).
     const tech = isLaborant
       ? { total: 0, count: 0, rows: [] as Array<{ date: string; serviceName: string; share: number; paymentId: string; patientName: string; paid: number; pct: number }> }
-      : techShareFromPayments(payments, services, assignments, from, to, me.id);
+      : techShareFromPayments(payments, services, assignments, from, to, me.id, treatments, labCtx.texnikIds);
     const techAmount = tech.total;
     const techRows = tech.rows.map((r) => ({ date: r.date, service: r.serviceName, amount: r.share }));
 
     // 4b) Hamshira ishlari (nurse_jobs) — oylik ustiga bonus.
-    const nurse = nurseEarnings(nurseJobs, from, to, me.id);
+    const nurse = nurseEarnings(nurseJobs, from, to, me.id, { payments: payments, nurseIds: labCtx.nurseIds, shareFor: shareFor });
     const nurseAmount = nurse.total;
     const nurseRows = nurse.rows.map((r) => ({
       date: r.date, service: r.serviceName, patient: r.patientName, amount: r.amount,
     }));
 
     // 5) Laboratoriyaga yo'naltirishlar — soni x admin belgilagan bonus.
-    const labBonusPer = payroll[me.id]?.labBonus ?? DEFAULT_LAB_BONUS;
-    const labRef = labReferralBonus(labTests, from, to, me.id, me.fullName, labBonusPer);
+    const labBonusPer = payroll[me.id]?.labBonus ?? defaultLabBonus(me.role);
+    const labRef = labReferralBonus(labTests, from, to, me.id, me.fullName, labBonusPer, { treatments: treatments as any[], payments: payments });
     const labBonus = labRef.total;
     const techBonusPer = payroll[me.id]?.techBonus ?? 0;
     const techRefResult = isLaborant
@@ -152,7 +156,7 @@ function StaffEarnings() {
     }));
 
     // 6) Laborant daromadi — o'zi bajargan lab tahlillari (narx x ulush %).
-    const lab = labWorkEarnings(payments, labTests, serviceByName, shareFor, from, to, me.id, me.fullName);
+    const lab = labWorkEarnings(payments, labTests, serviceByName, shareFor, from, to, me.id, me.fullName, labCtx);
     const labWork = lab.total;
     const labWorkRows: LabWorkRow[] = lab.rows.map((r) => ({
       date: r.date, patient: r.patientName, test: r.testType, status: r.status,
@@ -169,7 +173,7 @@ function StaffEarnings() {
         key: `tr:${r.date}:${r.service}:${r.patient}:${r.share}`,
         date: r.date, kind: 'Xizmat ulushi', tone: 'green',
         patient: r.patient ?? '—', detail: r.service,
-        meta: `${som(r.price)} \u00d7 ${r.pct}%`, amount: r.share,
+        meta: `${som(r.price)} \u00d7 ${r.pct}%`, paid: r.price, pct: r.pct, amount: r.share,
       });
     }
     for (const { srec, isAttend, isRef } of statRows) {
@@ -183,7 +187,7 @@ function StaffEarnings() {
           date: srec.effectiveDate || srec.admitDate, kind: 'Statsionar (olib boruvchi)', tone: 'red',
           patient: srec.patientName || '—',
           detail: `${srec.department || '—'} \u00b7 ${srec.days} kun`,
-          meta: `Jami ${som(totalAmt)} \u00d7 ${srec.doctorSharePercent}%`,
+          meta: `Jami ${som(totalAmt)} \u00d7 ${srec.doctorSharePercent}%`, paid: totalAmt, pct: srec.doctorSharePercent,
           amount: mine,
         });
       }
@@ -211,7 +215,7 @@ function StaffEarnings() {
         key: `lw:${r.id}`,
         date: r.date, kind: 'Lab ishi (bajarilgan)', tone: 'cyan',
         patient: r.patientName || '—', detail: r.testType,
-        meta: `${som(r.price)} \u00d7 ${r.pct}%`,
+        meta: `${som(r.price)} \u00d7 ${r.pct}%`, paid: r.price, pct: r.pct,
         amount: r.share,
       });
     }
@@ -228,7 +232,7 @@ function StaffEarnings() {
         key: `tx:${r.paymentId}`,
         date: r.date, kind: 'Texnik ish (ulush)', tone: 'teal',
         patient: r.patientName || '—', detail: r.serviceName,
-        meta: `${som(r.paid)} \u00d7 ${r.pct}%`,
+        meta: `${som(r.paid)} \u00d7 ${r.pct}%`, paid: r.paid, pct: r.pct,
         amount: r.share,
       });
     }
@@ -256,7 +260,7 @@ function StaffEarnings() {
       unified, unifiedTotal,
       total,
     };
-  }, [me, payroll, months, from, to, serviceByName, shareFor, statEarnRows, payments, nurseJobs, labTests]);
+  }, [me, payroll, attendance, months, from, to, serviceByName, shareFor, labCtx, statEarnRows, payments, nurseJobs, labTests]);
 
   if (!me) {
     return (
@@ -303,14 +307,7 @@ function StaffEarnings() {
           <div><small>Oylik maosh (netto)</small><strong>{som(d.salaryNet)}</strong>
             <span>{d.isMedical ? `brutto ${som(d.salaryGross)} − soliq` : `${d.workedDays} ish kuni`}</span></div>
         </div>
-        {isNurse && (
-          <div className="me-card">
-            <div className="me-ic" style={{ background: '#fdf2f8', color: '#db2777' }}><Syringe size={18} /></div>
-            <div><small>Hamshira ishlari (bonus)</small><strong>{som(d.nurseAmount)}</strong>
-              <span><b>{d.nurseRows.length}</b> ta xizmat</span></div>
-          </div>
-        )}
-        {!isLaborant && !isNurse && (<>
+        {!isLaborant && !isNurse && notTexnik && (<>
         <div className="me-card">
           <div className="me-ic" style={{ background: '#ecfdf5', color: '#16a34a' }}><Stethoscope size={18} /></div>
           <div><small>Xizmat ko'rsatishlar</small><strong>{som(d.shareAmount)}</strong>
@@ -366,35 +363,45 @@ function UnifiedSharesTable({ rows, total }: { rows: UnifiedRow[]; total: number
       <div className="admin-card-head me-sec-head">
         <div>
           <h2><Share2 size={16} className="me-h-ic" /> Ulushlar va bonuslar</h2>
-          <small>{rows.length} ta yozuv \u00b7 jami <strong>{som(total)}</strong></small>
+          <small>{rows.length} ta yozuv · jami <strong>{som(total)}</strong></small>
         </div>
       </div>
       <div className="admin-table-wrap">
-        <table className="admin-table">
+        <table className="admin-table" style={{ background: '#fff', color: '#0f172a', borderCollapse: 'separate', borderSpacing: 0, width: '100%' }}>
           <thead>
             <tr>
-              <th>Sana</th>
-              <th>Turi</th>
-              <th>Bemor</th>
-              <th>Tavsif</th>
-              <th>Hisob</th>
-              <th className="admin-cell-right">Summa</th>
+              {['Sana', 'Ulush turi', 'Bemor', 'Xizmat / tavsif', "Kassa to'lovi", 'Ulush %', 'Ulush summasi'].map((h, k) => (
+                <th key={h} style={{ background: '#f1f5f9', color: '#0f172a', fontWeight: 700, fontSize: 12, padding: '10px 8px', borderBottom: '2px solid #cbd5e1', whiteSpace: 'nowrap', textAlign: k >= 4 ? 'right' : 'left' }}>{h}</th>
+              ))}
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 ? (
-              <tr><td colSpan={6} className="admin-cell-muted" style={{ textAlign: 'center', padding: 20 }}>Tanlangan davr uchun ulush yo'q</td></tr>
-            ) : pg.pageRows.map((r) => (
-              <tr key={r.key}>
-                <td className="admin-cell-muted">{r.date}</td>
-                <td><span className={`me-kind me-kind-${r.tone}`}>{r.kind}</span></td>
-                <td><strong>{r.patient}</strong></td>
-                <td>{r.detail}</td>
-                <td className="admin-cell-muted">{r.meta || ''}</td>
-                <td className="admin-cell-right"><strong>{r.amount > 0 ? som(r.amount) : '—'}</strong></td>
-              </tr>
-            ))}
+              <tr><td colSpan={7} className="admin-cell-muted" style={{ textAlign: 'center', padding: 20 }}>Tanlangan davr uchun ulush yo'q</td></tr>
+            ) : pg.pageRows.map((r) => {
+              const c: React.CSSProperties = { background: '#fff', color: '#0f172a', padding: '10px 8px', borderBottom: '1px solid #e2e8f0', fontSize: 13, verticalAlign: 'top' };
+              const b: React.CSSProperties = { ...c, color: '#1d4ed8', fontWeight: 700, textAlign: 'right', whiteSpace: 'nowrap' };
+              return (
+                <tr key={r.key}>
+                  <td style={{ ...c, whiteSpace: 'nowrap' }}>{r.date}</td>
+                  <td style={c}><span className={`me-kind me-kind-${r.tone}`}>{r.kind}</span></td>
+                  <td style={{ ...c, fontWeight: 600 }}>{r.patient}</td>
+                  <td style={{ ...c, minWidth: 160 }}>{r.detail}{r.meta && r.paid === undefined ? <div style={{ color: '#64748b', fontSize: 12 }}>{r.meta}</div> : null}</td>
+                  <td style={b}>{r.paid !== undefined ? som(r.paid) : '—'}</td>
+                  <td style={b}>{r.pct !== undefined ? `${r.pct}%` : '—'}</td>
+                  <td style={{ ...b, fontSize: 14 }}>{r.amount > 0 ? som(r.amount) : '0 so\u02bbm'}</td>
+                </tr>
+              );
+            })}
           </tbody>
+          {rows.length > 0 && (
+            <tfoot>
+              <tr>
+                <td colSpan={6} style={{ background: '#f1f5f9', fontWeight: 700, padding: 12, borderTop: '2px solid #cbd5e1' }}>Jami</td>
+                <td style={{ background: '#f1f5f9', color: '#1d4ed8', fontWeight: 800, fontSize: 14, padding: 12, borderTop: '2px solid #cbd5e1', textAlign: 'right', whiteSpace: 'nowrap' }}>{som(total)}</td>
+              </tr>
+            </tfoot>
+          )}
         </table>
         <TablePagination {...pg} />
       </div>

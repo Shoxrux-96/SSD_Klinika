@@ -5,6 +5,12 @@ const DOCTOR_POSITIONS = [
   'Bosh shifokor',
   "Bo'lim mudiri",
   'Shifokor-maslahatchi',
+  'Statsionar shifokor',
+  'Navbatchi shifokor',
+  'Reanimatolog-anesteziolog',
+  'UZI shifokori',
+  'Rentgenolog',
+  'Fizioterapevt',
   'Umumiy amaliyot shifokori',
   'Oilaviy shifokor',
 
@@ -58,7 +64,7 @@ const DOCTOR_POSITIONS = [
   'Urolog',
   'Androlog',
 
-  // LOR, ko‘z va teri
+  // LOR, ko'z va teri
   'LOR shifokor (otorinolaringolog)',
   'Oftalmolog',
   'Dermatolog',
@@ -102,6 +108,9 @@ const DOCTOR_POSITIONS = [
 
   // Stomatologiya
   'Stomatolog-terapevt',
+  'Stomatolog',
+  'Stomatolog-terapevt',
+  'Bolalar stomatologi',
   'Stomatolog-jarroh',
   'Ortodont',
   'Ortoped stomatolog',
@@ -146,18 +155,16 @@ const STAFF_POSITIONS = [
   'Oshpaz',
   'Texnik xodim',
   'IT xodim',
-  'Hamshira',
   'Kassir',
   'Boshqa',
 ];
 
-// Shifokorlar va boshqa hodimlar — bitta sahifada (turi bo'yicha filtr bilan).
 export function AdminStaff() {
   return (
     <EmployeeList
       category="all"
       title="Hodimlar"
-      subtitle="Klinikaning barcha xodimlari — shifokorlar va boshqa hodimlar bitta ro‘yxatda."
+      subtitle="Klinikaning barcha xodimlari — shifokorlar va boshqa hodimlar bitta ro'yxatda."
       positionsMedical={DOCTOR_POSITIONS}
       positionsService={STAFF_POSITIONS}
     />

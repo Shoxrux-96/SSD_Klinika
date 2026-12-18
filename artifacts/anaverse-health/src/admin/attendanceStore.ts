@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { registerRefetcher } from './realtime';
+import { kvGet, kvSet } from '../lib/dbKv';
 
 export type AttendanceStatus = 'keldi' | 'kech' | 'kelmagan';
 export type AttendanceRecord = {
@@ -8,7 +9,24 @@ export type AttendanceRecord = {
   status: AttendanceStatus;
 };
 
-export const INCOME_TAX = 0.12; // 12% daromad solig'i
+// Daromad solig'i — admin yoqadi/o'chiradi yoki stavkani o'zgartiradi (0% = olinmaydi).
+// Server /api/settings "ssd-income-tax" kalitida saqlanadi; INCOME_TAX — joriy kasr (live binding).
+export type TaxConfig = { enabled: boolean; rate: number }; // rate — foiz (0..50)
+export const DEFAULT_TAX: TaxConfig = { enabled: true, rate: 12 };
+export let INCOME_TAX = 0.12;
+let taxCfg: TaxConfig = DEFAULT_TAX;
+function applyTax(c: TaxConfig) {
+  const rate = Math.min(50, Math.max(0, Number(c.rate) || 0));
+  taxCfg = { enabled: !!c.enabled, rate };
+  INCOME_TAX = taxCfg.enabled ? rate / 100 : 0;
+}
+export function getTaxConfig(): TaxConfig { return taxCfg; }
+export function setTaxConfig(c: TaxConfig) {
+  applyTax(c);
+  records = [...records]; // barcha hisoblar qayta chizilsin
+  emit();
+  void kvSet('ssd-income-tax', taxCfg);
+}
 
 async function api<T = any>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api${path}`, {
@@ -31,6 +49,8 @@ async function hydrate() {
   if (hydrated || typeof window === 'undefined') return;
   hydrated = true;
   try {
+    const tc = await kvGet<TaxConfig>('ssd-income-tax');
+    if (tc && typeof tc.rate === 'number') applyTax(tc);
     const rows = await api<any[]>('/attendance');
     records = (Array.isArray(rows) ? rows : []).map((r) => ({
       employeeId: r.employeeId,

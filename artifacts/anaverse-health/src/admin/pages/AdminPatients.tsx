@@ -14,6 +14,7 @@ import {
 import {
   addPatient,
   archivePatient,
+  deletePatient,
   unarchivePatient,
   updatePatient,
   usePatients,
@@ -25,6 +26,7 @@ import { useAuth } from '../../auth/AuthContext';
 
 // "Yangi bemor qo'shish" — faqat admin, registrator va kassir. Boshqa rollar faqat ko'radi/tahrirlaydi.
 const ROLES_CAN_ADD_PATIENT = new Set(['admin', 'registrator', 'kassir']);
+const ROLES_CAN_DELETE_PATIENT = new Set(['admin', 'registrator']);
 import { usePagination, TablePagination } from '../components/TablePagination';
 
 type DateFilter = 'all' | 'today' | 'week' | 'month' | 'year';
@@ -77,6 +79,8 @@ export function AdminPatients() {
   const canAddPatient = ROLES_CAN_ADD_PATIENT.has(user?.role ?? 'admin');
   // Hamshira faqat profilni ko'radi — tahrirlash/arxivlash yo'q.
   const canEditPatient = user?.role !== 'hamshira';
+  const canDeletePatient = ROLES_CAN_DELETE_PATIENT.has(user?.role ?? '');
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [tab, setTab] = useState<'active' | 'archived'>('active');
   const [dateFilter, setDateFilter] = useState<DateFilter>('all');
   const [query, setQuery] = useState('');
@@ -312,6 +316,17 @@ export function AdminPatients() {
                           <Archive size={14} />
                         </button>
                       ))}
+                      {canDeletePatient && (
+                        <button
+                          className="admin-icon-btn sm"
+                          aria-label="O'chirish"
+                          title="Butunlay o'chirish"
+                          style={{ color: '#dc2626' }}
+                          onClick={() => setConfirmDelete(p.id)}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -340,6 +355,34 @@ export function AdminPatients() {
       )}
       {cardFor && (
         <MedicalCardModal patient={cardFor} onClose={() => setCardFor(null)} />
+      )}
+      {confirmDelete && (
+        <div className="appt-modal-backdrop" onClick={() => setConfirmDelete(null)}>
+          <div className="appt-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 420 }}>
+            <div className="appt-modal-head">
+              <h3 style={{ color: '#dc2626' }}><Trash2 size={18} /> Bemorni o'chirish</h3>
+              <button type="button" className="admin-icon-btn sm" onClick={() => setConfirmDelete(null)} aria-label="Yopish"><X size={16} /></button>
+            </div>
+            <div className="appt-modal-body" style={{ padding: '16px 20px', fontSize: 14 }}>
+              <p><strong>{patients.find((p) => p.id === confirmDelete)?.fullName}</strong> — butunlay o'chiriladi.</p>
+              <p style={{ color: '#dc2626', marginTop: 8 }}>Bu amalni qaytarib bo'lmaydi! Bemor barcha ma'lumotlari bilan birga o'chiriladi.</p>
+            </div>
+            <div className="appt-modal-foot">
+              <button type="button" className="admin-btn admin-btn-ghost" onClick={() => setConfirmDelete(null)}>Bekor qilish</button>
+              <button
+                type="button"
+                className="admin-btn"
+                style={{ background: '#dc2626', color: '#fff' }}
+                onClick={async () => {
+                  await deletePatient(confirmDelete, true);
+                  setConfirmDelete(null);
+                }}
+              >
+                <Trash2 size={15} /> Ha, o'chirish
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

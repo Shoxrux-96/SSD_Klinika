@@ -545,12 +545,14 @@ async function updateTestStatus(id: string, status: LabStatus) {
 async function saveTestDoc(id: string, patch: Partial<LabTest>) {
   const existing = testsState.find((x) => x.id === id);
   if (!existing) return;
-  const merged = { ...existing, ...patch, status: 'tayyor' as LabStatus, readyAt: Date.now() };
+  // Natijasiz saqlash (masalan faqat hujjatni almashtirish) yozuvni "tayyor" qilmaydi.
+  const hasResult = Object.values(patch.results ?? {}).some((v) => v.trim());
+  const merged = { ...existing, ...patch, status: (hasResult ? 'tayyor' : 'jarayonda') as LabStatus, readyAt: hasResult ? Date.now() : undefined };
   const row = await labApi<any>(`/lab-results/${id}`, { method: 'PATCH', body: JSON.stringify(labToRowBody(merged)) });
   testsState = testsState.map((t) => (t.id === id ? labFromRow(row) : t));
   emitTests();
   await logLab('lab:result_saved', id, null, {
-    status: 'tayyor', patientName: merged.patientName, testType: merged.testType,
+    status: merged.status, patientName: merged.patientName, testType: merged.testType,
   });
 }
 async function removeTest(id: string) {
@@ -565,6 +567,16 @@ function fmtDate(ms: number) {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
+/** Bemor kartasidan lab hujjati uchun ma'lumotlar (hujjatda ikki ustunli blok). */
+function patientDocInfo(p?: { birthDate?: string; phone?: string; address?: string; region?: string; district?: string; mahalla?: string } | null) {
+  return {
+    birth: p?.birthDate ?? '',
+    phone: p?.phone ?? '',
+    residence: [p?.region, p?.district, p?.mahalla].filter(Boolean).join(', '),
+    address: p?.address ?? '',
+  };
+}
+
 function todayStr() {
   const d = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -1043,16 +1055,39 @@ function DocInlineEditor({
   const [doctorId, setDoctorId] = useState('');
   const [priority, setPriority] = useState<'oddiy' | 'shoshilinch'>('oddiy');
 
-  // Laboratoriya xizmati (narx shu xizmatdan). Shablon nomi bilan mos xizmat avtomatik tanlanadi.
+  // Laboratoriya xizmati (narx shu xizmatdan). Barcha kategoriyalardan ko'rsatiladi,
+  // laboratoriyaga tegishlilar yuqorida alohida guruhlangan.
   const catalogServices = useServices();
   const catalogCats = useServiceCategories();
-  const labServices = useMemo(() => {
-    const ids = new Set(catalogCats.filter((c) => /lab/i.test(c.name ?? '')).map((c) => c.id));
-    return catalogServices.filter((s) => !s.archived && ids.has(s.categoryId ?? ''));
-  }, [catalogServices, catalogCats]);
+  const labCatIds = useMemo(
+    () => new Set(catalogCats.filter((c) => /lab/i.test(c.name ?? '')).map((c) => c.id)),
+    [catalogCats],
+  );
+  const allActiveServices = useMemo(
+    () => catalogServices.filter((s) => !s.archived),
+    [catalogServices],
+  );
+  // Kategoriya bo'yicha guruhlab saralash: lab kategoriyalari birinchi, keyin boshqalar
+  const servicesByCategory = useMemo(() => {
+    const groups = new Map<string, typeof allActiveServices>();
+    for (const s of allActiveServices) {
+      const key = s.categoryId ?? '';
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key)!.push(s);
+    }
+    // Lab kategoriyalarni birinchi, boshqalarni keyin
+    const labEntries: [string, typeof allActiveServices][] = [];
+    const otherEntries: [string, typeof allActiveServices][] = [];
+    for (const [catId, svcs] of groups) {
+      (labCatIds.has(catId) ? labEntries : otherEntries).push([catId, svcs]);
+    }
+    return [...labEntries, ...otherEntries];
+  }, [allActiveServices, labCatIds]);
+  const catName = (id: string) => catalogCats.find((c) => c.id === id)?.name ?? 'Umumiy';
   const [serviceId, setServiceId] = useState<string>(() =>
-    labServices.find((s) => s.name.trim().toLowerCase() === tpl.title.trim().toLowerCase())?.id ?? '');
-  const pickedService = labServices.find((s) => s.id === serviceId);
+    allActiveServices.find((s) => labCatIds.has(s.categoryId ?? '') && s.name.trim().toLowerCase() === tpl.title.trim().toLowerCase())?.id ?? '');
+  const pickedService = allActiveServices.find((s) => s.id === serviceId);
+  const [svcQuery, setSvcQuery] = useState('');
 
   const [docNumber, setDocNumber] = useState('');
   const [docDate, setDocDate] = useState(todayStr());
@@ -1079,11 +1114,14 @@ function DocInlineEditor({
     if (!p) return;
     setPatientId(id);
     setPatientName(p.fullName);
+    const info = patientDocInfo(p);
+    setPatientBirth(info.birth);
+    setPatientAddress(info.address);
   };
 
   const chosenName = patientName.trim() || selectedPatient?.fullName || '';
   // Xizmat katalogda bo'lsa — tanlash majburiy (aks holda tahlil to'lovsiz o'tib ketadi).
-  const serviceOk = labServices.length === 0 || !!serviceId;
+  const serviceOk = allActiveServices.length === 0 || !!serviceId;
   const canSave = chosenName.length > 0 && serviceOk;
 
   const buildPayload = (): NewTestPayload => {
@@ -1224,17 +1262,68 @@ function DocInlineEditor({
             <section className="lab-section">
               <div className="lab-section-head">
                 <div className="lab-section-dot" style={{ background: '#0ea5a3' }}><FlaskConical size={14} /></div>
-                <div><strong>Xizmat va to'lov</strong><small>Narx xizmat katalogidan olinadi</small></div>
+                <div><strong>Xizmat va to'lov</strong><small>Bemor yo'naltirilgan xizmatni tanlang</small></div>
               </div>
-              <label className="tw-label" style={{ display: 'block' }}>
-                <span>Laboratoriya xizmati</span>
-                <select value={serviceId} onChange={(e) => setServiceId(e.target.value)}>
-                  <option value="">— tanlang —</option>
-                  {labServices.map((s) => <option key={s.id} value={s.id}>{s.name} — {new Intl.NumberFormat('uz-UZ').format(s.price)} so'm</option>)}
-                </select>
-              </label>
-              {labServices.length === 0 && <small style={{ color: '#b45309' }}>Laboratoriya xizmatlari katalogda yo'q — avval Xizmatlar bo'limida qo'shing.</small>}
-              {pickedService && <small style={{ color: '#475569' }}>Summa: <strong>{new Intl.NumberFormat('uz-UZ').format(pickedService.price)} so'm</strong> — bemor davolashida bo'lsa, qayta hisoblanmaydi.</small>}
+              {pickedService ? (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 10, padding: '8px 12px', marginBottom: 6 }}>
+                  <div style={{ flex: 1 }}>
+                    <strong style={{ fontSize: 13, color: '#166534' }}>{pickedService.name}</strong>
+                    <div style={{ fontSize: 12, color: '#15803d' }}>{catName(pickedService.categoryId ?? '')} · {new Intl.NumberFormat('uz-UZ').format(pickedService.price)} so'm</div>
+                  </div>
+                  <button className="admin-btn admin-btn-ghost" style={{ padding: '4px 10px', fontSize: 12 }}
+                    onClick={() => { setServiceId(''); setSvcQuery(''); }}>O'zgartirish</button>
+                </div>
+              ) : (
+                <>
+                  <div className="lab-search" style={{ marginBottom: 6 }}>
+                    <Search size={15} />
+                    <input placeholder="Xizmat nomini qidirish..." value={svcQuery}
+                      onChange={(e) => setSvcQuery(e.target.value)} />
+                  </div>
+                  <div style={{ maxHeight: 220, overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: 10, background: '#fff' }}>
+                    {servicesByCategory.map(([catId, svcs]) => {
+                      const q = svcQuery.trim().toLowerCase();
+                      const filtered = q ? svcs.filter((s) => s.name.toLowerCase().includes(q)) : svcs;
+                      if (filtered.length === 0) return null;
+                      const isLab = labCatIds.has(catId);
+                      return (
+                        <div key={catId}>
+                          <div style={{
+                            padding: '6px 10px', fontSize: 11, fontWeight: 700, textTransform: 'uppercase',
+                            letterSpacing: '.03em', color: isLab ? '#059669' : '#64748b',
+                            background: isLab ? '#ecfdf5' : '#f8fafc',
+                            borderBottom: '1px solid #f1f5f9',
+                            position: 'sticky', top: 0, zIndex: 1,
+                          }}>
+                            {isLab ? '🧪 ' : ''}{catName(catId)}
+                          </div>
+                          {filtered.map((s) => (
+                            <button key={s.id} type="button" onClick={() => { setServiceId(s.id); setSvcQuery(''); }}
+                              style={{
+                                display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%',
+                                padding: '7px 12px', border: 'none', borderBottom: '1px solid #f1f5f9',
+                                background: 'transparent', cursor: 'pointer', textAlign: 'left', fontSize: 13,
+                              }}
+                              onMouseEnter={(e) => (e.currentTarget.style.background = '#f0f9ff')}
+                              onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                            >
+                              <span style={{ color: '#1e293b' }}>{s.name}</span>
+                              <span style={{ color: '#059669', fontWeight: 600, fontSize: 12, whiteSpace: 'nowrap' }}>
+                                {new Intl.NumberFormat('uz-UZ').format(s.price)} so'm
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      );
+                    })}
+                    {allActiveServices.length === 0 && (
+                      <div style={{ padding: 12, fontSize: 12.5, color: '#b45309', textAlign: 'center' }}>
+                        Xizmatlar katalogda yo'q — avval Xizmatlar bo'limida qo'shing.
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
             </section>
           </div>
 
@@ -1248,7 +1337,8 @@ function DocInlineEditor({
             patientName={patientName} setPatientName={setPatientName}
             patientBirth={patientBirth} setPatientBirth={setPatientBirth}
             patientAddress={patientAddress} setPatientAddress={setPatientAddress}
-            sampleDate={sampleDate} setSampleDate={setSampleDate}
+            patientPhone={patientDocInfo(selectedPatient).phone}
+            patientResidence={patientDocInfo(selectedPatient).residence}
             labDoctor={labDoctor} setLabDoctor={setLabDoctor}
             laborant={laborant} setLaborant={setLaborant}
             values={values} setVal={setVal}
@@ -1306,8 +1396,12 @@ function PdfPreviewModal({ tpl, onClose }: { tpl: LabTemplate; onClose: () => vo
 }
 
 /* ---------- Document editor ---------- */
-function findTpl(id: string) {
-  return LAB_TEMPLATES.find((t) => t.id === id) ?? LAB_TEMPLATES[0];
+function findTpl(id: string, testName = '') {
+  const norm = (x: string) => x.toLowerCase().replace(/\(.*?\)/g, '').replace(/tahlili|testi|tahlil/g, '').trim();
+  const n = norm(testName);
+  return LAB_TEMPLATES.find((t) => t.id === id)
+    ?? (n ? LAB_TEMPLATES.find((t) => norm(t.title).includes(n) || n.includes(norm(t.title))) : undefined)
+    ?? LAB_TEMPLATES[0];
 }
 
 function DocEditorModal({
@@ -1319,12 +1413,16 @@ function DocEditorModal({
   labDoctors: ReturnType<typeof useEmployees>;
   laborants: ReturnType<typeof useEmployees>;
 }) {
-  const tpl = findTpl(test.templateId);
+  const [tplId, setTplId] = useState(() => findTpl(test.templateId, test.testType).id);
+  const tpl = findTpl(tplId);
+  const allPatients = usePatients();
+  const selectedPatient = allPatients.find((x) => x.id === test.patientId);
+  const pInfo = patientDocInfo(selectedPatient);
   const [docNumber, setDocNumber] = useState(test.docNumber ?? '');
   const [docDate, setDocDate] = useState(test.docDate ?? todayStr());
   const [patientName, setPatientName] = useState(test.patientName);
-  const [patientBirth, setPatientBirth] = useState(test.patientBirth ?? '');
-  const [patientAddress, setPatientAddress] = useState(test.patientAddress ?? '');
+  const [patientBirth, setPatientBirth] = useState(test.patientBirth || pInfo.birth);
+  const [patientAddress, setPatientAddress] = useState(test.patientAddress || pInfo.address);
   const [sampleDate, setSampleDate] = useState(test.sampleDate ?? todayStr());
   const [labDoctor, setLabDoctor] = useState(test.labDoctor ?? '');
   const [laborant, setLaborant] = useState(test.laborant ?? '');
@@ -1335,7 +1433,8 @@ function DocEditorModal({
   const submit = () => {
     onSave({
       docNumber, docDate, patientName, patientBirth, patientAddress,
-      sampleDate, labDoctor, laborant, results: values,
+      sampleDate, labDoctor, laborant, templateId: tpl.id,
+      results: Object.fromEntries(tpl.rows.filter((r) => !r.section && values[r.key] !== undefined).map((r) => [r.key, values[r.key]])),
     });
   };
 
@@ -1351,6 +1450,14 @@ function DocEditorModal({
         <div className="admin-modal-head no-print">
           <h2>Hujjat tahrirlash — {tpl.title}</h2>
           <div style={{ display: 'flex', gap: 8 }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 600 }}>
+              Hujjat:
+              <select value={tplId} onChange={(e) => setTplId(e.target.value)} style={{ padding: '6px 8px', borderRadius: 8 }}
+                disabled={Object.values(values).some((v) => v.trim())}
+                title={Object.values(values).some((v) => v.trim()) ? "Natija kiritilgan — hujjatni almashtirish uchun avval natijalarni o'chiring" : 'Hujjat shabloni'}>
+                {LAB_TEMPLATES.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
+              </select>
+            </label>
             <button className="admin-btn admin-btn-ghost" onClick={print}>
               <Printer size={14} style={{ marginRight: 6 }} />Chop etish / PDF
             </button>
@@ -1358,6 +1465,16 @@ function DocEditorModal({
           </div>
         </div>
 
+        {(() => {
+          const locked = Object.values(values).some((v) => v.trim());
+          return (
+            <div className="no-print" role="alert" style={{ margin: '10px 16px 0', padding: '10px 14px', borderRadius: 10, fontSize: 13, fontWeight: 600, border: '1px solid', borderColor: locked ? '#fca5a5' : '#fcd34d', background: locked ? '#fef2f2' : '#fffbeb', color: locked ? '#991b1b' : '#92400e' }}>
+              {locked
+                ? "⚠️ Natija kiritilgan — hujjat qulflangan. Boshqa hujjat tanlash uchun avval kiritilgan natijalarni o'chiring."
+                : "⚠️ Natija kiritishdan OLDIN hujjat to'g'ri tanlanganini tekshiring. Natija yozilgach hujjatni almashtirib bo'lmaydi."}
+            </div>
+          );
+        })()}
         <div className="admin-modal-body lab-doc-body">
           <LabDocument
             tpl={tpl}
@@ -1369,7 +1486,8 @@ function DocEditorModal({
             patientName={patientName} setPatientName={setPatientName}
             patientBirth={patientBirth} setPatientBirth={setPatientBirth}
             patientAddress={patientAddress} setPatientAddress={setPatientAddress}
-            sampleDate={sampleDate} setSampleDate={setSampleDate}
+            patientPhone={patientDocInfo(selectedPatient).phone}
+            patientResidence={patientDocInfo(selectedPatient).residence}
             labDoctor={labDoctor} setLabDoctor={setLabDoctor}
             laborant={laborant} setLaborant={setLaborant}
             values={values} setVal={setVal}
@@ -1392,7 +1510,8 @@ function DocEditorModal({
 function DocViewerModal({
   test, onClose, onEdit, readOnly,
 }: { test: LabTest; onClose: () => void; onEdit: () => void; readOnly?: boolean }) {
-  const tpl = findTpl(test.templateId);
+  const tpl = findTpl(test.templateId, test.testType);
+  const vInfo = patientDocInfo(usePatients().find((x) => x.id === test.patientId));
   const print = () => {
     const el = document.querySelector('.lab-doc-modal .lab-doc') as HTMLElement | null;
     if (el) printLabDocumentA4(el);
@@ -1420,9 +1539,10 @@ function DocViewerModal({
             docNumber={test.docNumber ?? ''}
             docDate={test.docDate ?? ''}
             patientName={test.patientName}
-            patientBirth={test.patientBirth ?? ''}
-            patientAddress={test.patientAddress ?? ''}
-            sampleDate={test.sampleDate ?? ''}
+            patientBirth={test.patientBirth || vInfo.birth}
+            patientAddress={test.patientAddress || vInfo.address}
+            patientPhone={vInfo.phone}
+            patientResidence={vInfo.residence}
             labDoctor={test.labDoctor ?? ''}
             laborant={test.laborant ?? ''}
             values={test.results ?? {}}
@@ -1447,7 +1567,9 @@ function LabDocument(props: {
   patientName: string; setPatientName?: (v: string) => void;
   patientBirth: string; setPatientBirth?: (v: string) => void;
   patientAddress: string; setPatientAddress?: (v: string) => void;
-  sampleDate: string; setSampleDate?: (v: string) => void;
+  sampleDate?: string; setSampleDate?: (v: string) => void;
+  patientPhone?: string;
+  patientResidence?: string;
   labDoctor: string; setLabDoctor?: (v: string) => void;
   laborant: string; setLaborant?: (v: string) => void;
   labDoctors?: ReturnType<typeof useEmployees>;
@@ -1457,8 +1579,10 @@ function LabDocument(props: {
 }) {
   const {
     tpl, editable, docNumber, docDate, patientName, patientBirth, patientAddress,
-    sampleDate, labDoctor, laborant, values,
+    labDoctor, laborant, values,
   } = props;
+  const patientPhone = props.patientPhone ?? '';
+  const patientResidence = props.patientResidence ?? '';
 
   const theme = tpl.theme ?? 'blue';
   const hasCode = tpl.rows.some((r) => !r.section && r.code);
@@ -1486,17 +1610,26 @@ function LabDocument(props: {
       <div className="lab-doc-meta">
         <div className="lab-doc-meta-row">
           <span>№</span>{inp(docNumber, props.setDocNumber, 120)}
-          <span style={{ marginLeft: 16 }}>Tahlil sanasi:</span>{inp(docDate, props.setDocDate, 160)}
+          <span style={{ marginLeft: 16 }}>Tahlil sanasi:</span>
+          {/* Tahlil sanasi avtomatik yoziladi — qo'lda o'zgartirilmaydi */}
+          <span className="lab-doc-static" style={{ width: 160 }}>{docDate || '—'}</span>
         </div>
-        <div className="lab-doc-meta-row">
-          <span>F.I.Sh.:</span>{inp(patientName, props.setPatientName, '100%')}
-        </div>
-        <div className="lab-doc-meta-row">
-          <span>Tugʻilgan yili:</span>{inp(patientBirth, props.setPatientBirth, 220)}
-          <span style={{ marginLeft: 16 }}>Namuna sanasi:</span>{inp(sampleDate, props.setSampleDate, 160)}
-        </div>
-        <div className="lab-doc-meta-row">
-          <span>Yashash joyi:</span>{inp(patientAddress, props.setPatientAddress, '100%')}
+        <div className="lab-doc-patient">
+          <div className="lab-doc-meta-row">
+            <span>F.I.Sh.:</span>{inp(patientName, props.setPatientName, '100%')}
+          </div>
+          <div className="lab-doc-meta-row">
+            <span>Tugʻilgan sana:</span>{inp(patientBirth, props.setPatientBirth, '100%')}
+          </div>
+          <div className="lab-doc-meta-row">
+            <span>Telefon raqami:</span><span className="lab-doc-static" style={{ width: '100%' }}>{patientPhone || '—'}</span>
+          </div>
+          <div className="lab-doc-meta-row">
+            <span>Yashash joyi:</span><span className="lab-doc-static" style={{ width: '100%' }}>{patientResidence || '—'}</span>
+          </div>
+          <div className="lab-doc-meta-row lab-doc-span2">
+            <span>Manzil:</span>{inp(patientAddress, props.setPatientAddress, '100%')}
+          </div>
         </div>
       </div>
 

@@ -11,7 +11,7 @@ import { usePaymentRows } from '../admin/paymentsStore';
 import { usePayroll } from '../admin/pages/AdminPayroll';
 import { useNurseJobs } from '../admin/nurseStore';
 import { useLabTests } from '../admin/clinicalData';
-import { treatShareFromPayments, labReferralBonus, labWorkEarnings, nurseEarnings, techShareFromPayments, techReferralBonus } from '../admin/earnings';
+import { treatShareFromPayments, labReferralBonus, labWorkEarnings, nurseEarnings, techShareFromPayments, techReferralBonus, defaultLabBonus, makeLabContext } from '../admin/earnings';
 import { useTechOrders } from '../admin/techOrdersStore';
 import { CalendarField } from '../components/ui/CalendarField';
 
@@ -123,6 +123,7 @@ export function ShifokorDashboard() {
 
   // Ulush lookup funksiyasi
   const shareFor = useMemo(() => makeShareLookup(employees, services, assignments), [employees, services, assignments]);
+  const labCtx = useMemo(() => makeLabContext(employees, services, assignments, treatments as any), [employees, services, assignments, treatments]);
 
   // Period state
   const t = todayParts();
@@ -146,8 +147,8 @@ export function ShifokorDashboard() {
   const payments = usePaymentRows();
   const treat = useMemo(() => {
     const statIds = new Set(statEarnRows.map((r) => r.id));
-    return treatShareFromPayments(payments, from, to, me.id, me.fullName, shareFor, statIds);
-  }, [payments, statEarnRows, from, to, me, shareFor]);
+    return treatShareFromPayments(payments, from, to, me.id, me.fullName, shareFor, statIds, labCtx.ownColumnIds);
+  }, [payments, statEarnRows, from, to, me, shareFor, labCtx]);
   const treatRevenue = treat.revenue;
   const treatShare = treat.total;
 
@@ -174,17 +175,17 @@ export function ShifokorDashboard() {
 
   // --- 3b) Qo'shimcha daromad yo'nalishlari (MyEarnings bilan bir xil) ---
   const labBonus = useMemo(() => {
-    const per = payroll[me.id]?.labBonus ?? 0;
-    return labReferralBonus(labTests, from, to, me.id, me.fullName, per).total;
-  }, [payroll, labTests, from, to, me]);
+    const per = payroll[me.id]?.labBonus ?? defaultLabBonus(me.role);
+    return labReferralBonus(labTests, from, to, me.id, me.fullName, per, { treatments: treatments as any[], payments: payments }).total;
+  }, [payroll, labTests, treatments, payments, from, to, me]);
   const labWork = useMemo(() => {
     const sbn = new Map(services.map((s) => [s.name, s]));
-    return labWorkEarnings(payments, labTests, sbn as any, shareFor, from, to, me.id, me.fullName).total;
-  }, [labTests, services, shareFor, from, to, me]);
-  const nurseShare = useMemo(() => nurseEarnings(nurseJobs, from, to, me.id).total,
-    [nurseJobs, from, to, me]);
-  const techShare = useMemo(() => techShareFromPayments(payments, services, assignments, from, to, me.id).total,
-    [payments, services, assignments, from, to, me]);
+    return labWorkEarnings(payments, labTests, sbn as any, shareFor, from, to, me.id, me.fullName, labCtx).total;
+  }, [payments, labTests, services, shareFor, labCtx, from, to, me]);
+  const nurseShare = useMemo(() => nurseEarnings(nurseJobs, from, to, me.id, { payments: payments, nurseIds: labCtx.nurseIds, shareFor: shareFor }).total,
+    [nurseJobs, from, to, me, payments, shareFor, labCtx]);
+  const techShare = useMemo(() => techShareFromPayments(payments, services, assignments, from, to, me.id, treatments, labCtx.texnikIds).total,
+    [payments, services, assignments, from, to, me, treatments]);
   const techRefBonus = useMemo(() => {
     const per = payroll[me.id]?.techBonus ?? 0;
     return techReferralBonus(treatments, from, to, me.id, me.fullName, per).total;
@@ -243,7 +244,7 @@ export function ShifokorDashboard() {
     });
 
     return result;
-  }, [me, services, myTreatments, shareFor, assignments]);
+  }, [me, services, myTreatments, shareFor, labCtx, assignments]);
 
   // Category mapping
   const categoryNames = useMemo(() => {

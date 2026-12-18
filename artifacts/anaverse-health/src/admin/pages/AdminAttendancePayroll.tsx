@@ -11,8 +11,7 @@ import { useAssignments, makeShareLookup } from '../store';
 import { useStationaryEarnings, attributeStationaryEarnings } from '../stationaryStore';
 import { usePaymentRows } from '../paymentsStore';
 import {
-  treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings, labReferralBonus, techReferralBonus,
-} from '../earnings';
+  treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings, labReferralBonus, techReferralBonus, defaultLabBonus, makeLabContext } from '../earnings';
 import { useLabTests, labTestDate, useTreatments } from '../clinicalData';
 import { useNurseJobs } from '../nurseStore';
 import { TYPE_OPTIONS, typeKeyFor } from './EmployeeList';
@@ -100,7 +99,7 @@ export function AdminAttendancePayroll({
   const canMark = user?.role === 'admin' || user?.role === 'registrator';
   const canPay = user?.role === 'admin' || user?.role === 'kassir';
 
-  const employees = useEmployees().filter((e) => !e.archived);
+  const employees = useEmployees().filter((e) => !e.archived && e.role !== 'admin');
   const services = useServices();
   const statEarnRows = useStationaryEarnings();
   const payments = usePaymentRows();
@@ -137,6 +136,7 @@ export function AdminAttendancePayroll({
   const serviceByName = useMemo(() => new Map(services.map((s) => [s.name, s])), [services]);
   const assignments = useAssignments();
   const shareFor = useMemo(() => makeShareLookup(employees, services, assignments), [employees, services, assignments]);
+  const labCtx = useMemo(() => makeLabContext(employees, services, assignments, treatments as any), [employees, services, assignments, treatments]);
 
   // Qabul uchun narx va shifokor ulushi
   const priceOf = (doctorName: string, svcName: string) => {
@@ -181,7 +181,7 @@ export function AdminAttendancePayroll({
       const wage = !isDoctor && status && status !== 'kelmagan' && base ? dailyRateFor(base, ym) : 0;
       return { e, cur, status, revenue, share, wage, daily: wage + share };
     });
-  }, [filtered, day, statusMap, payroll, appointments, serviceByName, shareFor]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [filtered, day, statusMap, payroll, appointments, serviceByName, shareFor, labCtx]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const dayTotals = useMemo(() => {
     const t = { keldi: 0, kech: 0, kelmagan: 0, notMarked: 0, revenue: 0, share: 0, wage: 0, daily: 0 };
@@ -215,18 +215,18 @@ export function AdminAttendancePayroll({
     // bog'lamasdi (base x oy soni) — shuning uchun summalar boshqa edi.
     // -----------------------------------------------------------------
     const statIds = new Set(statEarnRows.map((r) => r.id));
-    const treat = treatShareFromPayments(payments, from, to, e.id, e.fullName, shareFor, statIds);
+    const treat = treatShareFromPayments(payments, from, to, e.id, e.fullName, shareFor, statIds, labCtx.ownColumnIds);
     const stat = attributeStationaryEarnings(statEarnRows, from, to, e.id, e.fullName);
-    const labRef = labReferralBonus(labTests, from, to, e.id, e.fullName, payroll[e.id]?.labBonus ?? 0);
-    const lab = labWorkEarnings(payments, labTests, serviceByName, shareFor, from, to, e.id, e.fullName);
-    const nurse = nurseEarnings(nurseJobs, from, to, e.id);
-    const tech = techShareFromPayments(payments, services, assignments, from, to, e.id);
+    const labRef = labReferralBonus(labTests, from, to, e.id, e.fullName, payroll[e.id]?.labBonus ?? defaultLabBonus(e.role), { treatments: treatments as any[], payments: payments });
+    const lab = labWorkEarnings(payments, labTests, serviceByName, shareFor, from, to, e.id, e.fullName, labCtx);
+    const nurse = nurseEarnings(nurseJobs, from, to, e.id, { payments: payments, nurseIds: labCtx.nurseIds, shareFor: shareFor });
+    const tech = techShareFromPayments(payments, services, assignments, from, to, e.id, treatments, labCtx.texnikIds);
     const techRef = techReferralBonus(treatments, from, to, e.id, e.fullName, payroll[e.id]?.techBonus ?? 0);
     const share = treat.total + stat.total + labRef.total + lab.total + nurse.total + tech.total + techRef.total;
     // Maosh — davomatga bog'langan (barcha sahifalarda bir xil).
     const s = salaryInRange(e.id, base, from, to);
     return { e, cur, base: s.gross, keldi, kech, kelmagan, visits: treat.count, tax: s.tax, share, net: s.net + share };
-  }), [filtered, payroll, days, statusMap, from, to, serviceByName, shareFor, view, statEarnRows, payments, labTests, nurseJobs]); // eslint-disable-line react-hooks/exhaustive-deps
+  }), [filtered, payroll, days, statusMap, from, to, serviceByName, shareFor, labCtx, view, statEarnRows, payments, labTests, nurseJobs]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const periodTotals = useMemo(() => {
     const t = { base: 0, tax: 0, share: 0, net: 0 };

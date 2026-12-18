@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useRef } from 'react';
 import { Syringe, X, CalendarDays, CheckCircle2, FolderOpen } from 'lucide-react';
 import { CalendarField } from '../components/ui/CalendarField';
 import { useAuth } from '../auth/AuthContext';
@@ -38,13 +38,16 @@ export function NurseWork() {
       .sort((a, b) => a.date.localeCompare(b.date));
   }, [assignments, empId, taskFilter]);
 
+  const busyIds = useRef(new Set<string>());
   async function completeAssignment(a: typeof assignments[number]) {
     if (!empId) return;
     const station = stationary.find((s) => s.id === a.stationaryId);
     const pName = a.patientName || station?.patientName || '';
     const pId = a.patientId || station?.patientId || null;
     const izoh = (a.note || '').replace(/^\d+\/\d+\s+mahal(\s+—\s+)?/, '').trim();
-    if (!confirm("Bajarildi deb belgilansinmi?\n\nXizmat: " + a.serviceName + (pName ? "\nBemor: " + pName : "") + "\n\nHa — tasdiqlash, Yoq — bekor.")) return;
+    // Bir bosishda bajariladi; tez ikki marta bosilsa ham bitta yozuv.
+    if (busyIds.current.has(a.id)) return;
+    busyIds.current.add(a.id);
     try {
       const nurseAmt = Math.round(a.servicePrice * a.nurseShare / 100);
       // 1) nurse_job yaratamiz (daromadni yozib qo'yamiz)
@@ -71,6 +74,7 @@ export function NurseWork() {
       });
     } catch (e) {
       console.error(e);
+      busyIds.current.delete(a.id);
       alert("Xatolik yuz berdi. Qayta urinib ko'ring.");
     }
   }

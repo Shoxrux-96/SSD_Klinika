@@ -91,23 +91,34 @@ export type Employee = {
 // Shifokor–xizmat biriktirish. doctorShare — shu shifokorga shu xizmatdan ulush (foizda).
 export type ServiceAssignment = { employeeId: string; serviceId: string; doctorShare?: number };
 
-// (shifokor ismi, xizmat nomi) → ulush foizi. Hisob-kitoblar shu funksiyadan foydalanadi.
+// (xodim ismi yoki id, xizmat nomi, xizmat id) → ulush foizi. Hisob-kitoblar shu funksiyadan foydalanadi.
+//  * serviceId berilsa va katalogda bo'lsa — FAQAT shu id bo'yicha qidiriladi (nom o'zgarsa ham to'g'ri).
+//  * Aks holda nom bo'yicha: bir xil nomli bir nechta xizmat bo'lsa (masalan 3 ta "Shifokor ko'rigi"),
+//    xodimga biriktirilgan ulushlarning eng kattasi olinadi — oxirgi yozuv boshqalarini yashirmaydi.
+//  * Biriktirish bo'lmasa — xizmatning umumiy doctorShare qiymati (eski maydon).
 export function makeShareLookup(
   employees: Employee[],
   services: Service[],
   assignments: ServiceAssignment[],
-): (doctorName: string | null | undefined, serviceName: string) => number {
-  const doctorId = new Map(employees.map((e) => [e.fullName, e.id]));
-  const serviceId = new Map(services.map((s) => [s.name, s.id]));
-  const share = new Map(assignments.map((a) => [`${a.employeeId}|${a.serviceId}`, a.doctorShare ?? 0]));
-  // Fallback: xizmatda umumiy doctorShare belgilangan bo'lsa shundan foydalanamiz.
-  const defaultShareByName = new Map(services.map((s) => [s.name, Number(s.doctorShare ?? 0)]));
-  return (doctorName, serviceName) => {
-    const eid = doctorName ? doctorId.get(doctorName) : undefined;
-    const sid = serviceId.get(serviceName);
-    const assigned = eid && sid ? share.get(`${eid}|${sid}`) : undefined;
-    if (assigned !== undefined && assigned > 0) return assigned;
-    return defaultShareByName.get(serviceName) ?? 0;
+): (doctorName: string | null | undefined, serviceName: string, serviceId?: string | null) => number {
+  const empIdByName = new Map(employees.map((e) => [e.fullName, e.id]));
+  const empIds = new Set(employees.map((e) => e.id));
+  const svcById = new Map(services.map((s) => [s.id, s]));
+  const idsByName = new Map<string, string[]>();
+  for (const s of services) {
+    const list = idsByName.get(s.name);
+    if (list) list.push(s.id); else idsByName.set(s.name, [s.id]);
+  }
+  const share = new Map(assignments.map((a) => [`${a.employeeId}|${a.serviceId}`, Number(a.doctorShare ?? 0)]));
+  return (doctorName, serviceName, serviceId) => {
+    const eid = doctorName ? (empIds.has(doctorName) ? doctorName : empIdByName.get(doctorName)) : undefined;
+    const sids = serviceId && svcById.has(serviceId) ? [serviceId] : (idsByName.get(serviceName) ?? []);
+    let best = 0;
+    if (eid) for (const sid of sids) best = Math.max(best, share.get(`${eid}|${sid}`) ?? 0);
+    if (best > 0) return best;
+    let def = 0;
+    for (const sid of sids) def = Math.max(def, Number(svcById.get(sid)?.doctorShare ?? 0));
+    return def;
   };
 }
 
@@ -177,9 +188,9 @@ async function refetchAll() {
     typeof window !== 'undefined' ? window.localStorage?.getItem('ssd:auth:token') : null;
   const role = roleFromToken(token);
   // /appointments, /patients, /queue — faqat ALL_STAFF rollari o'qiy oladi (RBAC).
-  // Texnik/hodim/oddiy uchun chaqirmaymiz — aks holda keraksiz 403 shovqini.
+  // Hodim/oddiy uchun chaqirmaymiz (texnik — bemorlar sahifasi uchun o'qiydi) — aks holda keraksiz 403 shovqini.
   const canStaffRead =
-    !!role && ['admin', 'shifokor', 'stomatolog', 'laborant', 'registrator', 'kassir', 'hamshira'].includes(role);
+    !!role && ['admin', 'shifokor', 'stomatolog', 'laborant', 'registrator', 'kassir', 'hamshira', 'texnik'].includes(role);
 
   // Public — har doim
   const [employees, serviceCategories, services, assignments] = await Promise.all([
@@ -281,28 +292,21 @@ export async function setAppointmentStatus(id: string, status: Status) {
   set('appointments', (prev) => prev.map((a) => (a.id === id ? { ...a, status } : a)));
   await api(`/appointments/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
 
-  if (status === 'keldi' && !state.queue.some((q) => q.id === id)) {
-    // 1) Navbatga o'tishdan OLDIN bemor klinika bemorlari jadvalida borligini tasdiqlaymiz.
+  if (status === 'keldi') {
+    // Bemor keldi → faqat navbatga. Navbat davolash yozuvi va kassaga bog'liq emas.
     const confirmedId = await ensurePatientInTable(target);
     const withPatient = { ...target, patientId: target.patientId ?? confirmedId };
-
-    // 2) Bemor jadvalda bo'lgach — navbat yozuvini yaratamiz.
-    const q: QueueItem = {
-      id, number: nextQueueNumber(),
-      patient: withPatient.patient, patientId: withPatient.patientId,
-      doctor: withPatient.doctor, doctorId: withPatient.doctorId,
-      service: withPatient.service, serviceId: withPatient.serviceId,
-      addedAt: Date.now(), status: 'navbatda',
-    };
-    const created = await api<QueueItem>('/queue', { method: 'POST', body: JSON.stringify(q) });
-    set('queue', (prev) => [...prev, created]);
-    printQueueTicket(created);
-
-    // 3) Qoralama davolash yozuvi (rejalashtirildi) — shifokor darhol ko'radi.
-    try { await ensureDraftTreatment(withPatient); await refreshTreatments(); } catch (e) {
-      console.warn('draft treatment creation failed', e);
+    if (!state.queue.some((q) => q.id === id)) {
+      const created = await api<QueueItem>('/queue', { method: 'POST', body: JSON.stringify({
+        id, patient: withPatient.patient, patientId: withPatient.patientId,
+        doctor: withPatient.doctor, doctorId: withPatient.doctorId,
+        // Qabulda xizmat tanlanmaydi — bemor shifokor ko'rigiga kiradi; xizmatlarni shifokor belgilaydi.
+        service: withPatient.service || "Ko'rik", serviceId: withPatient.serviceId, status: 'navbatda',
+      }) });
+      set('queue', (prev) => [...prev, created]);
+      try { printQueueTicket(created); } catch { /* ignore */ }
     }
-  } else if (status !== 'keldi') {
+  } else {
     const existing = state.queue.find((q) => q.patient === target.patient);
     if (existing) {
       await api(`/queue/${existing.id}`, { method: 'DELETE' });
@@ -335,79 +339,71 @@ async function ensurePatientInTable(src: { patient: string; patientId?: string }
   }
 }
 
-// Qabul/navbat uchun avtomatik qoralama davolash yozuvini qo'shadi.
-// Bir manba uchun bir marta — takrorlanmaydi (appointmentId notes ichida saqlanadi).
-// activate=true bo'lsa (bemor kabinetga chaqirilganda) holat "davolanmoqda" bo'ladi.
-async function ensureDraftTreatment(src: ArrivalSrc, activate = false) {
-  let existing: any[] = [];
-  try { existing = await api<any[]>('/treatments'); } catch { return; }
-  const found = existing.find((t) => {
-    try {
-      const n = typeof t.notes === 'string' ? JSON.parse(t.notes) : t.notes;
-      return n?.appointmentId === src.id;
-    } catch { return false; }
-  });
-  if (found) {
-    // Kabinetga chaqirilganda qoralamani "davolanmoqda" ga o'tkazamiz.
-    if (activate && found.status === 'rejalashtirildi') {
-      try { await api(`/treatments/${found.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'davolanmoqda' }) }); } catch { /* ignore */ }
-    }
-    return;
-  }
+// --- Laboratoriya yo'naltirishi ---
+// Tizimda laboratoriya bitta: faol laborant (bir nechta bo'lsa — tizimga kira oladigani).
+export function labLaborant(employees: Employee[]): Employee | undefined {
+  const labs = employees.filter((e) => !e.archived && e.role === 'laborant');
+  return labs.find((e) => e.hasPassword) ?? labs[0];
+}
+// Laboratoriya xizmatlari = laborantga biriktirilgan xizmatlar.
+export function labServiceIds(employees: Employee[], assignments: ServiceAssignment[]): Set<string> {
+  const lab = labLaborant(employees);
+  return new Set(lab ? assignments.filter((a) => a.employeeId === lab.id).map((a) => a.serviceId) : []);
+}
 
-  const svc = state.services.find((s) => s.id === src.serviceId || s.name === src.service);
-  const amount = svc ? (svc.somValue ?? svc.price) : 0;
-  const patient = state.patients.find((p) => p.id === src.patientId || p.fullName === src.patient);
-
-  const payload = {
-    id: `T-${Date.now().toString(36).toUpperCase()}`,
-    patientId: src.patientId ?? patient?.id ?? src.patient,
-    patientJshshir: patient?.jshshir,
-    doctorId: src.doctor,
-    serviceId: src.serviceId ?? null,
-    date: src.date ?? new Date().toISOString().slice(0, 10),
-    diagnosis: '',
-    procedure: null,
-    price: amount,
-    status: activate ? 'davolanmoqda' : 'rejalashtirildi',
-    notes: JSON.stringify({
-      patientName: src.patient,
-      service: src.service,
-      services: src.service ? [src.service] : [],
-      amount,
-      appointmentId: src.id,
-    }),
-    createdAt: Date.now(),
+/**
+ * Shifokor davolash yozuvida yo'naltirgan xizmatlar — har bajaruvchiga ALOHIDA davolash yozuvi
+ * (doctor = bajaruvchi). Navbat YARATILMAYDI — navbat faqat Qabullar sahifasidagi "keldi" dan (kassaga bog'liq emas);
+ * kassada har bir tahlil alohida qator bo'lib chiqadi. Laborant hali boshlamagan
+ * (rejalashtirildi) yo'naltirish tahrirlanadi; hamma tahlil olib tashlansa — bekor qilinadi.
+ */
+export async function saveReferral(opts: {
+  existingId?: string; performerId?: string;
+  patient: string; patientId?: string; patientJshshir?: string;
+  referredBy: string; referredById?: string; parentTreatmentId?: string;
+  serviceIds: string[]; date: string;
+}): Promise<string | undefined> {
+  const lab = state.employees.find((e) => e.id === opts.performerId);
+  const isLab = !!lab && lab.id === labLaborant(state.employees)?.id; // lab bonusi faqat laboratoriyaga
+  const svcs = opts.serviceIds.map((id) => state.services.find((s) => s.id === id)).filter((s): s is Service => !!s);
+  const priceOf = (s: Service) => s.somValue ?? s.price;
+  const amount = svcs.reduce((sum, s) => sum + priceOf(s), 0);
+  const notes = {
+    kind: isLab ? 'lab_referral' : 'referral',
+    patientName: opts.patient,
+    service: svcs[0]?.name,
+    services: svcs.map((s) => s.name),
+    serviceIds: svcs.map((s) => s.id),
+    servicePrices: Object.fromEntries(svcs.map((s) => [s.id, priceOf(s)])),
+    amount,
+    referredBy: opts.referredBy,
+    referredById: opts.referredById,
+    parentTreatmentId: opts.parentTreatmentId,
+    ...(svcs.length ? {} : { cancelled: true }),
   };
-  await api('/treatments', { method: 'POST', body: JSON.stringify(payload) });
+  const body = {
+    patientId: opts.patientId ?? opts.patient,
+    patientJshshir: opts.patientJshshir,
+    doctorId: lab?.fullName ?? 'Biriktirilmagan',
+    serviceId: svcs[0]?.id ?? null,
+    date: opts.date,
+    diagnosis: '',
+    price: amount,
+    status: svcs.length ? 'rejalashtirildi' : 'yakunlandi',
+    notes: JSON.stringify(notes),
+  };
+  let id = opts.existingId;
+  if (id) {
+    await api(`/treatments/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
+  } else {
+    id = `T-${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 5).toUpperCase()}L`;
+    await api('/treatments', { method: 'POST', body: JSON.stringify({ id, ...body, createdAt: Date.now() }) });
+  }
+  await refreshTreatments();
+  return id;
 }
 
 // --- Queue ---
-// Bemorni to'g'ridan-to'g'ri navbatga qo'yish (masalan laboratoriyaga — shifokor yo'naltirmasdan).
-export async function enqueueToQueue(opts: {
-  patient: string; patientId?: string;
-  doctor: string; doctorId?: string;
-  service: string; serviceId?: string;
-}) {
-  const confirmedId = await ensurePatientInTable({ patient: opts.patient, patientId: opts.patientId });
-  const q: QueueItem = {
-    id: `Q-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    number: nextQueueNumber(),
-    patient: opts.patient,
-    patientId: opts.patientId ?? confirmedId,
-    doctor: opts.doctor,
-    doctorId: opts.doctorId,
-    service: opts.service,
-    serviceId: opts.serviceId,
-    addedAt: Date.now(),
-    status: 'navbatda',
-  };
-  const created = await api<QueueItem>('/queue', { method: 'POST', body: JSON.stringify(q) });
-  set('queue', (prev) => [...prev, created]);
-  try { printQueueTicket(created); } catch { /* ignore */ }
-  return created;
-}
-
 export async function removeFromQueue(id: string) {
   const snapshot = state.queue;
   set('queue', (prev) => prev.filter((q) => q.id !== id));
@@ -422,7 +418,6 @@ export async function removeFromQueue(id: string) {
   }
 }
 export async function setQueueStatus(id: string, status: QueueItem['status']) {
-  const target = state.queue.find((q) => q.id === id);
   const snapshot = state.queue;
   set('queue', (prev) => prev.map((q) => (q.id === id ? { ...q, status } : q)));
   try {
@@ -432,20 +427,6 @@ export async function setQueueStatus(id: string, status: QueueItem['status']) {
     set('queue', () => snapshot);
     refetchAll().catch(() => {});
     throw e;
-  }
-  if (target && status === 'kabinetda') {
-    // 1) Bemor klinika bemorlari jadvalida borligini tasdiqlaymiz (xavfsizlik).
-    const confirmedId = await ensurePatientInTable(target);
-    // 2) Kabinetga chaqirilganda — davolash yozuvi avtomatik yaratiladi/aktivlashadi.
-    //    Shifokor paneliga "davolanmoqda" holatida darhol chiqadi.
-    try {
-      await ensureDraftTreatment(
-        { id: target.id, patient: target.patient, patientId: target.patientId ?? confirmedId,
-          doctor: target.doctor, doctorId: target.doctorId, service: target.service, serviceId: target.serviceId },
-        true,
-      );
-      await refreshTreatments();
-    } catch (e) { console.warn('cabinet draft treatment failed', e); }
   }
 }
 
@@ -721,3 +702,22 @@ export function printQueueTicket(q: QueueItem, opts: { width?: ChekWidth } = {})
   setTimeout(cleanup, 20000);
 }
 
+
+
+/**
+ * Xodimning haqiqiy roli. `role` bo'sh yoki umumiy ("hodim"/"oddiy") bo'lsa — lavozim/mutaxassislik
+ * matnidan aniqlanadi, shunda "Laborant" lavozimidagi, lekin roli belgilanmagan xodim hisobda
+ * oddiy hodimga tushib qolmaydi (ulush ustunlari, laborant/texnik/hamshira aniqlash shunga tayanadi).
+ */
+export function effectiveRole(e: Employee): EmployeeRole {
+  if (e.role && e.role !== 'hodim' && (e.role as string) !== 'oddiy') return e.role;
+  const p = `${e.position ?? ''} ${e.specialty ?? ''}`.toLowerCase();
+  if (/laborant|laborator/.test(p)) return 'laborant';
+  if (/hamshira|m[ie]ditsina ho?ms/.test(p)) return 'hamshira';
+  if (/texnik|zubnoy|protez/.test(p)) return 'texnik';
+  if (/registrat|qabul/.test(p)) return 'registrator';
+  if (/kassir|kassa/.test(p)) return 'kassir';
+  if (/stomatolog|tish/.test(p)) return 'stomatolog';
+  if (e.category === 'medical') return 'shifokor';
+  return e.role === 'hodim' ? 'hodim' : 'hodim';
+}

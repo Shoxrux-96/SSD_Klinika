@@ -59,7 +59,7 @@ Bu buyruq:
 ```bash
 sudo apt install -y certbot python3-certbot-nginx
 sudo nano /etc/nginx/sites-available/ssd-klinika  # server_name ni to'ldiring
-sudo certbot --nginx -d klinika.example.uz
+sudo certbot --nginx -d ssdclinic.uz -d www.ssdclinic.uz
 ```
 
 ## 6. Monitoring va loglar

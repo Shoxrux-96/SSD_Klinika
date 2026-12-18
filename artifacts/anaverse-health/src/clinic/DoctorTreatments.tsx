@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ChevronLeft, ChevronRight, Edit, Eye, Plus, Search, UserCheck, AlertCircle } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Edit, Eye, Plus, Search } from 'lucide-react';
 import { useTreatments, type Treatment, type TreatmentStatus } from '../admin/clinicalData';
 import { TreatmentWizard } from '../admin/pages/TreatmentWizard';
 import { Form003View } from '../admin/pages/Form003View';
-import { useQueue, removeFromQueue, setQueueStatus } from '../admin/store';
 import { useAuth } from '../auth/AuthContext';
 
 const PAGE_SIZES = [15, 30, 50];
@@ -22,9 +21,8 @@ export function DoctorTreatments() {
   // Davolash yozuvini yaratish/tahrirlash — faqat shifokor rollari. Hamshira va laborant: faqat ko'rish.
   const canEditTreatment = ['admin', 'shifokor', 'stomatolog'].includes(user?.role ?? '');
   const allTreatments = useTreatments();
-  const queue = useQueue();
 
-  // Faqat shu shifokor/stomatologga tegishli davolashlar va navbat —
+  // Faqat shu shifokor/stomatologga tegishli davolashlar —
   // backend doctor maydoniga id yoki ism yozishi mumkin (legacy), shuning
   // uchun ikkala formatni ham tekshiramiz.
   const mine = (ref: string | null | undefined) =>
@@ -33,17 +31,6 @@ export function DoctorTreatments() {
     () => allTreatments.filter((t) => mine(t.doctor)),
     [allTreatments, user],
   );
-  const myQueue = useMemo(
-    () => queue.filter((q) => mine(q.doctor) && q.status !== 'tugatildi'),
-    [queue, user],
-  );
-  // Qabulga avval "kabinetda" bo'lganlar, keyin "navbatda" turganlar
-  const nextInQueue = useMemo(() => {
-    const inRoom = myQueue.find((q) => q.status === 'kabinetda');
-    if (inRoom) return inRoom;
-    return myQueue.find((q) => q.status === 'navbatda');
-  }, [myQueue]);
-
   const [q, setQ] = useState('');
   const [serviceFilter, setServiceFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -76,27 +63,12 @@ export function DoctorTreatments() {
   const rangeTo = Math.min(start + pageSize, filtered.length);
 
   // "Yangi davolash" — barcha rollar uchun sidebar ichidagi to'liq sahifada ochiladi.
-  // Navbatdan avto-qabul va saqlashdan keyingi navbat holati NewTreatment sahifasida boshqariladi.
   function openNew() {
     navigate('/clinic/treatments/new');
   }
 
   return (
     <div className="admin-page">
-      <style>{`
-        .dt-queue-banner {
-          display: flex; align-items: center; gap: 12px;
-          background: linear-gradient(135deg, #dbeafe, #ede9fe);
-          border: 1px solid #c7d2fe;
-          padding: 12px 16px; border-radius: 12px; margin-bottom: 16px;
-        }
-        .dt-queue-banner .dt-qb-ico { width: 38px; height: 38px; border-radius: 10px; background: #4f46e5; color: #fff; display: grid; place-items: center; }
-        .dt-queue-banner strong { color: #1e293b; }
-        .dt-queue-banner small { color: #475569; }
-        .dt-queue-banner.is-empty { background: #f8fafc; border-color: #e2e8f0; }
-        .dt-queue-banner.is-empty .dt-qb-ico { background: #94a3b8; }
-      `}</style>
-
       <div className="admin-page-head">
         <div>
           <h1>Davolash tarixi</h1>
@@ -106,30 +78,10 @@ export function DoctorTreatments() {
           <div className="admin-page-actions">
             <button className="admin-btn admin-btn-primary" onClick={openNew}>
               <Plus size={15} /> Yangi davolash
-              {nextInQueue && <span style={{ marginLeft: 6, fontSize: 11, opacity: .8 }}>· {nextInQueue.patient}</span>}
             </button>
           </div>
         )}
       </div>
-
-      {nextInQueue ? (
-        <div className="dt-queue-banner">
-          <div className="dt-qb-ico"><UserCheck size={18} /></div>
-          <div style={{ flex: 1 }}>
-            <strong>Navbatdagi keyingi bemor: {nextInQueue.patient}</strong>
-            <br />
-            <small>
-              № {nextInQueue.number} · {nextInQueue.service} · holat: {nextInQueue.status}
-              {' — "Yangi davolash" tugmasi bosilsa avtomatik qabul qilinadi'}
-            </small>
-          </div>
-        </div>
-      ) : (
-        <div className="dt-queue-banner is-empty">
-          <div className="dt-qb-ico"><AlertCircle size={18} /></div>
-          <div><strong>Navbatda bemor yo‘q</strong><br/><small>Yangi davolash yozishingiz mumkin, bemorni qo‘lda tanlaysiz</small></div>
-        </div>
-      )}
 
       <section className="admin-card">
         <div className="tr-toolbar">

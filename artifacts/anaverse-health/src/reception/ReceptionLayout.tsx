@@ -1,6 +1,6 @@
 import {
   BedDouble,
-  LayoutDashboard, Receipt, CalendarCheck, ListOrdered, Users, PhoneCall, Wallet, Syringe,
+  LayoutDashboard, Receipt, CalendarCheck, ListOrdered, Users, PhoneCall, Wallet,
   UserCog, Shield, Settings,
 } from 'lucide-react';
 import { RoleLayout } from '../auth/RoleLayout';
@@ -18,9 +18,9 @@ const sections = [
     { to: '/reception/queue', icon: ListOrdered, label: 'Navbat' },
     { to: '/reception/patients', icon: Users, label: 'Bemorlar' },
     { to: '/reception/stationary', icon: BedDouble, label: 'Statsionar' },
-    { to: '/reception/nurse-jobs', icon: Syringe, label: 'Hamshira ishlari' },
     { to: '/reception/attendance', icon: CalendarCheck, label: 'Davomat (boshqarish)' },
     { to: '/reception/payroll', icon: Wallet, label: 'Hodimlar daromadi' },
+    { to: '/reception/my-attendance', icon: CalendarCheck, label: 'Mening davomatim' },
   ]},
   // Boshqaruv — admin bergan qo'shimcha ruxsatlar.
   { key: 'boshqaruv', label: 'Boshqaruv', items: [

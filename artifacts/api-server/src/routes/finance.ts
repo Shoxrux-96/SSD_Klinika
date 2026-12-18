@@ -2,9 +2,9 @@ import { Router, type IRouter } from "express";
 import {
   transactionsTable, payrollsTable, debtsTable, promoCodesTable,
   serviceAssignmentsTable, stationaryTreatmentsTable, labResultsTable,
-  employeesTable, db,
+  employeesTable, treatmentsTable, patientsTable, db,
 } from "@workspace/db";
-import { sql, eq, and, or, gt, inArray } from "drizzle-orm";
+import { sql, eq, and, or, gt, inArray, like } from "drizzle-orm";
 import { crudRouter } from "../lib/crud";
 
 const router: IRouter = Router();
@@ -14,6 +14,35 @@ router.use((req, res, next) => {
   if (req.method !== "POST" && req.method !== "PUT" && req.method !== "PATCH") return next();
   if (req.body?.type === "refund") {
     return res.status(400).json({ error: "Refund type is disabled" });
+  }
+  // Kassa yozuvi tekshiruvi: noto'g'ri tur / summa daromad hisobini buzadi.
+  // PATCH/PUT da faqat yuborilgan maydonlar tekshiriladi.
+  const b = req.body ?? {};
+  const isCreate = req.method === "POST";
+  if (isCreate || b.type !== undefined) {
+    if (b.type !== "income" && b.type !== "expense") {
+      return res.status(400).json({ error: "To'lov turi noto'g'ri (income yoki expense)" });
+    }
+  }
+  if (isCreate || b.amount !== undefined) {
+    const a = b.amount;
+    if (typeof a !== "number" || !Number.isInteger(a) || a <= 0 || a > 10_000_000_000) {
+      return res.status(400).json({ error: "Summa musbat butun son bo'lishi kerak" });
+    }
+  }
+  if (isCreate && !b.date) {
+    return res.status(400).json({ error: "Sana majburiy" });
+  }
+  next();
+});
+
+// Bemor mavjudligini tekshirish (mavjud bo'lmagan bemorga kassa yozuvi yozilmasin).
+router.use(async (req, res, next) => {
+  if (req.path !== "/transactions" || req.method !== "POST") return next();
+  const pid = req.body?.patientId;
+  if (pid) {
+    const [p] = await db.select({ id: patientsTable.id }).from(patientsTable).where(eq(patientsTable.id, String(pid)));
+    if (!p) return res.status(400).json({ error: "Bemor topilmadi" });
   }
   next();
 });
@@ -89,7 +118,19 @@ router.get("/transactions/mine", async (req, res) => {
     if (lab && (lab === meId || (meName && lab === meName))) labIds.add(l.id);
   }
 
-  if (statIds.size > 0 || labIds.size > 0) {
+  // 5) Men yo'naltirgan laboratoriya (lab_referral) davolashlari — yo'naltirish bonusi uchun
+  //    shu davolashning to'lovi (birinchi to'lov sanasi) menga ko'rinishi shart.
+  const refTreatIds = new Set<string>();
+  const labRefTreatments = await db.select({ id: treatmentsTable.id, notes: treatmentsTable.notes })
+    .from(treatmentsTable).where(like(treatmentsTable.notes, "%lab_referral%"));
+  for (const t of labRefTreatments as any[]) {
+    let n: any = null;
+    try { n = JSON.parse(t.notes); } catch { continue; }
+    if (n?.kind !== "lab_referral") continue;
+    if (n.referredById === meId || n.referredBy === meId || (meName && (n.referredBy === meName || n.referredByName === meName))) refTreatIds.add(t.id);
+  }
+
+  if (statIds.size > 0 || labIds.size > 0 || refTreatIds.size > 0) {
     // description.treatmentId yoki description.labResultId orqali to'lovlarni topish.
     // Transaction description JSON matn ko'rinishida — hammasini bir marta o'qib tahlil qilamiz.
     const allTx = await db.select().from(transactionsTable)
@@ -102,7 +143,7 @@ router.get("/transactions/mine", async (req, res) => {
       try { extra = JSON.parse(r.description); } catch { continue; }
       const tid = extra?.treatmentId;
       const lrid = extra?.labResultId;
-      if (tid && statIds.has(String(tid))) { relevant.set(r.id, r); continue; }
+      if (tid && (statIds.has(String(tid)) || refTreatIds.has(String(tid)))) { relevant.set(r.id, r); continue; }
       if (lrid && labIds.has(String(lrid))) { relevant.set(r.id, r); continue; }
     }
   }

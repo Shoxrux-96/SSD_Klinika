@@ -100,6 +100,12 @@ const navLinks = [
   ['Aloqa', '#contact'],
 ];
 
+// "Bizning shifokorlar" karuseli: bir vaqtda 3 ta karta, har 3 soniyada kartalar chapdan
+// o'ngga bittadan siljiydi (uzluksiz aylanadi). Sichqoncha ustida — to'xtaydi; tizimda
+// "kamroq harakat" yoqilgan bo'lsa avtomatik aylanmaydi. 3 tadan kam shifokor — oddiy setka.
+const DOCTOR_VISIBLE = 3;
+const DOCTOR_INTERVAL_MS = 3000;
+
 function DoctorCarousel() {
   const employees = useEmployees();
   // Barcha tibbiy shifokorlar (shifokor + stomatolog) — diplom/mutaxassislik/tajriba bilan.
@@ -107,76 +113,136 @@ function DoctorCarousel() {
     () => employees.filter((e) => !e.archived && e.category === 'medical'),
     [employees],
   );
+  const n = doctors.length;
+  const hasCarousel = n > DOCTOR_VISIBLE;
 
-  const scrollerRef = useRef<HTMLDivElement>(null);
-  const hasCarousel = doctors.length > 3;
+  // Ikki nusxa ketma-ket: [0..n-1, 0..n-1]. index — ko'rinadigan birinchi karta.
+  // Chapdan o'ngga harakat: index kamayadi; 0 ga yetganda animatsiyasiz n ga qaytamiz
+  // (ikki nusxa bir xil bo'lgani uchun sakrash ko'rinmaydi).
+  const [index, setIndex] = useState(n);
+  const [animate, setAnimate] = useState(true);
+  const [paused, setPaused] = useState(false);
+  const [step, setStep] = useState(0);
+  const trackRef = useRef<HTMLDivElement>(null);
 
-  const scrollBy = (dir: 1 | -1) => {
-    const el = scrollerRef.current;
-    if (!el) return;
-    const card = el.querySelector<HTMLElement>('.doctor-card');
-    const step = card ? card.offsetWidth + 18 : el.clientWidth * 0.8;
-    el.scrollBy({ left: dir * step, behavior: 'smooth' });
+  useEffect(() => { setAnimate(false); setIndex(n); }, [n]);
+
+  // Bir qadam = karta kengligi + oraliq (ekran o'lchami o'zgarsa qayta o'lchanadi).
+  useEffect(() => {
+    if (!hasCarousel) return;
+    const measure = () => {
+      const track = trackRef.current;
+      const slide = track?.querySelector<HTMLElement>('.doctor-slide');
+      if (!track || !slide) return;
+      const gap = parseFloat(getComputedStyle(track).columnGap || '0') || 0;
+      // Kasr aniqlikda (offsetWidth butun songa yaxlitlaydi — siljish yig'ilib karta kesilardi).
+      setStep(slide.getBoundingClientRect().width + gap);
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [hasCarousel, n]);
+
+  useEffect(() => {
+    if (!hasCarousel || paused) return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const id = window.setInterval(() => { setAnimate(true); setIndex((i) => i - 1); }, DOCTOR_INTERVAL_MS);
+    return () => window.clearInterval(id);
+  }, [hasCarousel, paused]);
+
+  // Animatsiyasiz sakrashdan keyin keyingi kadrda animatsiyani qayta yoqamiz.
+  useEffect(() => {
+    if (animate) return;
+    const id = window.requestAnimationFrame(() => setAnimate(true));
+    return () => window.cancelAnimationFrame(id);
+  }, [animate]);
+
+  const onTransitionEnd = () => {
+    if (index <= 0) { setAnimate(false); setIndex((i) => i + n); }
+    else if (index > n) { setAnimate(false); setIndex((i) => i - n); }
   };
+  const go = (dir: 1 | -1) => { setAnimate(true); setIndex((i) => i + dir); };
 
-  if (doctors.length === 0) {
+  if (n === 0) {
     return <div className="doctor-grid-empty">Hozircha shifokorlar qo‘shilmagan.</div>;
   }
 
+  const card = (d: typeof doctors[number], key: string) => {
+    const role = d.position || d.specialty || 'Shifokor';
+    return (
+      <article className="doctor-card" key={key}>
+        <div className="doctor-card-photo">
+          <img
+            src={d.photo || '/assets/doctor-default.jpg'}
+            alt={d.fullName}
+            loading="lazy" decoding="async" />
+          {d.experience && (
+            <span className="doctor-exp-badge"><Award size={13} strokeWidth={2.4} /> {d.experience}</span>
+          )}
+        </div>
+        <div className="doctor-card-copy">
+          <strong>{d.fullName}</strong>
+          <span className="doctor-role-tag"><Stethoscope size={12} /> {role}</span>
+          <div className="doctor-meta">
+            {d.specialty && (
+              <div className="doctor-meta-row">
+                <span className="dm-ico" style={{ background: '#eef2ff', color: '#4f46e5' }}><BadgeCheck size={14} /></span>
+                <div><small>Mutaxassislik</small><b>{d.specialty}</b></div>
+              </div>
+            )}
+            {d.diploma && (
+              <div className="doctor-meta-row">
+                <span className="dm-ico" style={{ background: '#ecfdf5', color: '#059669' }}><GraduationCap size={14} /></span>
+                <div><small>Diplom</small><b>{d.diploma}</b></div>
+              </div>
+            )}
+            {d.experience && (
+              <div className="doctor-meta-row">
+                <span className="dm-ico" style={{ background: '#fff7ed', color: '#ea580c' }}><Award size={14} /></span>
+                <div><small>Tajriba</small><b>{d.experience}</b></div>
+              </div>
+            )}
+          </div>
+        </div>
+      </article>
+    );
+  };
+
+  if (!hasCarousel) {
+    return <div className="doctor-carousel"><div className="doctor-grid">{doctors.map((d) => card(d, d.id))}</div></div>;
+  }
+
   return (
-    <div className={`doctor-carousel${hasCarousel ? ' has-nav is-scroll' : ''}`}>
-      {hasCarousel && (
-        <button type="button" className="doctor-nav prev" aria-label="Oldingi" onClick={() => scrollBy(-1)}>
-          <ChevronLeft size={20} />
-        </button>
-      )}
-      <div ref={scrollerRef} className={hasCarousel ? 'doctor-scroller' : 'doctor-grid'}>
-        {doctors.map((d) => {
-          const role = d.position || d.specialty || 'Shifokor';
-          return (
-            <article className="doctor-card" key={d.id}>
-              <div className="doctor-card-photo">
-                <img
-                  src={d.photo || '/assets/doctor-default.jpg'}
-                  alt={d.fullName}
-                  loading="lazy" decoding="async" />
-                {d.experience && (
-                  <span className="doctor-exp-badge"><Award size={13} strokeWidth={2.4} /> {d.experience}</span>
-                )}
-              </div>
-              <div className="doctor-card-copy">
-                <strong>{d.fullName}</strong>
-                <span className="doctor-role-tag"><Stethoscope size={12} /> {role}</span>
-                <div className="doctor-meta">
-                  {d.specialty && (
-                    <div className="doctor-meta-row">
-                      <span className="dm-ico" style={{ background: '#eef2ff', color: '#4f46e5' }}><BadgeCheck size={14} /></span>
-                      <div><small>Mutaxassislik</small><b>{d.specialty}</b></div>
-                    </div>
-                  )}
-                  {d.diploma && (
-                    <div className="doctor-meta-row">
-                      <span className="dm-ico" style={{ background: '#ecfdf5', color: '#059669' }}><GraduationCap size={14} /></span>
-                      <div><small>Diplom</small><b>{d.diploma}</b></div>
-                    </div>
-                  )}
-                  {d.experience && (
-                    <div className="doctor-meta-row">
-                      <span className="dm-ico" style={{ background: '#fff7ed', color: '#ea580c' }}><Award size={14} /></span>
-                      <div><small>Tajriba</small><b>{d.experience}</b></div>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </article>
-          );
-        })}
+    <div
+      className="doctor-carousel has-nav is-auto"
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onBlur={() => setPaused(false)}
+    >
+      <button type="button" className="doctor-nav prev" aria-label="Oldingi" onClick={() => go(1)}>
+        <ChevronLeft size={20} />
+      </button>
+      <div className="doctor-viewport" aria-live="off">
+        <div
+          ref={trackRef}
+          className="doctor-track"
+          style={{
+            transform: `translateX(${-index * step}px)`,
+            transition: animate ? undefined : 'none',
+          }}
+          onTransitionEnd={onTransitionEnd}
+        >
+          {[...doctors, ...doctors].map((d, i) => (
+            <div className="doctor-slide" key={`${d.id}-${i}`} aria-hidden={i < index || i >= index + DOCTOR_VISIBLE}>
+              {card(d, d.id)}
+            </div>
+          ))}
+        </div>
       </div>
-      {hasCarousel && (
-        <button type="button" className="doctor-nav next" aria-label="Keyingi" onClick={() => scrollBy(1)}>
-          <ChevronRight size={20} />
-        </button>
-      )}
+      <button type="button" className="doctor-nav next" aria-label="Keyingi" onClick={() => go(-1)}>
+        <ChevronRight size={20} />
+      </button>
     </div>
   );
 }
@@ -385,10 +451,11 @@ function App() {
   const handleLoginSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = event.currentTarget;
-    const username = (form.elements.namedItem('username') as HTMLInputElement)?.value.trim();
+    // Login = 9 ta raqam (telefon, +998 avtomatik).
+    const username = ((form.elements.namedItem('username') as HTMLInputElement)?.value ?? '').replace(/\D/g, '').slice(0, 9);
     const password = (form.elements.namedItem('password') as HTMLInputElement)?.value;
-    if (!username || !password) {
-      setLoginError('Login va parolni kiriting');
+    if (username.length !== 9 || !password) {
+      setLoginError('Telefon raqamini (9 ta raqam) va parolni kiriting');
       return;
     }
     if (password.length < 8) {
@@ -398,6 +465,11 @@ function App() {
     setLoginError(null); setLoginBusy(true);
     try {
       const u = await login(username, password);
+      // Brauzer login/parolni eslab qolishi uchun (Credential Management API; qo'llab-quvvatlanmasa — e'tiborsiz).
+      try {
+        const PC = (window as any).PasswordCredential;
+        if (PC && navigator.credentials?.store) await navigator.credentials.store(new PC({ id: username, password, name: username }));
+      } catch { /* brauzer ruxsat bermasa — muammo emas */ }
       setLoginOpen(false);
       navigate(u.home ?? '/');
     } catch (e: any) {
@@ -677,10 +749,12 @@ function App() {
               </div>
 
               <label className="login-field">
-                <span>Email yoki telefon</span>
+                <span>Telefon raqam</span>
                 <div className="login-input">
                   <User size={16} />
-                  <input type="text" name="username" placeholder="siz@ssdklinika.uz" autoComplete="username" required />
+                  <span className="login-prefix">+998</span>
+                  <input type="text" id="login-username" name="username" inputMode="numeric" placeholder="90 123 45 67" autoComplete="username" maxLength={12} required
+                    onInput={(e) => { e.currentTarget.value = e.currentTarget.value.replace(/\D/g, '').slice(0, 9); }} />
                 </div>
               </label>
 

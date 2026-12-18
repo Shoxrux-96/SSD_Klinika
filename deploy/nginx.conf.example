@@ -3,8 +3,8 @@
 # certbot --nginx -d ssdclinic.uz -d www.ssdclinic.uz   # HTTPS uchun
 
 # --- Rate limit zonalari (DDoS/DoS himoyasi) ---
-# Har IP uchun ikki daraja: umumiy (10 r/s burst=20), auth (1 r/s burst=5)
-limit_req_zone  $binary_remote_addr  zone=ssd_api:10m   rate=10r/s;
+# Har IP uchun ikki daraja: umumiy (50 r/s burst=300), auth (1 r/s burst=5)
+limit_req_zone  $binary_remote_addr  zone=ssd_api:10m   rate=50r/s;
 limit_req_zone  $binary_remote_addr  zone=ssd_auth:10m  rate=1r/s;
 # IP bo'yicha parallel ulanish cheklovi
 limit_conn_zone $binary_remote_addr  zone=ssd_conn:10m;
@@ -28,7 +28,7 @@ server {
     reset_timedout_connection on;
 
     # IP bo'yicha ulanishni cheklash (slowloris himoyasi)
-    limit_conn ssd_conn 30;
+    limit_conn ssd_conn 60;
 
     # Fake / scan so'rovlarini kesish
     server_tokens off;
@@ -59,7 +59,7 @@ server {
 
     # --- Asosiy API reverse-proxy ---
     location /api/ {
-        limit_req zone=ssd_api burst=20 nodelay;
+        limit_req zone=ssd_api burst=300 nodelay;
         limit_req_status 429;
         proxy_pass http://ssd_klinika_api;
         proxy_http_version 1.1;

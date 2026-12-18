@@ -83,7 +83,7 @@ export function RoleLayout({
             </button>
             <button type="button" className="admin-profile">
               <span className="admin-user-avatar sm">{(user?.fullName ?? '?').charAt(0).toUpperCase()}</span>
-              <span>{user?.username ?? user?.fullName}</span>
+              <span>{user?.fullName ?? user?.username}</span>
               <ChevronDown size={14} />
             </button>
           </div>

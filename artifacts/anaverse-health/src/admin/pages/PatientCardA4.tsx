@@ -201,8 +201,6 @@ const KIND_LABEL: Record<CardServiceLine['kind'], string> = {
 
 export function buildCardHtml(patient: Patient, visits: CardVisit[], clinicName = 'SSD Klinika'): string {
   const cardNo = patient.jshshir || patient.id.slice(0, 8).toUpperCase();
-  const firstVisit = visits[0]?.date;
-  const lastVisit = visits[visits.length - 1]?.date;
   const grandTotal = visits.reduce((s, v) => s + v.total, 0);
 
   // Barcha tashriflar bo'yicha xizmatlar jamlanmasi
@@ -222,11 +220,8 @@ export function buildCardHtml(patient: Patient, visits: CardVisit[], clinicName 
     ['Karta raqami', cardNo],
     ["Tug'ilgan sana", patient.birthDate ? `${fmtDay(patient.birthDate)} (${ageFrom(patient.birthDate)})` : '—'],
     ['Jinsi', patient.gender === 'erkak' ? 'Erkak' : patient.gender === 'ayol' ? 'Ayol' : '—'],
-    ['JSHSHIR', patient.jshshir || '—'],
     ['Telefon', patient.phone || '—'],
     ['Manzil', [patient.region, patient.district, patient.mahalla, patient.address].filter(Boolean).join(', ') || '—'],
-    ['Birinchi tashrif', firstVisit ? fmtDay(firstVisit) : '—'],
-    ['Oxirgi tashrif', lastVisit ? fmtDay(lastVisit) : '—'],
     ['Tashriflar soni', `${visits.length} ta`],
   ];
 

@@ -1,13 +1,14 @@
+import { createPortal } from 'react-dom';
 import { useMemo, useState } from 'react';
 import { BedDouble, CheckCircle2, Edit, Eye, FolderOpen, Plus, Save, Search, Trash2, X } from 'lucide-react';
 import { CalendarField } from '../../components/ui/CalendarField';
-import { useEmployees, usePatients } from '../store';
+import { useEmployees, usePatients, useServices, useServiceCategories } from '../store';
 import { useTreatments } from '../clinicalData';
 import { AdminPatientPage } from './AdminPatientPage';
 import { useAuth } from '../../auth/AuthContext';
 import {
   addStationary, computeStationary, daysBetween, removeStationary, updateStationary,
-  useStationary, useStationaryDailyFee, setStationaryDailyFee, type StationaryTreatment,
+  useStationary, useStationaryDailyFee, setStationaryDailyFee, useStationaryRooms, setStationaryRooms, roomPrice, type StationaryTreatment,
 } from '../stationaryStore';
 import { useNurseServices } from '../nurseStore';
 import {
@@ -51,7 +52,7 @@ const emptyForm = (): FormState => ({
   doctorSharePercent: '40', referrerAmount: '50000', status: 'yotibdi', note: '',
 });
 
-export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoctor?: { id: string; name: string }; readOnly?: boolean } = {}) {
+export function StationaryTreatments({ onlyDoctor, readOnly = false, actionSlot }: { onlyDoctor?: { id: string; name: string }; readOnly?: boolean; actionSlot?: HTMLElement | null } = {}) {
   // Shifokor/stomatolog uchun o'zinikilarni id va ism bo'yicha tanlaymiz:
   // backend doctor_id ustunini ba'zan id, ba'zan ism bilan to'ldirgan.
   const matchesMe = (r: { doctorId?: string | null; doctorName?: string | null; referrerId?: string | null; referrerName?: string | null }) => {
@@ -66,6 +67,22 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
   const canEditPlan = role === 'admin' || role === 'shifokor' || role === 'stomatolog';
   const canCompletePlan = role === 'hamshira';
   const nurseServices = useNurseServices();
+  const allServices = useServices();
+  const allCategories = useServiceCategories();
+  // Barcha xizmatlar hamshira rejasiga qo'shilishi mumkin (ulush 0% — hamshiraga tegmaydi)
+  // Hamshira xizmatlari birinchi ko'rsatiladi (o'z ulushi bilan), keyin barcha xizmatlar.
+  const generalServicesForNurse = useMemo(() => {
+    const nurseIds = new Set(nurseServices.map((n) => n.id));
+    return allServices
+      .filter((s) => !s.archived && !nurseIds.has(s.id))
+      .map((s) => ({
+        id: s.id,
+        name: s.name,
+        price: s.somValue ?? s.price,
+        nurseShare: 0,
+        catName: allCategories.find((c) => c.id === s.categoryId)?.name ?? '',
+      }));
+  }, [allServices, allCategories, nurseServices]);
   const assignments = useNurseAssignments();
   const [naSvcId, setNaSvcId] = useState<string>('');
   const [naDate, setNaDate] = useState<string>(todayIso());
@@ -81,14 +98,23 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
   const [feeEdit, setFeeEdit] = useState<string | null>(null);
   const [feeBusy, setFeeBusy] = useState(false);
   const [feeErr, setFeeErr] = useState('');
-  async function saveFee() {
-    if (feeEdit === null) return;
-    const n = Math.round(Number(feeEdit));
-    if (!Number.isFinite(n) || n < 0) { setFeeErr("Kunlik to'lov 0 yoki undan katta bo'lishi kerak"); return; }
+  const rooms = useStationaryRooms();
+  const [roomEdit, setRoomEdit] = useState<{ name: string; price: string }[] | null>(null);
+  function openTariffs() {
+    setFeeErr(''); setFeeEdit(String(dailyFee));
+    setRoomEdit(rooms.map((r) => ({ name: r.name, price: String(r.price) })));
+  }
+  function closeTariffs() { setFeeEdit(null); setRoomEdit(null); setFeeErr(''); }
+  async function saveTariffs() {
+    const fee = Math.round(Number(feeEdit));
+    const list = (roomEdit ?? []).filter((r) => r.name.trim()).map((r) => ({ name: r.name.trim(), price: Math.round(Number(r.price)) || 0 }));
+    if (!Number.isFinite(fee) || fee < 0 || list.some((r) => r.price < 0)) { setFeeErr("Narx 0 yoki undan katta bo'lishi kerak"); return; }
+    if (new Set(list.map((r) => r.name)).size !== list.length) { setFeeErr('Xona nomlari takrorlanmasin'); return; }
     setFeeBusy(true); setFeeErr('');
     try {
-      await setStationaryDailyFee(n);
-      setFeeEdit(null);
+      await setStationaryRooms(list);
+      if (fee !== dailyFee) await setStationaryDailyFee(fee);
+      closeTariffs();
     } catch (e) {
       console.error(e);
       setFeeErr("Saqlashda xatolik yuz berdi. Qayta urinib ko'ring.");
@@ -191,7 +217,7 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
   // Modal ichidagi tirik hisob-kitob
   const calc = modal ? computeStationary({
     days: Number(modal.days) || 0,
-    dailyPrice: dailyFee,
+    dailyPrice: roomPrice(modal.roomNo, rooms, dailyFee),
     doctorSharePercent: Number(modal.doctorSharePercent) || 0,
     referrerAmount: Number(modal.referrerAmount) || 0,
   }) : null;
@@ -232,7 +258,7 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
       admitDate: modal.admitDate,
       dischargeDate: modal.dischargeDate,
       days: Math.max(1, Math.round(Number(modal.days) || 1)),
-      dailyPrice: dailyFee, // server baribir admin belgilagan yagona narxni qo'yadi
+      dailyPrice: roomPrice(modal.roomNo.trim(), rooms, dailyFee), // server ham xona narxini qo'yadi
       doctorSharePercent: Math.min(100, Math.max(0, Math.round(Number(modal.doctorSharePercent) || 0))),
       referrerAmount: Math.max(0, Math.round(Number(modal.referrerAmount) || 0)),
       status: modal.status,
@@ -255,60 +281,66 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
 
   return (
     <div>
-      <div className="stat-fee-card">
-        <div>
-          <small>Kunlik to'lov (barcha bemorlar uchun)</small>
-          <strong>{som(dailyFee)}</strong>
-        </div>
-        {isAdmin && feeEdit === null && (
-          <button className="admin-btn admin-btn-ghost" onClick={() => { setFeeErr(''); setFeeEdit(String(dailyFee)); }}><Edit size={13} /> Tahrirlash</button>
-        )}
-        {isAdmin && feeEdit !== null && (
-          <div className="stat-fee-edit">
-            <input type="number" min={0} autoFocus value={feeEdit} onChange={(e) => setFeeEdit(e.target.value)} placeholder="0" />
-            <span>so'm</span>
-            <button className="admin-btn admin-btn-primary" disabled={feeBusy} onClick={saveFee}><Save size={13} /> {feeBusy ? 'Saqlanmoqda…' : 'Saqlash'}</button>
-            <button className="admin-btn admin-btn-ghost" disabled={feeBusy} onClick={() => setFeeEdit(null)}>Bekor</button>
+      <section className={'stp-panel' + (feeEdit !== null ? ' is-edit' : '')} aria-labelledby="stp-tariff">
+        <header className="stp-head">
+          <div>
+            <h3 id="stp-tariff">Kunlik tariflar</h3>
+            <p>Narx o‘zgarsa hozir yotganlar qayta hisoblanadi.</p>
           </div>
+          {isAdmin && feeEdit === null && (
+            <button className="admin-btn admin-btn-ghost" onClick={openTariffs}><Edit size={13} /> Tahrirlash</button>
+          )}
+        </header>
+
+        {feeEdit === null ? (
+          <ul className="stp-tariffs">
+            <li className="stp-tariff is-base"><span>Xonasiz</span><strong>{som(dailyFee)}</strong><em>/ kun</em></li>
+            {rooms.map((r) => <li key={r.name} className="stp-tariff"><span>{r.name}</span><strong>{som(r.price)}</strong><em>/ kun</em></li>)}
+          </ul>
+        ) : (
+          <form className="stp-form" onSubmit={(e) => { e.preventDefault(); void saveTariffs(); }}>
+            <div className="stp-row">
+              <input value="Xonasiz" disabled aria-label="Umumiy tarif" />
+              <input type="number" min={0} value={feeEdit} onChange={(e) => setFeeEdit(e.target.value)} aria-label="Xonasiz kunlik narx" autoFocus />
+              <span />
+            </div>
+            {(roomEdit ?? []).map((r, i) => (
+              <div key={i} className="stp-row">
+                <input value={r.name} placeholder="Xona nomi" aria-label="Xona nomi" onChange={(e) => setRoomEdit((l) => l!.map((x, k) => (k === i ? { ...x, name: e.target.value } : x)))} />
+                <input type="number" min={0} value={r.price} placeholder="Kunlik narx" aria-label="Kunlik narx" onChange={(e) => setRoomEdit((l) => l!.map((x, k) => (k === i ? { ...x, price: e.target.value } : x)))} />
+                <button type="button" className="admin-icon-btn danger" title="Xonani o‘chirish" aria-label="Xonani o‘chirish" onClick={() => setRoomEdit((l) => l!.filter((_, k) => k !== i))}>×</button>
+              </div>
+            ))}
+            <div className="stp-actions">
+              <button type="button" className="admin-btn admin-btn-ghost" onClick={() => setRoomEdit((l) => [...(l ?? []), { name: '', price: '' }])}><Plus size={13} /> Xona qo‘shish</button>
+              <span style={{ flex: 1 }} />
+              <button type="button" className="admin-btn admin-btn-ghost" disabled={feeBusy} onClick={closeTariffs}>Bekor</button>
+              <button type="submit" className="admin-btn admin-btn-primary" disabled={feeBusy}><Save size={13} /> {feeBusy ? 'Saqlanmoqda…' : 'Saqlash'}</button>
+            </div>
+          </form>
         )}
-        {feeErr && <div className="stat-fee-err">{feeErr}</div>}
-        {isAdmin && feeEdit === null && <small className="stat-fee-hint">O'zgartirilganda barcha statsionar yozuvlar yangi narx bo'yicha qayta hisoblanadi.</small>}
-      </div>
+        {feeErr && <div className="stat-fee-err" role="alert">{feeErr}</div>}
+      </section>
 
-      <div className="rep-kpi-row" style={{ marginBottom: 14 }}>
-        <div className="rep-kpi">
-          <small>Hozir yotganlar</small>
-          <strong>{totals.lying}</strong>
-          <span className="rep-kpi-sub">jami yozuv: {scopedRows.length}</span>
-        </div>
-        <div className="rep-kpi rep-kpi-primary">
-          <small>Statsionar daromadi</small>
-          <strong>{som(totals.revenue)}</strong>
-        </div>
-        <div className="rep-kpi">
-          <small>Shifokorlar ulushi (netto)</small>
-          <strong>{som(totals.docNet)}</strong>
-          <span className="rep-kpi-sub">yo'naltirganlarga: {som(totals.refPay)}</span>
-        </div>
-      </div>
-
-      <div className="tr-toolbar">
+      <div className="stp-toolbar">
         <div className="tr-search">
           <Search size={14} />
           <input type="text" placeholder="Bemor yoki shifokor nomi..." value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
-        <div className="tr-filter">
-          <label>Holat:</label>
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as any)}>
-            <option value="all">Barchasi</option>
-            <option value="yotibdi">Yotibdi</option>
-            <option value="chiqarildi">Chiqarildi</option>
-          </select>
+        <div className="stp-seg" role="group" aria-label="Holat">
+          {([['all', 'Barchasi'], ['yotibdi', 'Yotibdi'], ['chiqarildi', 'Chiqarildi']] as const).map(([k, label]) => (
+            <button key={k} type="button" aria-pressed={statusFilter === k} onClick={() => setStatusFilter(k)}>{label}</button>
+          ))}
         </div>
-        <div className="tr-count">Topildi: <strong>{filtered.length}</strong></div>
-        {!readOnly && <button className="admin-btn admin-btn-primary" style={{ marginLeft: 'auto' }} onClick={openCreate}>
-          <Plus size={15} /> Yangi statsionar
-        </button>}
+        <span className="stp-count">Topildi: <strong>{filtered.length}</strong></span>
+        <dl className="stp-mini">
+          <div><dt>Hozir yotganlar</dt><dd>{totals.lying}</dd><small>jami yozuv: {scopedRows.length}</small></div>
+          <div className="is-primary"><dt>Statsionar daromadi</dt><dd>{som(totals.revenue)}</dd></div>
+        </dl>
+        {/* Sahifa sarlavhasida joy berilgan bo'lsa tugma o'sha yerga chiqadi */}
+        {!readOnly && (actionSlot === undefined
+          ? <button className="admin-btn admin-btn-primary stp-new" onClick={openCreate}><Plus size={15} /> Yangi statsionar</button>
+          : actionSlot && createPortal(<button className="admin-btn admin-btn-primary" onClick={openCreate}><Plus size={15} /> Yangi statsionar</button>, actionSlot))}
       </div>
 
       <div className="admin-table-wrap">
@@ -323,7 +355,7 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
               <th className="admin-cell-right">Jami</th>
               <th className="admin-cell-right">Shifokor ulushi</th>
               <th>Holat</th>
-              <th className="admin-cell-right">Amallar</th>
+              <th className="admin-cell-right" style={{ minWidth: 100 }}>Amallar</th>
             </tr>
           </thead>
           <tbody>
@@ -354,15 +386,17 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                     <div style={{ fontSize: 12, color: '#64748b' }}>{r.doctorSharePercent}% · yo'nalt. {som(c.referrerPay)}</div>
                   </td>
                   <td><span className={`admin-chip chip-${r.status === 'chiqarildi' ? 'ok' : 'wait'}`}>{r.status}</span></td>
-                  <td className="admin-cell-right">
+                  <td className="admin-cell-right" style={{ whiteSpace: 'nowrap' }}>
+                    <div className="tr-actions">
                     {!readOnly ? (
                       <>
                         <button className="admin-icon-btn sm" aria-label="Tahrirlash" onClick={() => openEdit(r)}><Edit size={14} /></button>
-                        <button className="admin-icon-btn sm" aria-label="O'chirish" onClick={() => handleDelete(r)}><Trash2 size={14} /></button>
+                        {isAdmin && <button className="admin-icon-btn sm" aria-label="O'chirish" onClick={() => handleDelete(r)}><Trash2 size={14} /></button>}
                       </>
                     ) : (
                       <button className="admin-icon-btn sm" aria-label="Ko'rish" title={canCompletePlan ? "Kunlik topshiriqlarni ko'rish va bajarilganini belgilash" : "Ko'rish"} onClick={() => openEdit(r)}><Eye size={14} /></button>
                     )}
+                    </div>
                   </td>
                 </tr>
               );
@@ -470,9 +504,13 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                   <span>Bo'lim</span>
                   <input type="text" list="stat-dept" value={modal.department} onChange={(e) => setModal({ ...modal, department: e.target.value })} placeholder="Ixtiyoriy" />
                 </label>
-                <label className="tw-label" style={{ maxWidth: 110 }}>
-                  <span>Palata</span>
-                  <input type="text" value={modal.roomNo} onChange={(e) => setModal({ ...modal, roomNo: e.target.value })} />
+                <label className="tw-label" style={{ maxWidth: 240 }}>
+                  <span>Xona</span>
+                  <select value={modal.roomNo} onChange={(e) => setModal({ ...modal, roomNo: e.target.value })}>
+                    <option value="">Xonasiz — {som(dailyFee)}</option>
+                    {rooms.map((r) => <option key={r.name} value={r.name}>{r.name} — {som(r.price)}</option>)}
+                    {modal.roomNo && !rooms.some((r) => r.name === modal.roomNo) && <option value={modal.roomNo}>{modal.roomNo}</option>}
+                  </select>
                 </label>
               </div>
               <datalist id="stat-dept">{historyFor.dept.map((d) => <option key={d} value={d} />)}</datalist>
@@ -546,9 +584,16 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                         <span>Xizmat</span>
                         <select value={naSvcId} onChange={(e) => setNaSvcId(e.target.value)}>
                           <option value="">— tanlang —</option>
-                          {nurseServices.filter((x) => x.active).map((x) => (
-                            <option key={x.id} value={x.id}>{x.name} — {som(x.price)} ({x.nurseShare}%)</option>
-                          ))}
+                          <optgroup label="Hamshira xizmatlari">
+                            {nurseServices.filter((x) => x.active).map((x) => (
+                              <option key={x.id} value={x.id}>{x.name} — {som(x.price)} ({x.nurseShare}%)</option>
+                            ))}
+                          </optgroup>
+                          <optgroup label="Barcha xizmatlar (ulushsiz)">
+                            {generalServicesForNurse.map((x) => (
+                              <option key={x.id} value={'gen:' + x.id}>{x.name} — {som(x.price)}{x.catName ? ` [${x.catName}]` : ''}</option>
+                            ))}
+                          </optgroup>
                         </select>
                       </label>
                       <label className="tw-label" style={{ maxWidth: 160 }}>
@@ -578,8 +623,16 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                       </label>
                       <button type="button" className="admin-btn admin-btn-primary" disabled={!naSvcId || !(naBulkFrom || naDate)}
                         onClick={async () => {
-                          const svc = nurseServices.find((x) => x.id === naSvcId);
-                          if (!svc || !modal.id) return;
+                          // Hamshira xizmati yoki umumiy xizmat (gen: prefiksi bilan farqlanadi)
+                          const isGeneral = naSvcId.startsWith('gen:');
+                          const realId = isGeneral ? naSvcId.slice(4) : naSvcId;
+                          const nurseSvc = !isGeneral ? nurseServices.find((x) => x.id === realId) : null;
+                          const genSvc = isGeneral ? generalServicesForNurse.find((x) => x.id === realId) : null;
+                          const svcName = nurseSvc?.name ?? genSvc?.name;
+                          const svcPrice = nurseSvc?.price ?? genSvc?.price ?? 0;
+                          const svcShare = nurseSvc?.nurseShare ?? 0; // umumiy xizmatlar ulushsiz
+                          const svcId = realId;
+                          if ((!nurseSvc && !genSvc) || !modal.id) return;
                           const from = naBulkFrom || naDate;
                           const to = naBulkTo || from;
                           const d1 = new Date(from); const d2 = new Date(to);
@@ -594,10 +647,10 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                                 stationaryId: modal.id,
                                 patientId: modal.patientId || null,
                                 patientName: modal.patientName.trim(),
-                                serviceId: svc.id,
-                                serviceName: svc.name,
-                                servicePrice: svc.price,
-                                nurseShare: svc.nurseShare,
+                                serviceId: svcId,
+                                serviceName: svcName!,
+                                servicePrice: svcPrice,
+                                nurseShare: svcShare,
                                 date: iso,
                                 assignedNurseId: naNurseId || null,
                                 note: noteText,
@@ -751,8 +804,10 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                                           }} aria-label="O'chirish"><Trash2 size={13} /></button>
                                         )}
                                         {canCompletePlan && nextPending && (
-                                          <button className="admin-btn admin-btn-primary" style={{ padding: '4px 8px', fontSize: 11 }} onClick={async () => {
+                                          <button className="admin-btn admin-btn-primary" style={{ padding: '4px 8px', fontSize: 11 }} onClick={async (ev) => {
                                             if (!user?.id) return;
+                                            const btn = ev.currentTarget;
+                                            btn.disabled = true; // tez ikki marta bosilsa ham bitta yozuv
                                             const r = nextPending;
                                             const nurseAmt = Math.round(r.servicePrice * r.nurseShare / 100);
                                             try {
@@ -777,6 +832,7 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false }: { onlyDoc
                                                 nurseJobId: row?.id ?? null,
                                               });
                                             } catch (e) { console.error(e); alert("Xatolik"); }
+                                            btn.disabled = false;
                                           }}><CheckCircle2 size={13} /> Bajardim {total > 1 ? `(${doneCnt + 1}/${total})` : ''}</button>
                                         )}
                                       </td>

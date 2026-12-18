@@ -1,12 +1,14 @@
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import { lazyRetry } from '../../lib/lazyRetry';
 import { Check, ChevronLeft, ChevronRight, Save, Search, X } from 'lucide-react';
-import { useQueue, usePatients, useServices, useServiceCategories, useEmployees, useAssignments } from '../store';
-import { addTreatment, updateTreatment, type AdmissionTests, type Treatment, type TreatmentStatus } from '../clinicalData';
+import { usePatients, useServices, useServiceCategories, useEmployees, useAssignments, labServiceIds, labLaborant, saveReferral } from '../store';
+import { addTreatment, updateTreatment, useTreatments, type AdmissionTests, type Treatment, type TreatmentStatus } from '../clinicalData';
 import { getTeethByDentition } from '../dental3d/dentalData';
 import type { CustomGlbRegistry } from '../dental3d/glbPipeline';
 import type { DentitionMode, FdiToothId, GingivaMode, JawVisibilityMode } from '../dental3d/types';
 import { useAuth, getAuthToken } from '../../auth/AuthContext';
+import { useStationary, useStationaryRooms, useStationaryDailyFee, addStationary } from '../stationaryStore';
+import { useNurseAssignments, addNurseAssignment, removeNurseAssignment } from '../nurseAssignmentsStore';
 import { CalendarField } from '../../components/ui/CalendarField';
 
 // 3D tish maketi — og'ir three.js modullari faqat tish kartasi qadami ochilganda yuklanadi.
@@ -63,15 +65,23 @@ function fuzzyMatch(query: string, name: string): boolean {
 }
 
 export function TreatmentWizard({ onClose, existing, initialPatient, initialDoctor, asPage, onSaved }: Props) {
-  const queue = useQueue();
   const patients = usePatients();
   const services = useServices();
   const categories = useServiceCategories();
   const employees = useEmployees();
   const assignments = useAssignments();
+  const allTreatments = useTreatments();
+  // Statsionarga yotqizish: saqlashda statsionar yozuvi avtomatik ochiladi (1 kun), qolganini olib boruvchi to'ldiradi.
+  const statRows = useStationary();
+  const nursePlan = useNurseAssignments();
+  const statRooms = useStationaryRooms();
+  const statFee = useStationaryDailyFee();
+  const [statOn, setStatOn] = useState(false);
+  const [statRoom, setStatRoom] = useState('');
+  const [statDoctor, setStatDoctor] = useState('');
   const { user } = useAuth();
 
-  type Step = 1 | 2 | 3 | 4 | 5 | 6;
+  type Step = 1 | 2 | 3 | 4 | 5 | 6 | 7;
   type Phase = 'patient' | 'complaints' | 'teeth' | 'services' | 'plan' | 'bayonnoma';
   const [step, setStep] = useState<Step>(1);
 
@@ -103,22 +113,13 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
     ? (formKind ?? (autoStomatolog ? 'stomatolog' : 'shifokor')) === 'stomatolog'
     : autoStomatolog;
 
-  // Agar initialPatient berilgan bo'lsa — navbatdagi ma'lumotlardan avto to'ldirish
-  useEffect(() => {
-    if (!initialPatient || existing) return;
-    const inQueue = queue.find((q) => q.patient === initialPatient);
-    if (inQueue && !initialDoctor) setDoctor(inQueue.doctor);
-  }, [initialPatient]);
-
-  // Suggestions: queue patients first, then all patients
+  // Bemor takliflari — bemorlar ro'yxatidan.
   const patientSuggestions = useMemo(() => {
     const needle = patientQ.trim().toLowerCase();
-    const queueNames = Array.from(new Set(queue.map((q) => q.patient)));
-    const patientNames = patients.map((p) => p.fullName);
-    const all = Array.from(new Set([...queueNames, ...patientNames]));
+    const all = Array.from(new Set(patients.map((p) => p.fullName)));
     if (!needle) return all.slice(0, 15);
     return all.filter((n) => n.toLowerCase().includes(needle)).slice(0, 15);
-  }, [patientQ, queue, patients]);
+  }, [patientQ, patients]);
 
   // Tanlangan bemor yozuvi — bayonnoma ma'lumotlari shu yerdan avtomatik to'ladi
   const selPatient = useMemo(
@@ -130,12 +131,6 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
   function pickPatient(name: string) {
     setPatient(name);
     setPatientQ(name);
-    const inQueue = queue.find((q) => q.patient === name);
-    if (inQueue) {
-      setDoctor(inQueue.doctor);
-      const added = new Date(inQueue.addedAt);
-      setDate(`${added.getFullYear()}-${String(added.getMonth() + 1).padStart(2, '0')}-${String(added.getDate()).padStart(2, '0')}`);
-    }
     // Bemorning ish joyi bayonnomaga kerak — agar bemor yozuvida bo'lsa, avto to'ldiramiz
     const p = patients.find((x) => x.fullName === name);
     if (p && !workplace && (p as any).workplace) setWorkplace((p as any).workplace);
@@ -152,6 +147,13 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
     // Yangi format: notes.serviceCounts bor
     if (anyEx.serviceCounts && typeof anyEx.serviceCounts === 'object') {
       return { ...anyEx.serviceCounts };
+    }
+    // Qabul qoralamasi / lab yozuvi: serviceIds (takrorlar bilan) — nom emas, ID bo'yicha
+    // (bir xil nomli xizmatlar bo'lsa ham qabuldagi aynan o'sha xizmat tanlanadi).
+    if (Array.isArray(anyEx.serviceIds) && anyEx.serviceIds.length) {
+      const out: Record<string, number> = {};
+      for (const id of anyEx.serviceIds as string[]) out[id] = (out[id] ?? 0) + 1;
+      return out;
     }
     // Eski: services nomlar ro'yxati (takrorlar bilan)
     if (existing.services?.length) {
@@ -170,12 +172,6 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
     [serviceCounts],
   );
   const [serviceQuery, setServiceQuery] = useState('');
-  // Qidiruv paytida xizmatni bosish: 1 ta qo'shib, keyingi qadamga o'tadi
-  function pickServiceAndNext(id: string) {
-    setServiceCounts((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 }));
-    setServiceQuery('');
-    setStep(4);
-  }
   // Har bir bosish — sonni 1 ga oshiradi (o'ng tugma yoki Shift+click — 1 ga kamaytiradi)
   function incService(id: string) {
     setServiceCounts((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 }));
@@ -197,18 +193,22 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
     () => services.filter((s) => (serviceCounts[s.id] ?? 0) > 0 && !s.archived),
     [services, serviceCounts],
   );
+  // Xizmat narxi: tahrirda yozuvdagi narx saqlanadi (katalog narxi keyin o'zgargan bo'lsa ham
+  // to'langan xizmat qarzga aylanmasin); yangi qo'shilgan xizmat — katalog narxi.
+  const existingPrices: Record<string, number> = ((existing as any)?.servicePrices as Record<string, number> | undefined) ?? {};
+  const unitPrice = (s: { id: string; price: number; somValue?: number }) =>
+    existingPrices[s.id] ?? (s.somValue ?? s.price);
   // Har bir xizmatning soni (count). Jami summa = xizmat narxi × soni ning yig'indisi.
   const totalAmount = useMemo(
-    () => selectedServices.reduce((sum, s) => sum + (s.somValue ?? s.price) * (serviceCounts[s.id] ?? 1), 0),
+    () => selectedServices.reduce((sum, s) => sum + unitPrice(s) * (serviceCounts[s.id] ?? 1), 0),
     [selectedServices, serviceCounts],
   );
   const totalCount = useMemo(
     () => selectedServices.reduce((sum, s) => sum + (serviceCounts[s.id] ?? 1), 0),
     [selectedServices, serviceCounts],
   );
-  // Texnik buyurtma — tanlangan xizmatlardan texnikka biriktirilganlari.
-  // Avtomatik: hech qanday "yoqish" tugmasi yo'q; texnik biriktirilgan xizmat tanlansa — ko'rinadi.
-  // Kassaga baribir bitta kirim: bu xizmatni shifokor va texnik birgalikda bajaradi.
+  // Texnik buyurtma — xizmatlar tanlangandan keyin "Reja" qadamida yoqiladi.
+  // Texnik hodim tanlanadi, ulushlar esa admin tomonidan xizmat biriktirishda belgilanadi (read-only).
   type TechOrderRow = {
     serviceId: string;
     serviceName: string;
@@ -220,37 +220,57 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
     sharePct: number;
     techAmount: number;
   };
+  const [techOrderEnabled, setTechOrderEnabled] = useState(() => {
+    const anyEx = existing as any;
+    return !!(anyEx?.techOrder?.enabled);
+  });
+  const [selectedTechId, setSelectedTechId] = useState<string>(() => {
+    const anyEx = existing as any;
+    return anyEx?.techOrder?.techId ?? '';
+  });
+  // Texnik hodimlar ro'yxati (ulush % admin tomonidan xizmat biriktirishda belgilanadi)
+  const techEmployees = useMemo(
+    () => employees.filter((e) => !e.archived && e.role === 'texnik'),
+    [employees],
+  );
+  // Tanlangan texnik hodim
+  const selectedTechEmp = useMemo(
+    () => techEmployees.find((e) => e.id === selectedTechId),
+    [techEmployees, selectedTechId],
+  );
+  // Texnik buyurtma qatorlari — ulushlar assignments jadvalidan (admin belgilagan)
   const techOrderRows = useMemo<TechOrderRow[]>(() => {
-    const techIds = new Set(
-      employees.filter((e) => !e.archived && e.role === 'texnik').map((e) => e.id),
-    );
-    if (techIds.size === 0) return [];
+    if (!techOrderEnabled || !selectedTechId || !selectedTechEmp) return [];
     const rows: TechOrderRow[] = [];
     for (const s of selectedServices) {
+      // Admin belgilagan ulushni assignments jadvalidan olish
+      const asgn = assignments.find((a) => a.employeeId === selectedTechId && a.serviceId === s.id);
+      if (!asgn) continue; // bu xizmat texnikka biriktirilmagan — o'tkazib yuborish
+      const pct = Number(asgn.doctorShare ?? 0);
       const cnt = Math.max(1, Math.floor(serviceCounts[s.id] ?? 1));
-      const unit = s.somValue ?? s.price;
+      const unit = unitPrice(s);
       const line = unit * cnt;
-      for (const a of assignments) {
-        if (a.serviceId !== s.id) continue;
-        if (!techIds.has(a.employeeId)) continue;
-        const emp = employees.find((e) => e.id === a.employeeId);
-        if (!emp) continue;
-        const pct = Number(a.doctorShare ?? 0);
-        rows.push({
-          serviceId: s.id,
-          serviceName: s.name,
-          count: cnt,
-          unitPrice: unit,
-          lineTotal: line,
-          techName: emp.fullName,
-          techId: emp.id,
-          sharePct: pct,
-          techAmount: Math.round((line * pct) / 100),
-        });
-      }
+      rows.push({
+        serviceId: s.id,
+        serviceName: s.name,
+        count: cnt,
+        unitPrice: unit,
+        lineTotal: line,
+        techName: selectedTechEmp.fullName,
+        techId: selectedTechId,
+        sharePct: pct,
+        techAmount: Math.round((line * pct) / 100),
+      });
     }
     return rows;
-  }, [selectedServices, serviceCounts, assignments, employees]);
+  }, [techOrderEnabled, selectedTechId, selectedTechEmp, selectedServices, serviceCounts, assignments]);
+  // Biriktirilmagan xizmatlar (texnikka biriktirilmagan)
+  const unassignedTechServices = useMemo(() => {
+    if (!techOrderEnabled || !selectedTechId) return [];
+    return selectedServices.filter(
+      (s) => !assignments.some((a) => a.employeeId === selectedTechId && a.serviceId === s.id),
+    );
+  }, [techOrderEnabled, selectedTechId, selectedServices, assignments]);
   const techOrderTotal = useMemo(
     () => techOrderRows.reduce((sum, r) => sum + r.lineTotal, 0),
     [techOrderRows],
@@ -264,16 +284,95 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
     categories.forEach((c) => m.set(c.id, c.name));
     return m;
   }, [categories]);
+  // Kimning nomiga yozilsa (har qanday rol) — "Xizmatlar" qadamida faqat o'ziga biriktirilganlar,
+  // qolganlari "Yo'naltirish" qadamida. Biriktirishi bo'lmasa o'z ro'yxati bo'sh.
+  const assignedServiceIds = useMemo(() => {
+    const docEmp = employees.find((e) => e.fullName === doctor);
+    if (!docEmp) return null;
+    return new Set(assignments.filter((a) => a.employeeId === docEmp.id).map((a) => a.serviceId));
+  }, [employees, assignments, doctor]);
+
   const servicesByCategory = useMemo(() => {
     const groups = new Map<string, typeof services>();
     const q = serviceQuery.trim();
-    services.filter((s) => !s.archived && (!q || fuzzyMatch(q, s.name))).forEach((s) => {
+    services.filter((s) => !s.archived && (!q || fuzzyMatch(q, s.name)) && (!assignedServiceIds || assignedServiceIds.has(s.id))).forEach((s) => {
       const key = s.categoryId;
       if (!groups.has(key)) groups.set(key, [] as typeof services);
       groups.get(key)!.push(s);
     });
     return Array.from(groups.entries());
-  }, [services, serviceQuery]);
+  }, [services, serviceQuery, assignedServiceIds]);
+
+  // Yo'naltirish (referral) — boshqa xizmatlarga yo'naltirish
+  type Referral = { id: string; serviceId: string; serviceName: string; categoryName: string; performerId?: string };
+  const [referrals, setReferrals] = useState<Referral[]>(() => {
+    const anyEx = existing as any;
+    return Array.isArray(anyEx?.referrals) ? anyEx.referrals : [];
+  });
+  // Xizmatlar qadamidagi ikki yopishgan tugma: o'z xizmatlari / yo'naltirish (qidiruv umumiy).
+  const [svcTab, setSvcTab] = useState<'own' | 'ref'>('own');
+  // Yo'naltiriladigan xizmatlar — shifokorga biriktirilMAGAN barcha xizmatlar (kategoriya bo'yicha).
+  const referralGroups = useMemo(() => {
+    const q = serviceQuery.trim();
+    const selectedIds = new Set(selectedServiceIds);
+    const groups = new Map<string, typeof services>();
+    for (const s of services) {
+      if (s.archived || selectedIds.has(s.id) || assignedServiceIds?.has(s.id) || (q && !fuzzyMatch(q, s.name))) continue;
+      const list = groups.get(s.categoryId) ?? ([] as typeof services);
+      list.push(s);
+      groups.set(s.categoryId, list);
+    }
+    return Array.from(groups.entries());
+  }, [services, selectedServiceIds, assignedServiceIds, serviceQuery]);
+  // Xizmatni bajara oladigan xodimlar; laboratoriya tahlilida birinchi — asosiy laborant.
+  const labIds = useMemo(() => labServiceIds(employees, assignments), [employees, assignments]);
+  function performersOf(serviceId: string) {
+    const ids = new Set(assignments.filter((a) => a.serviceId === serviceId).map((a) => a.employeeId));
+    const list = employees.filter((e) => !e.archived && ids.has(e.id) && e.fullName !== doctor
+      && ['shifokor', 'stomatolog', 'laborant', 'hamshira'].includes(e.role ?? ''));
+    const lab = labIds.has(serviceId) ? labLaborant(employees) : undefined;
+    return lab ? [lab, ...list.filter((e) => e.id !== lab.id)] : list;
+  }
+  function isNurseService(serviceId: string) {
+    const sv = services.find((s) => s.id === serviceId);
+    return /hamshira/i.test(categories.find((c) => c.id === sv?.categoryId)?.name ?? '');
+  }
+  function performerFor(r: Referral) {
+    const list = performersOf(r.serviceId);
+    const chosen = list.find((e) => e.id === r.performerId);
+    if (chosen) return chosen;
+    // Avval saqlangan yo'naltirish — o'sha yozuvdagi bajaruvchi.
+    const saved = linkedReferrals.find((t) => !t.cancelled && ((t as any).serviceIds as string[] | undefined)?.includes(r.serviceId));
+    const before = saved && list.find((e) => e.fullName === saved.doctor);
+    // Bir nechta bajaruvchi bo'lsa tizim O'ZI TANLAMAYDI — shifokor aniq ko'rsatishi shart.
+    return before ?? (list.length === 1 ? list[0] : undefined);
+  }
+  const needsPerformer = (r: Referral) => performersOf(r.serviceId).length > 1 && !performerFor(r);
+  // Shu davolashdan yaratilgan laboratoriya yozuvlari (alohida kassa qatorlari).
+  const linkedReferrals = useMemo(() => {
+    const ids = new Set<string>(((existing as any)?.labReferralIds as string[] | undefined) ?? []);
+    return allTreatments.filter((t) => ids.has(t.id));
+  }, [allTreatments, existing]);
+  // Laborant boshlagan (kabinetga chaqirgan / yakunlagan) tahlillar — olib tashlab bo'lmaydi.
+  const paidRefServiceIds = useMemo(() => {
+    const out = new Set<string>();
+    for (const t of linkedReferrals) {
+      if (t.cancelled || t.status === 'rejalashtirildi') continue;
+      for (const id of (((t as any).serviceIds as string[] | undefined) ?? [])) out.add(id);
+    }
+    return out;
+  }, [linkedReferrals]);
+  function addReferral(svc: typeof services[0]) {
+    const cat = categories.find((c) => c.id === svc.categoryId);
+    setReferrals((prev) => [...prev, { id: `ref-${Date.now()}-${Math.random().toString(36).slice(2,6)}`, serviceId: svc.id, serviceName: svc.name, categoryName: cat?.name ?? 'Umumiy' }]);
+  }
+  function toggleReferral(svc: typeof services[0]) {
+    const cur = referrals.find((r) => r.serviceId === svc.id);
+    if (cur) removeReferral(cur.id); else addReferral(svc);
+  }
+  function removeReferral(id: string) {
+    setReferrals((prev) => prev.filter((r) => r.id !== id || paidRefServiceIds.has(r.serviceId)));
+  }
 
   // --- Stomatolog tish kartasi qadami uchun ---
   // Tanlangan tishlar (FDI raqamlari) + tishlar chizmasining turi (katta/sut tishlari).
@@ -350,11 +449,10 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
   const stomatologServiceList = useMemo(() => {
     const q = serviceQuery.trim();
     // Agar stomatologga biriktirilgan xizmat bo'lmasa — barcha xizmatlarni ko'rsatamiz (yiqilib qolmaslik uchun).
-    const pool = stomatologServiceIds.size > 0
-      ? services.filter((s) => stomatologServiceIds.has(s.id))
-      : services;
+    const own = assignedServiceIds ?? (stomatologServiceIds.size > 0 ? stomatologServiceIds : null);
+    const pool = own ? services.filter((s) => own.has(s.id)) : services;
     return pool.filter((s) => !s.archived && (!q || fuzzyMatch(q, s.name)));
-  }, [services, serviceQuery, stomatologServiceIds]);
+  }, [services, serviceQuery, stomatologServiceIds, assignedServiceIds]);
 
   // Step 4: plans + advice + tech order
   const [examPlan, setExamPlan] = useState(existing?.examPlan ?? '');
@@ -412,7 +510,8 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
   // Guards
   const canNext1 = patient.trim().length > 0 && doctor.trim().length > 0 && date.length === 10;
   const canNext2 = diagnosis.trim().length > 0;
-  const canNext3 = selectedServices.length > 0;
+  const missingPerformer = referrals.filter(needsPerformer);
+  const canNext3 = (selectedServices.length > 0 || referrals.length > 0 || statOn) && missingPerformer.length === 0;
 
   // Qadamlar ketma-ketligi — rolga qarab.
   // Stomatolog: Bemor → Shikoyat → 3D Tish kartasi → Xizmatlar → Reja → Tibbiy bayonnoma (6 ta).
@@ -457,6 +556,10 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
   }
 
   function handleSave() {
+    if (missingPerformer.length) {
+      alert(`Bajaruvchini tanlang: ${missingPerformer.map((r) => r.serviceName).join(', ')}`);
+      return;
+    }
     // Takrorlar bilan (count marta) expand qilamiz, keyin backend'ga saqlaymiz
     const expandedServices: typeof selectedServices = [];
     for (const s of selectedServices) {
@@ -481,6 +584,8 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
       // Xizmat ID lari — laboratoriya bilan bog'lanish (nom emas, ID bo'yicha; ikki marta to'lovning oldini olish)
       serviceIds: expandedServices.map((s) => s.id),
       serviceCounts: { ...serviceCounts },
+      // Har xizmat narxi yozilgan paytdagi qiymati — kassa har xizmatni alohida qator qiladi.
+      servicePrices: Object.fromEntries(selectedServices.map((s) => [s.id, unitPrice(s)])),
       amount: totalAmount,
       complaints,
       methods: treatmentPlan,
@@ -525,11 +630,120 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
       pathDxComplication,
       pathDxComorbid,
       pathologistName,
-    };
-    const savePromise = existing
-      ? (isLocked ? Promise.resolve(undefined) : updateTreatment(existing.id, { ...payload, status }))
-      : addTreatment({ ...payload, status });
-    void Promise.resolve(savePromise).catch(() => {});
+      techOrder: techOrderEnabled && selectedTechId ? {
+        enabled: true,
+        techId: selectedTechId,
+        techName: selectedTechEmp?.fullName ?? '',
+        totalAmount: techShareTotal,
+        rows: techOrderRows.map((r) => ({
+          serviceId: r.serviceId,
+          serviceName: r.serviceName,
+          count: r.count,
+          unitPrice: r.unitPrice,
+          lineTotal: r.lineTotal,
+          sharePct: r.sharePct,
+          techAmount: r.techAmount,
+        })),
+      } : { enabled: false },
+      referrals: referrals.length > 0 ? referrals.map((r) => ({
+        id: r.id, serviceId: r.serviceId, serviceName: r.serviceName, categoryName: r.categoryName,
+        performerId: performerFor(r)?.id,
+      })) : undefined,
+      // Tizim maydonlari tahrirda yo'qolmasin (notes to'liq qayta yoziladi): navbat bog'lanishi,
+      // "to'lovdan keyin navbat" belgisi, kabinetga chaqirgan laborant.
+      ...(existing ? {
+        appointmentId: (existing as any).appointmentId,
+        laborant: (existing as any).laborant,
+        laborantId: (existing as any).laborantId,
+        kind: (existing as any).kind,
+        referredBy: (existing as any).referredBy,
+        referredById: (existing as any).referredById,
+        parentTreatmentId: (existing as any).parentTreatmentId,
+      } : {}),
+    } as any;
+
+    void (async () => {
+      // 1) Laboratoriya yo'naltirishi — ALOHIDA davolash yozuvi (kassada alohida qator).
+      //    Hali to'lanmagan yo'naltirish bo'lsa o'sha yangilanadi; to'langanlari o'zgarmaydi,
+      //    yangi qo'shilgan tahlillar uchun yangi yozuv ochiladi.
+      const labReferralIds: string[] = [...(((existing as any)?.labReferralIds as string[] | undefined) ?? [])];
+      const groups = new Map<string, string[]>(); // bajaruvchi id ('' = yo'q) -> xizmatlar
+      for (const r of referrals) {
+        if (paidRefServiceIds.has(r.serviceId) || isNurseService(r.serviceId)) continue;
+        const key = performerFor(r)?.id ?? '';
+        groups.set(key, [...(groups.get(key) ?? []), r.serviceId]);
+      }
+      const open = linkedReferrals.filter((t) => t.status === 'rejalashtirildi' && !t.cancelled);
+      const used = new Set<string>();
+      const doctorEmp = employees.find((e) => e.fullName === doctor);
+      // Yangi davolash id si oldindan — yo'naltirish shu yozuvga bog'lanadi (kassada bitta to'lov yozuvi).
+      const parentId = existing?.id ?? `T-${Date.now().toString(36).toUpperCase()}`;
+      const write = async (performerId: string, serviceIds: string[], old?: Treatment) => {
+        try {
+          const id = await saveReferral({
+            existingId: old?.id, performerId,
+            patient, patientId: resolvedPatientId!, patientJshshir: resolvedJshshir,
+            referredBy: doctor, referredById: doctorEmp?.id, parentTreatmentId: parentId,
+            serviceIds, date,
+          });
+          if (id && !labReferralIds.includes(id)) labReferralIds.push(id);
+        } catch (e) {
+          // Yo'naltirish saqlanmasa (masalan to'langan xizmat olib tashlanmoqchi) — shifokor bilsin.
+          alert(`Yo'naltirish saqlanmadi: ${(e as Error)?.message ?? 'xatolik'}`);
+        }
+      };
+      if (resolvedPatientId) {
+        for (const [performerId, serviceIds] of groups) {
+          const name = employees.find((e) => e.id === performerId)?.fullName ?? 'Biriktirilmagan';
+          const old = open.find((t) => t.doctor === name && !used.has(t.id));
+          if (old) used.add(old.id);
+          await write(performerId, serviceIds, old);
+        }
+        // Barcha xizmatlari olib tashlangan yo'naltirishlar bekor qilinadi.
+        for (const old of open) if (!used.has(old.id)) await write('', [], old);
+      }
+      payload.labReferralIds = labReferralIds.length ? labReferralIds : undefined;
+      // Hamshira xizmatlari → hamshira topshirig'i ("Hamshira ishlari" sahifasi va kassa).
+      // Tahrirda takrorlanmaydi: shu davolash belgisi (tr:<id>) bo'yicha solishtiriladi.
+      if (resolvedPatientId) {
+        const tag = `tr:${parentId}`;
+        const mine = nursePlan.filter((a) => a.note === tag);
+        const wanted = referrals.filter((r) => isNurseService(r.serviceId)).map((r) => r.serviceId);
+        try {
+          for (const sid of wanted) {
+            const sv = services.find((x) => x.id === sid);
+            if (!sv || mine.some((a) => a.serviceId === sid)) continue;
+            await addNurseAssignment({
+              stationaryId: '', patientId: resolvedPatientId, patientName: patient, serviceId: sid,
+              serviceName: sv.name, servicePrice: sv.somValue ?? sv.price, nurseShare: 0, date,
+              assignedNurseId: null, note: tag,
+            });
+          }
+          for (const a of mine) {
+            if (a.status === 'kutilmoqda' && !wanted.includes(a.serviceId ?? '')) await removeNurseAssignment(a.id);
+          }
+        } catch (e) { alert(`Hamshira topshirig'i saqlanmadi: ${(e as Error)?.message ?? 'xatolik'}`); }
+      }
+      // Statsionar yozuvi: bemorda ochiq (yotibdi) yozuv bo'lmasa — yangisi.
+      if (statOn && resolvedPatientId && !statRows.some((x) => x.patientId === resolvedPatientId && x.status === 'yotibdi')) {
+        try {
+          await addStationary({
+            patientId: resolvedPatientId, patientJshshir: resolvedJshshir, patientName: patient,
+            doctorName: statDoctor || doctor, referrerName: doctor, diagnosis, department: '',
+            roomNo: statRoom, admitDate: date, dischargeDate: '', days: 1,
+            dailyPrice: statRooms.find((r) => r.name === statRoom)?.price ?? statFee,
+            doctorSharePercent: 40, referrerAmount: 50000, status: 'yotibdi', note: '',
+          });
+        } catch (e) { alert(`Statsionar yozuvi ochilmadi: ${(e as Error)?.message ?? 'xatolik'}`); }
+      }
+      // 2) Shifokorning o'z xizmatlari — shu davolash yozuvi (kassada o'z qatori).
+      if (existing) { if (!isLocked) await updateTreatment(existing.id, { ...payload, status }); }
+      else await addTreatment({ ...payload, id: parentId, status } as any);
+    })().catch((e) => {
+      // Server rad etsa (masalan to'langan xizmat olib tashlansa) — shifokor bilsin, jim yutilmasin.
+      alert(`Davolash yozuvi saqlanmadi: ${(e as Error)?.message ?? 'xatolik'}`);
+    });
+
     // Tish kartasiga yozish — davolash saqlangandan keyin (bloklamaydi).
     void saveTeethToDentalChart(resolvedPatientId, resolvedJshshir);
     onSaved?.({ patient, doctor, status });
@@ -588,11 +802,9 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
                 {patient !== patientQ && patientSuggestions.length > 0 && (
                   <ul className="tw-suggest">
                     {patientSuggestions.map((n) => {
-                      const inQ = queue.some((q) => q.patient === n);
                       return (
                         <li key={n} onClick={() => pickPatient(n)}>
                           <span>{n}</span>
-                          {inQ && <small className="tw-badge-queue">navbatda</small>}
                         </li>
                       );
                     })}
@@ -601,7 +813,7 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
               </div>
               <div className="appt-modal-row">
                 <label className="tw-label">
-                  <span>Shifokor {queue.some((q) => q.patient === patient) && <small className="tw-auto">(avtomatik)</small>}</span>
+                  <span>Shifokor</span>
                   <select value={doctor} onChange={(e) => setDoctor(e.target.value)}>
                     <option value="">— tanlang —</option>
                     {doctorEmployees.map((e) => (
@@ -614,11 +826,6 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
                   <CalendarField value={date} onChange={setDate} />
                 </label>
               </div>
-              {patient && queue.some((q) => q.patient === patient) && (
-                <div className="tw-hint-ok">
-                  Bemor navbatda topildi — shifokor va sana avtomatik to'ldirildi.
-                </div>
-              )}
 
               {canChooseForm && (
                 <div className="tw-formkind">
@@ -840,32 +1047,85 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
           )}
 
           {/* Xizmatlar — stomatolog uchun (stomatolog xizmatlari ro'yxati) */}
-          {phase === 'services' && isStomatolog && (
+          {phase === 'services' && (
+            <div className="tw-pane" style={{ paddingBottom: 0 }}>
+              <h3>{step}-qadam: Xizmatlar</h3>
+              <small className="tw-form-ref">{svcTab === 'own'
+                ? "Sizga biriktirilgan xizmatlar — keraklisini belgilang."
+                : "Sizga biriktirilmagan xizmatlar. Tanlangani bajaruvchi nomiga yoziladi, kassada shu davolash yozuviga qo'shiladi."}</small>
+              <div style={{ display: 'flex', alignItems: 'stretch', flexWrap: 'wrap', rowGap: 8, marginTop: 10 }}>
+                <div className="tw-patient-search" style={{ flex: '1 1 240px', margin: 0, borderTopRightRadius: 0, borderBottomRightRadius: 0 }}>
+                  <Search size={14} />
+                  <input type="text" placeholder="Xizmat nomini qidirish..." value={serviceQuery} onChange={(e) => setServiceQuery(e.target.value)} />
+                </div>
+                <div role="tablist" aria-label="Xizmat turi" style={{ display: 'flex' }}>
+                  {([['own', 'Xizmatlar', totalCount], ['ref', "Yo'naltirish", referrals.length]] as const).map(([key, label, count]) => {
+                    const on = svcTab === key;
+                    return (
+                      <button key={key} type="button" role="tab" aria-selected={on} onClick={() => setSvcTab(key)}
+                        style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '0 18px', minHeight: 42, cursor: 'pointer', fontWeight: 600, fontSize: 13,
+                          border: '1px solid', borderColor: on ? '#2563eb' : '#cbd5e1', background: on ? '#2563eb' : '#fff', color: on ? '#fff' : '#334155',
+                          borderRadius: key === 'ref' ? '0 10px 10px 0' : 0, marginLeft: -1 }}>
+                        {label}
+                        {count > 0 && <span style={{ minWidth: 20, borderRadius: 10, padding: '0 6px', fontSize: 11, background: on ? '#fff' : '#e2e8f0', color: '#1e3a8a' }}>{count}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              {(selectedServices.length > 0 || referrals.length > 0) && (
+                <div style={{ fontSize: 12.5, color: '#475569', marginTop: 8 }}>
+                  O'z xizmatlari: <strong>{totalCount} ta · {formatSom(totalAmount)}</strong> · Yo'naltirilgan: <strong>{referrals.length} ta · {formatSom(referrals.reduce((sum, r) => { const sv = services.find((x) => x.id === r.serviceId); return sum + (sv ? sv.somValue ?? sv.price : 0); }, 0))}</strong>
+                </div>
+              )}
+            </div>
+          )}
+
+          {phase === 'services' && (
+            <div className="tw-pane" style={{ paddingTop: 10, paddingBottom: 0 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, padding: '10px 14px', border: '1px solid #e2e8f0', borderRadius: 10, fontSize: 13 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={statOn} onChange={(e) => setStatOn(e.target.checked)} /> Statsionarga yotqizish
+                </label>
+                {statOn && (
+                  <>
+                    <select value={statRoom} onChange={(e) => setStatRoom(e.target.value)} aria-label="Xona">
+                      <option value="">Xonasiz — {formatSom(statFee)}/kun</option>
+                      {statRooms.map((r) => <option key={r.name} value={r.name}>{r.name} — {formatSom(r.price)}/kun</option>)}
+                    </select>
+                    <label>Olib boruvchi:{' '}
+                      <select value={statDoctor || doctor} onChange={(e) => setStatDoctor(e.target.value)}>
+                        {doctorEmployees.filter((e) => e.role === 'shifokor' || e.role === 'stomatolog').map((e) => <option key={e.id} value={e.fullName}>{e.fullName}</option>)}
+                      </select>
+                    </label>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          {phase === 'services' && svcTab === 'own' && isStomatolog && (
             <div className="tw-pane">
               <style>{stomDentalCss}</style>
-              <h3>4-qadam: Xizmatlar</h3>
-              <small className="tw-form-ref">Stomatolog xizmatlarini tanlang. Tanlangan xizmatlar saqlanadi va to'lov uchun kassaga yo'naltiriladi.</small>
               {selectedTeeth.length > 0 && (
                 <div className="std-selected-teeth" style={{ marginBottom: 8 }}>Tanlangan tishlar: <strong>{[...selectedTeeth].sort((a, b) => Number(a) - Number(b)).join(', ')}</strong></div>
               )}
-              <div className="tw-patient-search">
-                <Search size={14} />
-                <input type="text" placeholder="Xizmat nomini qidirish..." value={serviceQuery} onChange={(e) => setServiceQuery(e.target.value)} />
-              </div>
               <div className="std-services">
-                {stomatologServiceList.length === 0 ? (
+                {assignedServiceIds?.size === 0 ? (
+                  <div style={{ color: '#a16207', fontSize: 13 }}>Sizga xizmat biriktirilmagan — xizmatlarni «Yo'naltirish» tugmasidan tanlang.</div>
+                ) : stomatologServiceList.length === 0 ? (
                   <div className="tw-empty">{serviceQuery.trim() ? 'Bunday xizmat topilmadi.' : "Xizmatlar ro'yxati bo'sh."}</div>
                 ) : stomatologServiceList.map((s) => {
                   const cnt = serviceCounts[s.id] ?? 0;
                   const active = cnt > 0;
-                  const unit = s.somValue ?? s.price;
+                  const unit = unitPrice(s);
                   const onAdd = () => incService(s.id);
                   return (
                     <div key={s.id} className={'std-service' + (active ? ' is-on' : '')}
                       style={{ position: 'relative' }}>
                       <button type="button" className="tw-card-face" onClick={onAdd}>
-                        <span className="std-service-name">{s.name}</span>
-                        <span className="std-service-price">
+                        <span className="std-service-name" style={{ display: 'block', marginBottom: 6 }}>{s.name}</span>
+                        <span className="std-service-price" style={{ display: 'block' }}>
                           {active ? (
                             <span className="tw-price-breakdown">
                               <span className="tw-price-unit">{formatSom(unit)}</span>
@@ -897,53 +1157,16 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
                   Tanlangan: <strong>{selectedServices.length} tur · {totalCount} ta xizmat</strong> · Kassaga: <strong>{formatSom(totalAmount)}</strong>
                 </div>
               )}
-              {techOrderRows.length > 0 && (
-                <div className="tw-tech-order">
-                  <div className="tw-tech-order-head">
-                    <strong>Texnik buyurtma</strong>
-                    <small>avtomatik — texnikka biriktirilgan xizmatlar</small>
-                  </div>
-                  <ul className="tw-tech-order-list">
-                    {techOrderRows.map((r, i) => (
-                      <li key={r.serviceId + '|' + r.techId + '|' + i}>
-                        <div className="tw-tor-top">
-                          <span className="tw-tor-svc">{r.serviceName}</span>
-                          <span className="tw-tor-amt">{formatSom(r.lineTotal)}</span>
-                        </div>
-                        <div className="tw-tor-bot">
-                          <span>Texnik: <strong>{r.techName}</strong></span>
-                          <span>Soni: <strong>{r.count}</strong></span>
-                          <span>Narx: <strong>{formatSom(r.unitPrice)}</strong></span>
-                          <span>Ulush: <strong>{r.sharePct}%</strong></span>
-                          <span className="tw-tor-tech-earn">Texnikga: <strong>{formatSom(r.techAmount)}</strong></span>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                  <div className="tw-tech-order-foot">
-                    <span>Kassaga bitta kirim — shifokor va texnik bu xizmatni birgalikda bajaradi.</span>
-                    <strong>Texnik ulushi jami: {formatSom(techShareTotal)}</strong>
-                  </div>
-                </div>
-              )}
             </div>
           )}
 
-          {phase === 'services' && !isStomatolog && (
+          {phase === 'services' && svcTab === 'own' && !isStomatolog && (
             <div className="tw-pane">
-              <h3>3-qadam: Xizmatlar</h3>
-              <small className="tw-form-ref">Klinikadagi barcha xizmatlar — keraklisini belgilang. Qidiruvda xizmatni bosganingizda u tanlanib, keyingi qadamga o'tiladi.</small>
-              <div className="tw-patient-search">
-                <Search size={14} />
-                <input
-                  type="text"
-                  placeholder="Xizmat nomini yozing..."
-                  value={serviceQuery}
-                  onChange={(e) => setServiceQuery(e.target.value)}
-                />
-              </div>
               <div className="tw-services">
-                {servicesByCategory.length === 0 && (
+                {assignedServiceIds?.size === 0 && (
+                  <div style={{ color: '#a16207', fontSize: 13 }}>Sizga xizmat biriktirilmagan — xizmatlarni «Yo'naltirish» tugmasidan tanlang.</div>
+                )}
+                {servicesByCategory.length === 0 && assignedServiceIds?.size !== 0 && (
                   <div className="tw-empty">
                     {serviceQuery.trim() ? "Bunday xizmat topilmadi." : "Xizmatlar ro'yxati bo'sh."}
                   </div>
@@ -955,15 +1178,11 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
                       {items.map((s) => {
                         const cnt = serviceCounts[s.id] ?? 0;
                         const active = cnt > 0;
-                        const unit = s.somValue ?? s.price;
-                        const onFaceClick = () => {
-                          if (!active && serviceQuery.trim()) { pickServiceAndNext(s.id); return; }
-                          incService(s.id);
-                        };
+                        const unit = unitPrice(s);
                         return (
                           <div key={s.id} className={'tw-service-item' + (active ? ' is-active' : '')}
                             style={{ position: 'relative' }}>
-                            <button type="button" className="tw-card-face" onClick={onFaceClick}>
+                            <button type="button" className="tw-card-face" onClick={() => incService(s.id)}>
                               <div className="tw-service-name">{s.name}</div>
                               <div className="tw-service-price">
                                 {active ? (
@@ -1000,41 +1219,61 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
                   Tanlangan: <strong>{selectedServices.length} tur · {totalCount} ta xizmat</strong> · Jami: <strong>{formatSom(totalAmount)}</strong>
                 </div>
               )}
-              {techOrderRows.length > 0 && (
-                <div className="tw-tech-order">
-                  <div className="tw-tech-order-head">
-                    <strong>Texnik buyurtma</strong>
-                    <small>avtomatik — texnikka biriktirilgan xizmatlar</small>
-                  </div>
-                  <ul className="tw-tech-order-list">
-                    {techOrderRows.map((r, i) => (
-                      <li key={r.serviceId + '|' + r.techId + '|' + i}>
-                        <div className="tw-tor-top">
-                          <span className="tw-tor-svc">{r.serviceName}</span>
-                          <span className="tw-tor-amt">{formatSom(r.lineTotal)}</span>
-                        </div>
-                        <div className="tw-tor-bot">
-                          <span>Texnik: <strong>{r.techName}</strong></span>
-                          <span>Soni: <strong>{r.count}</strong></span>
-                          <span>Narx: <strong>{formatSom(r.unitPrice)}</strong></span>
-                          <span>Ulush: <strong>{r.sharePct}%</strong></span>
-                          <span className="tw-tor-tech-earn">Texnikga: <strong>{formatSom(r.techAmount)}</strong></span>
-                        </div>
+            </div>
+          )}
+
+          {phase === 'services' && svcTab === 'ref' && (
+            <div className="tw-pane">
+              {referrals.length > 0 && (
+                <ul style={{ listStyle: 'none', padding: 0, margin: '10px 0' }}>
+                  {referrals.map((r) => {
+                    const list = performersOf(r.serviceId);
+                    const locked = paidRefServiceIds.has(r.serviceId);
+                    return (
+                      <li key={r.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', background: '#eff6ff', borderRadius: 8, marginBottom: 4, fontSize: 13 }}>
+                        <span style={{ flex: 1 }}><strong>{r.serviceName}</strong> <span style={{ color: '#64748b' }}>({r.categoryName})</span></span>
+                        {list.length > 1 && !locked ? (
+                          <select value={performerFor(r)?.id ?? ''} style={needsPerformer(r) ? { border: '2px solid #dc2626', borderRadius: 6 } : undefined} onChange={(e) => setReferrals((prev) => prev.map((x) => (x.id === r.id ? { ...x, performerId: e.target.value } : x)))}>
+                            <option value="" disabled>— bajaruvchini tanlang —</option>
+                            {list.map((e) => <option key={e.id} value={e.id}>{e.fullName}</option>)}
+                          </select>
+                        ) : (
+                          <span style={{ color: '#475569' }}>{isNurseService(r.serviceId) ? "Hamshira" : performerFor(r)?.fullName ?? "bajaruvchi biriktirilmagan"}</span>
+                        )}
+                        {locked
+                          ? <span style={{ color: '#059669', fontSize: 11, fontWeight: 600 }}>bajarilmoqda</span>
+                          : <button type="button" onClick={() => removeReferral(r.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#ef4444' }}><X size={14} /></button>}
                       </li>
-                    ))}
-                  </ul>
-                  <div className="tw-tech-order-foot">
-                    <span>Kassaga bitta kirim — shifokor va texnik bu xizmatni birgalikda bajaradi.</span>
-                    <strong>Texnik ulushi jami: {formatSom(techShareTotal)}</strong>
-                  </div>
-                </div>
+                    );
+                  })}
+                </ul>
               )}
+              <div style={{ maxHeight: 420, overflow: 'auto', marginTop: 8 }}>
+                {referralGroups.length === 0 && <div style={{ color: '#94a3b8', fontSize: 13 }}>Xizmat topilmadi.</div>}
+                {referralGroups.map(([catId, items]) => (
+                  <div key={catId} style={{ marginBottom: 12 }}>
+                    <small style={{ fontWeight: 700, color: '#475569' }}>{serviceCategoryMap.get(catId) ?? 'Umumiy'}</small>
+                    <div className="tw-service-grid" style={{ marginTop: 6 }}>
+                      {items.map((s) => {
+                        const on = referrals.some((r) => r.serviceId === s.id);
+                        return (
+                          <button key={s.id} type="button" aria-pressed={on} onClick={() => toggleReferral(s)}
+                            style={{ padding: '8px 10px', borderRadius: 8, border: on ? '2px solid #2563eb' : '1px solid #e2e8f0', background: on ? '#eff6ff' : '#fff', cursor: 'pointer', textAlign: 'left', fontSize: 12.5 }}>
+                            <div style={{ fontWeight: 600 }}>{s.name}</div>
+                            <div style={{ color: '#64748b', fontSize: 11 }}>{formatSom(s.somValue ?? s.price)}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 
           {phase === 'plan' && (
             <div className="tw-pane">
-              <h3>{isStomatolog ? '5' : '4'}-qadam: Reja va maslahatlar</h3>
+              <h3>{step}-qadam: Reja va maslahatlar</h3>
               <label className="tw-label">
                 <span>Tekshirish rejasi</span>
                 <textarea rows={3} value={examPlan} onChange={(e) => setExamPlan(e.target.value)}
@@ -1056,12 +1295,87 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
                   placeholder="Qisqa izoh..." />
               </label>
 
+              {/* Texnik buyurtma — xizmatlar tanlangandan keyin shu qadamda yoqiladi */}
+              {techEmployees.length > 0 && selectedServices.length > 0 && (
+                <div className="tw-tech-section">
+                  <div className="tw-tech-toggle">
+                    <label className="tw-toggle-label">
+                      <input
+                        type="checkbox"
+                        checked={techOrderEnabled}
+                        onChange={(e) => setTechOrderEnabled(e.target.checked)}
+                      />
+                      <span className="tw-toggle-switch" />
+                      <strong>Texnik buyurtma</strong>
+                    </label>
+                    <small>Texnik hodim ishtirok etadigan bo'lsa yoqing</small>
+                  </div>
+
+                  {techOrderEnabled && (
+                    <div className="tw-tech-config">
+                      <label className="tw-label">
+                        <span>Texnik hodim</span>
+                        <select value={selectedTechId} onChange={(e) => setSelectedTechId(e.target.value)}>
+                          <option value="">— tanlang —</option>
+                          {techEmployees.map((e) => (
+                            <option key={e.id} value={e.id}>{e.fullName}{e.position ? ` — ${e.position}` : ''}</option>
+                          ))}
+                        </select>
+                      </label>
+
+                      {!selectedTechId && (
+                        <div className="tw-status-warn" style={{ background: '#fff7ed', borderColor: '#fed7aa', color: '#9a3412', marginTop: 8 }}>
+                          Texnik hodimni tanlang — buyurtma shakllantirilsin.
+                        </div>
+                      )}
+
+                      {techOrderRows.length > 0 && (
+                        <div className="tw-tech-order">
+                          <div className="tw-tech-order-head">
+                            <strong>Texnik buyurtma</strong>
+                            <small>{selectedTechEmp?.fullName}</small>
+                          </div>
+                          <ul className="tw-tech-order-list">
+                            {techOrderRows.map((r, i) => (
+                              <li key={r.serviceId + '|' + i}>
+                                <div className="tw-tor-top">
+                                  <span className="tw-tor-svc">{r.serviceName}{r.count > 1 ? ` × ${r.count}` : ''}</span>
+                                  <span className="tw-tor-amt">{formatSom(r.lineTotal)}</span>
+                                </div>
+                                <div className="tw-tor-bot">
+                                  <span>Ulush: <strong>{r.sharePct}%</strong></span>
+                                  <span className="tw-tor-tech-earn">Texnikga: <strong>{formatSom(r.techAmount)}</strong></span>
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
+                          <div className="tw-tech-order-foot">
+                            <span>Kassaga bitta kirim — shifokor va texnik birgalikda bajaradi.</span>
+                            <strong>Texnik ulushi jami: {formatSom(techShareTotal)}</strong>
+                          </div>
+                        </div>
+                      )}
+
+                      {unassignedTechServices.length > 0 && selectedTechId && (
+                        <div className="tw-status-warn" style={{ background: '#fffbeb', borderColor: '#fde68a', color: '#92400e', marginTop: 8 }}>
+                          <strong>Quyidagi xizmatlar texnikka biriktirilmagan:</strong>
+                          <ul style={{ margin: '4px 0 0 16px', padding: 0 }}>
+                            {unassignedTechServices.map((s) => <li key={s.id}>{s.name}</li>)}
+                          </ul>
+                          <small>Admin «Xizmat biriktirish» sahifasida bu xizmatlarni texnikka biriktirishi va ulush belgilashi kerak.</small>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
             </div>
           )}
 
           {phase === 'bayonnoma' && (
             <div className="tw-pane">
-              <h3>{isStomatolog ? '6' : '5'}-qadam: Tibbiy bayonnoma</h3>
+              <h3>{step}-qadam: Tibbiy bayonnoma</h3>
               <small className="tw-form-ref">Bemor ma'lumotlari 1-qadamdan, shikoyat/tashxis/davolash rejasi 2–4 qadamdan tibbiy bayonnomaga avtomatik yoziladi. To‘liq ko‘rish, tahrirlash va chop etish «Tibbiy bayonnoma» sahifasida.</small>
 
               <div className="tw-card">
@@ -1103,14 +1417,14 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
                   <div><small>Holat</small><strong>{status}</strong></div>
                 </div>
                 <div className="tw-summary-services">
-                  <small>Yo'naltirilgan xizmatlar:</small>
+                  <small>Xizmatlarim:</small>
                   {selectedServices.length === 0 ? (
                     <div className="tw-empty">Xizmat tanlanmagan.</div>
                   ) : (
                     <ul>
                       {selectedServices.map((s) => {
                         const cnt = serviceCounts[s.id] ?? 1;
-                        const unit = s.somValue ?? s.price;
+                        const unit = unitPrice(s);
                         return (
                           <li key={s.id}>
                             <span>{s.name}{cnt > 1 ? ` × ${cnt}` : ''}</span>
@@ -1135,6 +1449,16 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
                     <div className="tw-summary-tech-foot">
                       <span>Kassaga bitta kirim · Texnik ulushi: <strong>{formatSom(techShareTotal)}</strong></span>
                     </div>
+                  </div>
+                )}
+                {referrals.length > 0 && (
+                  <div className="tw-summary-services" style={{ marginTop: 8 }}>
+                    <small>Yo'naltirishlar ({referrals.length}):</small>
+                    <ul>
+                      {referrals.map((r) => (
+                        <li key={r.id}><span>{r.serviceName}</span><span style={{ color: '#64748b' }}>{r.categoryName}</span></li>
+                      ))}
+                    </ul>
                   </div>
                 )}
                 <div className="tw-summary-breakdown">
@@ -1238,6 +1562,19 @@ const stomDentalCss = `
 .std-service-price { font-size:12px; color:#059669; font-weight:600; }
 .std-service-check { position:absolute; top:8px; right:8px; color:#4f46e5; }
 @media (max-width:640px){ .std-tooth { width:26px; height:34px; } .std-chart-row { gap:6px; } }
+
+/* Texnik buyurtma qadami (Reja ichida) */
+.tw-tech-section { margin-top:18px; padding:14px; background:#f8fafc; border:1px solid #eef2f7; border-radius:12px; }
+.tw-tech-toggle { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.tw-tech-toggle small { font-size:11.5px; color:#94a3b8; }
+.tw-toggle-label { display:flex; align-items:center; gap:8px; cursor:pointer; user-select:none; }
+.tw-toggle-label input[type=checkbox] { display:none; }
+.tw-toggle-switch { position:relative; width:38px; height:20px; background:#cbd5e1; border-radius:10px; transition:background .15s; flex-shrink:0; }
+.tw-toggle-switch::after { content:''; position:absolute; top:2px; left:2px; width:16px; height:16px; background:#fff; border-radius:50%; transition:transform .15s; }
+.tw-toggle-label input:checked + .tw-toggle-switch { background:#4f46e5; }
+.tw-toggle-label input:checked + .tw-toggle-switch::after { transform:translateX(18px); }
+.tw-tech-config { margin-top:12px; }
+.tw-tech-config .appt-modal-row { margin-bottom:10px; }
 
 /* --- Sahifa ko'rinishi (modal emas) — sidebar ichida to'liq sahifa --- */
 .tw-page { width:100%; }

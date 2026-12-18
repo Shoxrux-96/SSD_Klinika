@@ -4,6 +4,7 @@ import {
   X, Search, BarChart3, Save, User, FileText, Stethoscope, Flag, Calendar, Zap, Star,
 } from 'lucide-react';
 import { CalendarField } from '../../components/ui/CalendarField';
+import { registerRefetcher } from '../realtime';
 import { usePatients, useEmployees } from '../store';
 import { useTreatments } from '../clinicalData';
 
@@ -69,6 +70,8 @@ async function hydrate() {
     emit();
   } catch (e) { console.error('call-tasks hydrate failed', e); }
 }
+
+registerRefetcher(() => { hydrated = false; hydrate().catch(() => {}); });
 
 function useCallTasks(): CallTask[] {
   useEffect(() => { hydrate(); }, []);

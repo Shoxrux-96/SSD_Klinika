@@ -25,7 +25,7 @@ export type DebtSummary = {
   partialCount: number;  // bo'lib to'lagan (qisman to'lov qilgan) bemorlar soni
 };
 
-type PaymentLike = { patientId?: string; patientName?: string; total: number; treatmentId?: string };
+type PaymentLike = { patientId?: string; patientName?: string; total: number; treatmentId?: string; serviceId?: string; serviceName?: string };
 
 const keyOf = (patientId?: string | null, patientName?: string | null) => {
   const pid = (patientId ?? '').trim();
@@ -51,27 +51,37 @@ export function computePatientDebts(
   // To'lovlar ikki turga bo'linadi:
   // 1) Muayyan davolash uchun (treatmentId bor) — to'g'ridan-to'g'ri o'sha davolashga qo'llanadi
   //    (bemor kaliti ism/UUID mos kelmasa ham — qarzning "to'lansa ham qotib qolishi" shu bilan hal bo'ladi).
-  // 2) Umumiy to'lov (treatmentId yo'q) — bemor kaliti bo'yicha FIFO pool.
+  // 2) Bog'lanmagan to'lov (treatmentId yo'q) — faqat shu xizmat bor davolashga (serviceId yoki
+  //    nomi mos); boshqa xizmat qarzini yopmaydi (kassa bilan bir xil qoida — kassaLines.ts).
   const paidByTreatment = new Map<string, number>();
-  const paidByPatient = new Map<string, number>();
+  const poolByPatient = new Map<string, Array<{ serviceId?: string; name?: string; left: number }>>();
   for (const p of payments) {
     if (p.treatmentId) {
       paidByTreatment.set(p.treatmentId, (paidByTreatment.get(p.treatmentId) ?? 0) + p.total);
-    } else {
+    } else if (p.total > 0) {
       const k = keyOf(p.patientId, p.patientName);
-      paidByPatient.set(k, (paidByPatient.get(k) ?? 0) + p.total);
+      const arr = poolByPatient.get(k) ?? [];
+      arr.push({ serviceId: p.serviceId || undefined, name: p.serviceName || undefined, left: p.total });
+      poolByPatient.set(k, arr);
     }
   }
 
   const list: DebtRow[] = [];
   for (const [key, trs] of trByPatient) {
     const sorted = [...trs].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-    let pool = paidByPatient.get(key) ?? 0;
+    const pool = poolByPatient.get(key) ?? [];
     for (const t of sorted) {
       const amount = treatmentPayable(t, techSaleByName);
       const targeted = Math.min(amount, paidByTreatment.get(t.id) ?? 0);
-      const fromPool = Math.min(pool, amount - targeted);
-      pool -= fromPool;
+      const ids = new Set(t.serviceIds ?? []);
+      const names = new Set(t.services?.length ? t.services : (t.service ? [t.service] : []));
+      let fromPool = 0;
+      for (const e of pool) {
+        if (fromPool >= amount - targeted) break;
+        if (e.left <= 0 || !((e.serviceId && ids.has(e.serviceId)) || (e.name && names.has(e.name)))) continue;
+        const take = Math.min(e.left, amount - targeted - fromPool);
+        e.left -= take; fromPool += take;
+      }
       const applied = targeted + fromPool;
       const debt = amount - applied;
       if (debt <= 0) continue;
@@ -135,11 +145,13 @@ export function usePatientDebts(): DebtSummary {
             };
           });
         setPayments(list);
-      } catch { if (alive) setPayments([]); }
+      } catch { /* eski ma'lumot saqlanadi */ }
     };
     void load();
-    const t = window.setInterval(load, 15000);
-    return () => { alive = false; window.clearInterval(t); };
+    const onChange = () => { void load(); };
+    window.addEventListener('ssd:data-changed', onChange);
+    const t = window.setInterval(load, 60000);
+    return () => { alive = false; window.clearInterval(t); window.removeEventListener('ssd:data-changed', onChange); };
   }, []);
 
   const todayStr = new Date().toISOString().slice(0, 10);

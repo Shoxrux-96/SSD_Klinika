@@ -28,6 +28,28 @@ function normalizeJshshir(v: unknown): string | null {
   const digits = String(v).replace(/\D/g, "");
   return digits || null;
 }
+
+// --- Kiritish tekshiruvlari ---
+const MAX_NAME_LEN = 200;
+function validName(name: string): string | null {
+  if (name.length > MAX_NAME_LEN) return `Ism ${MAX_NAME_LEN} belgidan oshmasligi kerak`;
+  return null;
+}
+/** Telefon: 9 raqam yoki 998 + 9 raqam (bo'shliq, +, tire e'tiborsiz). */
+function validPhone(phone: string): string | null {
+  const d = phone.replace(/\D/g, "");
+  if (!/^(\d{9}|998\d{9})$/.test(d)) return "Telefon raqami noto'g'ri (masalan: +998 90 123 45 67)";
+  return null;
+}
+/** Tug'ilgan sana: YYYY-MM-DD, haqiqiy sana, 1900 dan bugungacha. */
+function validBirthDate(bd: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(bd)) return "Tug'ilgan sana formati noto'g'ri (YYYY-MM-DD)";
+  const t = Date.parse(bd + "T00:00:00Z");
+  if (!Number.isFinite(t) || new Date(t).toISOString().slice(0, 10) !== bd) return "Tug'ilgan sana noto'g'ri";
+  if (bd < "1900-01-01") return "Tug'ilgan sana juda eski";
+  if (t > Date.now()) return "Tug'ilgan sana kelajakda bo'lishi mumkin emas";
+  return null;
+}
 function validateOptionalJshshir(v: unknown): { ok: true; value: string | null } | { ok: false; error: string } {
   const j = normalizeJshshir(v);
   if (!j) return { ok: true, value: null };
@@ -148,9 +170,12 @@ router.post("/patients", async (req, res) => {
   const gender = b.gender ? String(b.gender).trim() : "";
   const birthDate = b.birthDate ? String(b.birthDate).trim() : "";
   if (!name) return res.status(400).json({ error: "To'liq ism majburiy" });
+  { const e = validName(name); if (e) return res.status(400).json({ error: e }); }
   if (!phone || phone === "+998") return res.status(400).json({ error: "Telefon raqami majburiy" });
+  { const e = validPhone(phone); if (e) return res.status(400).json({ error: e }); }
   if (gender !== "erkak" && gender !== "ayol") return res.status(400).json({ error: "Jinsini tanlang" });
   if (!birthDate) return res.status(400).json({ error: "Tug'ilgan sana majburiy" });
+  { const e = validBirthDate(birthDate); if (e) return res.status(400).json({ error: e }); }
   const jv = validateOptionalJshshir(b.jshshir);
   if (!jv.ok) return res.status(400).json({ error: jv.error });
   const geo = await resolveGeo(b);
@@ -202,11 +227,13 @@ async function updatePatient(req: any, res: any) {
   if (patch.fullName !== undefined) {
     const name = String(patch.fullName).trim();
     if (!name) return res.status(400).json({ error: "To'liq ism majburiy" });
+    { const e = validName(name); if (e) return res.status(400).json({ error: e }); }
     patch.fullName = name;
   }
   if (patch.phone !== undefined) {
     const phone = String(patch.phone).trim();
     if (!phone || phone === "+998") return res.status(400).json({ error: "Telefon raqami majburiy" });
+    { const e = validPhone(phone); if (e) return res.status(400).json({ error: e }); }
     const phoneDup = await findPhoneDuplicate(phone, req.params.id);
     if (phoneDup) return res.status(409).json({ error: "Bu telefon raqamli boshqa bemor allaqachon mavjud: " + phoneDup.fullName, existingId: phoneDup.id });
     patch.phone = phone;
@@ -219,6 +246,7 @@ async function updatePatient(req: any, res: any) {
   if (patch.birthDate !== undefined) {
     const bd = String(patch.birthDate ?? "").trim();
     if (!bd) return res.status(400).json({ error: "Tug'ilgan sana majburiy" });
+    { const e = validBirthDate(bd); if (e) return res.status(400).json({ error: e }); }
     patch.birthDate = bd;
   }
   if (patch.jshshir !== undefined) {

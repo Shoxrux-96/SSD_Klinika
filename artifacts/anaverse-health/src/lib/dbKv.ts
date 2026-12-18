@@ -74,6 +74,19 @@ export function makeKvStore<T>(key: string, initial: T) {
     }
   }
 
+  // Real-time: server o'zgarishi signalida (ssd:data-changed) qiymatni qayta o'qiymiz.
+  let pending: number | undefined;
+  if (typeof window !== 'undefined') {
+    window.addEventListener('ssd:data-changed', () => {
+      if (!remotePulled) return; // hali ishlatilmagan store
+      window.clearTimeout(pending);
+      pending = window.setTimeout(async () => {
+        const v = await kvGet<T>(key);
+        if (v != null && JSON.stringify(v) !== JSON.stringify(state)) { state = v; writeLs(); emit(); }
+      }, 300);
+    });
+  }
+
   return {
     get(): T {
       hydrateLs();

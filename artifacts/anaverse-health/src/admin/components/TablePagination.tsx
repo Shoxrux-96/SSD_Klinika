@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 
 export const PAGE_SIZES = [15, 30, 50] as const;
-export type PageSize = (typeof PAGE_SIZES)[number];
+export type PageSize = number;
 
-export function usePagination<T>(rows: T[], deps: unknown[] = []) {
-  const [pageSize, setPageSize] = useState<PageSize>(15);
+export function usePagination<T>(rows: T[], deps: unknown[] = [], initialSize: number = 15) {
+  const [pageSize, setPageSize] = useState<PageSize>(initialSize);
   const [page, setPage] = useState(1);
   const total = rows.length;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -23,8 +23,9 @@ export function usePagination<T>(rows: T[], deps: unknown[] = []) {
 }
 
 export function TablePagination({
-  page, totalPages, total, start, end, pageSize, setPage, setPageSize,
+  page, totalPages, total, start, end, pageSize, setPage, setPageSize, sizes = PAGE_SIZES,
 }: {
+  sizes?: readonly number[];
   page: number;
   totalPages: number;
   total: number;
@@ -42,13 +43,13 @@ export function TablePagination({
     }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#475569' }}>
         <span>Qatorlar:</span>
-        {PAGE_SIZES.map((n) => (
+        {sizes.map((n) => (
           <button
             key={n}
             type="button"
             className={`admin-btn ${pageSize === n ? 'admin-btn-primary' : 'admin-btn-ghost'}`}
             style={{ padding: '4px 10px' }}
-            onClick={() => setPageSize(n)}
+            onClick={() => setPageSize(n as PageSize)}
           >{n}</button>
         ))}
       </div>

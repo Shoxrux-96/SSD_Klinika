@@ -44,6 +44,7 @@ export function AdminTreatments() {
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteErr, setDeleteErr] = useState<string | null>(null);
   const [tab, setTab] = useState<'ambulator' | 'statsionar'>('ambulator');
+  const [statSlot, setStatSlot] = useState<HTMLSpanElement | null>(null); // "Yangi statsionar" tugmasi uchun joy
   // Faqat admin davolash yozuvini o'chira oladi
   const canDelete = user?.role === 'admin';
 
@@ -100,20 +101,20 @@ export function AdminTreatments() {
           <h1>Davolash tarixi</h1>
           <p>Barcha davolash kartalari, tashxislar va kuzatuvdagi bemorlar.</p>
         </div>
-        {tab === 'ambulator' && (
-          <div className="admin-page-actions">
-            <button className="admin-btn admin-btn-primary" onClick={() => navigate('/admin/treatments/new')}><Plus size={15} /> Yangi davolash</button>
+        <div className="admin-page-actions" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginLeft: 'auto' }}>
+          <div className="patients-tabs" style={{ marginBottom: 0 }}>
+            <button className={tab === 'ambulator' ? 'active' : ''} onClick={() => setTab('ambulator')}>Ambulator</button>
+            <button className={tab === 'statsionar' ? 'active' : ''} onClick={() => setTab('statsionar')}>Statsionar (yotib davolanish)</button>
           </div>
-        )}
-      </div>
-
-      <div className="patients-tabs" style={{ marginBottom: 14 }}>
-        <button className={tab === 'ambulator' ? 'active' : ''} onClick={() => setTab('ambulator')}>Ambulator</button>
-        <button className={tab === 'statsionar' ? 'active' : ''} onClick={() => setTab('statsionar')}>Statsionar (yotib davolanish)</button>
+          {tab === 'statsionar' && <span ref={setStatSlot} style={{ display: 'contents' }} />}
+          {tab === 'ambulator' && (
+            <button className="admin-btn admin-btn-primary" onClick={() => navigate('/admin/treatments/new')}><Plus size={15} /> Yangi davolash</button>
+          )}
+        </div>
       </div>
 
       {tab === 'statsionar' ? (
-        <section className="admin-card"><StationaryTreatments onlyDoctor={onlyMine ? { id: user?.id ?? '', name: myName } : undefined} /></section>
+        <section className="admin-card"><StationaryTreatments actionSlot={statSlot} onlyDoctor={onlyMine ? { id: user?.id ?? '', name: myName } : undefined} /></section>
       ) : (
       <section className="admin-card">
         <div className="tr-toolbar">
@@ -166,7 +167,7 @@ export function AdminTreatments() {
                 <th>Sana</th>
                 <th className="admin-cell-right">Jami summa</th>
                 <th>Holat</th>
-                <th className="admin-cell-right">Amallar</th>
+                <th className="admin-cell-right" style={{ minWidth: 120 }}>Amallar</th>
               </tr>
             </thead>
             <tbody>
@@ -184,7 +185,7 @@ export function AdminTreatments() {
                   <td>{t.date}</td>
                   <td className="admin-cell-right"><strong>{formatSom(treatmentGrandTotal(t, techSaleByName))}</strong></td>
                   <td><span className={`admin-chip chip-${t.status === 'yakunlandi' ? 'ok' : t.status === 'davolanmoqda' ? 'wait' : 'muted'}`}>{t.status}</span></td>
-                  <td className="admin-cell-right"><div className="tr-actions">
+                  <td className="admin-cell-right" style={{ whiteSpace: 'nowrap', minWidth: 120 }}><div className="tr-actions">
                     <button className="admin-icon-btn sm" aria-label="Ko'rish" title="Tibbiy karta" onClick={() => setViewing(t)}><Eye size={14} /></button>
                     {(() => {
                       // 1 kunlik grace: yakunlangan bo'lsa ham, davolash sanasi bugun yoki
@@ -299,11 +300,11 @@ const trDelCss = `
 .trdel-err { background:#fef2f2; border:1px solid #fecaca; color:#b91c1c; border-radius:8px; padding:8px 10px; font-size:12.5px; margin-bottom:12px; }
 .trdel-actions { display:flex; gap:10px; justify-content:center; }
 .tr-actions {
-  display: flex !important;
+  display: inline-flex !important;
   flex-direction: row !important;
   align-items: center !important;
   justify-content: flex-end !important;
-  gap: 6px !important;
+  gap: 4px !important;
   flex-wrap: nowrap !important;
   white-space: nowrap !important;
 }
@@ -311,6 +312,10 @@ const trDelCss = `
   display: inline-grid !important;
   flex: 0 0 auto !important;
   margin: 0 !important;
+}
+td:has(.tr-actions) {
+  white-space: nowrap !important;
+  min-width: 120px !important;
 }
 .admin-icon-btn-danger:hover { background:#fef2f2 !important; color:#dc2626 !important; border-color:#fecaca !important; }
 .admin-btn-danger { background:#dc2626; border:1px solid #dc2626; color:#fff; display:inline-flex; align-items:center; gap:6px; }

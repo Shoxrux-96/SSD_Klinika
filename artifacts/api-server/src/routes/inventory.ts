@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import { techProductsTable, techOrdersTable, techJobsTable, attendanceTable, db } from "@workspace/db";
+import { techProductsTable, techOrdersTable, attendanceTable, employeesTable, db } from "@workspace/db";
 import { crudRouter } from "../lib/crud";
 
 const router: IRouter = Router();
@@ -25,12 +25,35 @@ router.use(crudRouter({
 }));
 
 // --- Attendance — davomat (hodim × sana)
-router.get("/attendance", async (_req, res) => {
-  const rows = await db.select().from(attendanceTable);
-  res.json(rows);
+// Maxfiylik: admin/registrator/kassir (davomatni boshqaradi) hammasini ko'radi;
+// boshqa rollar faqat O'ZINING davomatini oladi.
+const ATTENDANCE_MANAGERS = new Set(["admin", "registrator", "kassir"]);
+function attendanceScope(req: any): { all: boolean; meId?: string } {
+  const u = req.authUser as { sub?: string; role?: string } | undefined;
+  // authUser yo'q = API kalit rejimi (rbac.ts allaqachon ruxsat bergan) — to'liq ro'yxat.
+  return { all: !u || (!!u.role && ATTENDANCE_MANAGERS.has(u.role)), meId: u?.sub };
+}
+
+// Hodim ishga qo'shilgan sana (O'zbekiston vaqti, UTC+5) — shu sanadan oldingi davomat hisobga olinmaydi.
+const joinYmd = (addedAt: number) => new Date(Number(addedAt) + 5 * 3600_000).toISOString().slice(0, 10);
+async function joinDates(): Promise<Map<string, string>> {
+  const rows = await db.select({ id: employeesTable.id, addedAt: employeesTable.addedAt }).from(employeesTable);
+  return new Map(rows.map((r) => [r.id, joinYmd(r.addedAt)]));
+}
+
+router.get("/attendance", async (req, res) => {
+  const { all, meId } = attendanceScope(req);
+  if (!all && !meId) return res.json([]);
+  const rows = all
+    ? await db.select().from(attendanceTable)
+    : await db.select().from(attendanceTable).where(eq(attendanceTable.employeeId, meId!));
+  const jd = await joinDates();
+  res.json(rows.filter((r) => { const j = jd.get(r.employeeId); return !j || r.date >= j; }));
 });
 
 router.get("/attendance/:employeeId/:date", async (req, res) => {
+  const { all, meId } = attendanceScope(req);
+  if (!all && req.params.employeeId !== meId) return res.status(403).json({ error: "Forbidden" });
   const [row] = await db.select().from(attendanceTable).where(
     and(eq(attendanceTable.employeeId, req.params.employeeId), eq(attendanceTable.date, req.params.date)),
   );
@@ -45,6 +68,10 @@ router.post("/attendance", async (req, res) => {
   const status = String(b.status ?? "");
   if (!employeeId || !date || !["keldi", "kech", "kelmagan"].includes(status)) {
     return res.status(400).json({ error: "employeeId, date (YYYY-MM-DD), status (keldi|kech|kelmagan) kerak" });
+  }
+  const [emp] = await db.select({ addedAt: employeesTable.addedAt }).from(employeesTable).where(eq(employeesTable.id, employeeId));
+  if (emp && date < joinYmd(emp.addedAt)) {
+    return res.status(400).json({ error: `Hodim ${joinYmd(emp.addedAt)} sanasida qo'shilgan — undan oldingi kunga davomat belgilab bo'lmaydi` });
   }
   // Mavjud bo'lsa — qaytarish; yangi — qo'shish (idempotent, lekin status o'zgarmaydi)
   const [existing] = await db.select().from(attendanceTable).where(

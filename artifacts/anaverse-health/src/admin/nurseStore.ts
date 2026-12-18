@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react';
+import { tokenRole, canReadNurseJobs, canReadNurseServices } from '../lib/tokenRole';
 import { registerRefetcher } from './realtime';
 
 // Hamshira xizmatlari katalogi — admin yaratadi va narx belgilaydi.
@@ -63,6 +64,7 @@ let svcHydrated = false;
 async function svcHydrate() {
   if (svcHydrated || typeof window === 'undefined') return;
   svcHydrated = true;
+  if (!canReadNurseServices(tokenRole())) return; // RBAC: shifokor/laborant/texnik uchun yo'q
   try {
     const rows = await api<any[]>('/nurse-services');
     svcState = (Array.isArray(rows) ? rows : []).map(svcFromApi).sort((a, b) => a.name.localeCompare(b.name));
@@ -131,6 +133,7 @@ let jobHydrated = false;
 async function jobHydrate() {
   if (jobHydrated || typeof window === 'undefined') return;
   jobHydrated = true;
+  if (!canReadNurseJobs(tokenRole())) return; // RBAC: shifokor/laborant/texnik uchun yo'q
   try {
     const rows = await api<any[]>('/nurse-jobs');
     jobState = (Array.isArray(rows) ? rows : []).map(jobFromApi).sort((a, b) => b.createdAt - a.createdAt);

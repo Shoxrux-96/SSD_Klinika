@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react';
+import { tokenRole, canReadAllTransactions } from '../lib/tokenRole';
 import { registerRefetcher } from './realtime';
 
 /* ---------- shared helpers ---------- */
@@ -7,7 +8,12 @@ async function api<T = any>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) },
   });
-  if (!res.ok) throw new Error(`API ${path} failed: ${res.status}`);
+  if (!res.ok) {
+    // Server tushuntirgan xabar (masalan "to'langan xizmatni olib tashlab bo'lmaydi") foydalanuvchiga yetsin.
+    let msg = `API ${path} failed: ${res.status}`;
+    try { const j = await res.clone().json(); if (j && typeof j.error === 'string') msg = j.error; } catch { /* ignore */ }
+    throw new Error(msg);
+  }
   if (res.status === 204) return undefined as T;
   const text = await res.text();
   return text ? (JSON.parse(text) as T) : (undefined as T);
@@ -25,15 +31,19 @@ export type AdmissionTests = {
 // --- Davolashning texnik qismi (bemor to'laydigan) — YAGONA manba ---
 // Texnik mahsulot: soni × sotuv narxi (salePrice).  Texnik buyurtma: hodim xizmati summasi.
 export function treatmentTechAmount(
-  t: { techOrderEnabled?: boolean; techOrderItems?: TechOrderItem[] } | null | undefined,
+  t: { techOrderEnabled?: boolean; techOrderItems?: TechOrderItem[]; techStaffItems?: TechStaffItem[] } | null | undefined,
   salePriceByName: Map<string, number>,
 ): number {
-  // Bemor to'lovidagi texnik qism — faqat mahsulotlar (toj, keramika).
-  // Texnik xodim summasi endi bemor to'loviga qo'shilmaydi: texnik xodim
-  // daromadi xizmat biriktirish (assignments) orqali kassa to'lovidan ulush
-  // sifatida keladi. techStaffItems maydoni eski yozuvlar uchun saqlanadi.
+  // Bemor to'lovidagi texnik qism — mahsulotlar (toj, keramika).
+  // Yangi davolashlarda texnik xodim summasi bemor to'loviga qo'shilmaydi: texnik
+  // daromadi techOrder ulushi sifatida kassa to'lovidan keladi. ESKI yozuvlarda
+  // (techStaffItems) esa texnik ish narxi bemordan olingan — uni qarzdan tashlab
+  // yuborsak, to'langan davolash "ortiqcha to'langan" bo'lib ko'rinadi. Shuning
+  // uchun eski techStaffItems summasi ham bemor to'loviga kiradi (yangi kod uni yozmaydi).
   if (!t || !t.techOrderEnabled) return 0;
-  return (t.techOrderItems ?? []).reduce((s, it) => s + (Number(it.qty) || 0) * (salePriceByName.get(it.name) ?? 0), 0);
+  const products = (t.techOrderItems ?? []).reduce((s, it) => s + (Number(it.qty) || 0) * (salePriceByName.get(it.name) ?? 0), 0);
+  const legacyStaff = (t.techStaffItems ?? []).reduce((s, it) => s + (Number(it.amount) || 0), 0);
+  return products + legacyStaff;
 }
 
 // Bemorning QARZI (to'lashi kerak bo'lgan qolgan summa): jami − laboratoriyada allaqachon to'langan qism.
@@ -76,6 +86,20 @@ export type Treatment = {
   techOrderEnabled?: boolean;
   techOrderItems?: TechOrderItem[];
   techStaffItems?: TechStaffItem[];
+  // Navbat orqali kelgan lab tahlilini kabinetga chaqirgan laborant (notes ichida).
+  laborant?: string;
+  laborantId?: string;
+  // Oqim maydonlari (notes ichida):
+  serviceIds?: string[];
+  appointmentId?: string;      // bog'langan navbat/qabul id
+  servicePrices?: Record<string, number>; // xizmat id → yozilgan paytdagi narx (kassa qatorlari)
+  serviceCounts?: Record<string, number>;
+  kind?: 'lab_referral' | 'referral'; // yo'naltirish yozuvi (lab yoki boshqa xodim)
+  referredBy?: string;         // yo'naltirgan shifokor (ism)
+  referredById?: string;
+  parentTreatmentId?: string;
+  labReferralIds?: string[];   // shu davolashdan yaratilgan lab yozuvlari
+  cancelled?: boolean;
   doctor: string;
   date: string;
   status: TreatmentStatus;
@@ -179,7 +203,7 @@ export function useTreatments(): Treatment[] {
 export async function addTreatment(t: Omit<Treatment, 'id'>) {
   const created = await api<any>('/treatments', {
     method: 'POST',
-    body: JSON.stringify(trToApi({ ...t, id: `T-${Date.now().toString(36).toUpperCase()}` as any })),
+    body: JSON.stringify(trToApi({ ...t, id: ((t as any).id ?? `T-${Date.now().toString(36).toUpperCase()}`) as any })),
   });
   const row = trFromApi(created);
   trState = [row, ...trState];
@@ -207,6 +231,7 @@ export async function updateTreatment(id: string, patch: Partial<Treatment>) {
 async function autoDeferIfUnpaid(t: Treatment) {
   // Transaction mavjudmi (shu treatment uchun to'lov qilinganmi)?
   let txns: any[] = [];
+  if (!canReadAllTransactions(tokenRole())) return; // shifokor /transactions o'qiy olmaydi
   try { txns = await api<any[]>('/transactions'); } catch { return; }
   const paid = txns.some((x) => {
     if (x.type !== 'income') return false;

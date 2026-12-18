@@ -108,7 +108,8 @@ export function AdminAudit() {
     load();
     // Real-time — har 30 soniyada yangilash
     const id = setInterval(load, 30000);
-    return () => clearInterval(id);
+    window.addEventListener('ssd:data-changed', load);
+    return () => { clearInterval(id); window.removeEventListener('ssd:data-changed', load); };
   }, []);
 
   const actorName = (id: string | null): string => {

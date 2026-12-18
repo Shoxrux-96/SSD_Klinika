@@ -15,8 +15,7 @@ import { useStationaryEarnings, attributeStationaryEarnings } from '../stationar
 import { useNurseJobs } from '../nurseStore';
 import { usePaymentRows } from '../paymentsStore';
 import {
-  treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings, labReferralBonus, techReferralBonus, DEFAULT_LAB_BONUS,
-} from '../earnings';
+  treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings, labReferralBonus, techReferralBonus, DEFAULT_LAB_BONUS, defaultLabBonus, makeLabContext } from '../earnings';
 
 type Period = 'daily' | 'monthly' | 'yearly';
 
@@ -159,7 +158,7 @@ export function AdminPayroll({
   subtitle,
   allStaff = false,
 }: { title?: string; subtitle?: string; allStaff?: boolean } = {}) {
-  const employees = useEmployees().filter((e) => !e.archived);
+  const employees = useEmployees().filter((e) => !e.archived && e.role !== 'admin');
   const services = useServices();
   const payroll = usePayroll();
   const attendance = useAttendance();
@@ -190,6 +189,7 @@ export function AdminPayroll({
   const serviceByName = useMemo(() => new Map(services.map((s) => [s.name, s])), [services]);
   const assignments = useAssignments();
   const shareFor = useMemo(() => makeShareLookup(employees, services, assignments), [employees, services, assignments]);
+  const labCtx = useMemo(() => makeLabContext(employees, services, assignments, treatments as any), [employees, services, assignments, treatments]);
   const techPriceByName = useMemo(() => {
     const m = new Map<string, number>();
     techProducts.forEach((p) => m.set(p.name, p.salePrice));
@@ -213,7 +213,7 @@ export function AdminPayroll({
 
         // ---- Barcha daromad qismlari ../earnings.ts dagi YAGONA formulalardan ----
         // Davolash ulushi — KASSA TO'LOVI asosida (real tushgan pul).
-        const treat = treatShareFromPayments(payments, from, to, e.id, e.fullName, shareFor, stationaryIds);
+        const treat = treatShareFromPayments(payments, from, to, e.id, e.fullName, shareFor, stationaryIds, labCtx.ownColumnIds);
         const revenue = treat.revenue;
         const shareAmount = treat.total;
         // Xizmat soni — pul bilan BIR MANBADAN (oldin qabullar soni ko'rsatilardi).
@@ -258,16 +258,15 @@ export function AdminPayroll({
         // Statsionar — API, kassaga to'langan ulush asosida.
         const stat = attributeStationaryEarnings(statEarnRows, from, to, e.id, e.fullName);
         // Laboratoriyaga yo'naltirish bonusi.
-        const labRef = labReferralBonus(labTests, from, to, e.id, e.fullName, entry?.labBonus ?? DEFAULT_LAB_BONUS);
+        const labRef = labReferralBonus(labTests, from, to, e.id, e.fullName, entry?.labBonus ?? defaultLabBonus(e.role), { treatments: treatments as any[], payments: payments });
         const labBonus = labRef.total, labRefCount = labRef.count;
         // Laborant — o'zi bajargan lab tahlillari.
-        const lab = labWorkEarnings(payments, labTests, serviceByName, shareFor, from, to, e.id, e.fullName);
+        const lab = labWorkEarnings(payments, labTests, serviceByName, shareFor, from, to, e.id, e.fullName, labCtx);
         const labWork = lab.total, labWorkCount = lab.count;
         // Hamshira — nurse_jobs.
-        const nurse = nurseEarnings(nurseJobs, from, to, e.id);
+        const nurse = nurseEarnings(nurseJobs, from, to, e.id, { payments: payments, nurseIds: labCtx.nurseIds, shareFor: shareFor });
         const nurseAmount = nurse.total;
-        // Texnik — xizmat biriktirish (assignments) orqali to'lovdan ulush.
-        const tech = techShareFromPayments(payments, services, assignments, from, to, e.id);
+        const tech = techShareFromPayments(payments, services, assignments, from, to, e.id, treatments, labCtx.texnikIds);
         const techShare = tech.total, techWorkCount = tech.count;
         const techRef = techReferralBonus(treatments, from, to, e.id, e.fullName, entry?.techBonus ?? 0);
         const techRefBonus = techRef.total, techRefCount = techRef.count;
@@ -297,7 +296,7 @@ export function AdminPayroll({
           techRows: tech.rows,
         };
       });
-  }, [employees, payments, stationaryIds, serviceByName, shareFor, payroll, from, to, period, query, treatments, techPriceByName, statEarnRows, labTests, nurseJobs, allStaff]);
+  }, [employees, payments, stationaryIds, serviceByName, shareFor, labCtx, payroll, from, to, period, query, treatments, techPriceByName, statEarnRows, labTests, nurseJobs, allStaff, attendance]);
 
   const serviceRows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -315,9 +314,9 @@ export function AdminPayroll({
         const s = salaryInRange(e.id, gross, from, to);
 
         // ../earnings.ts — medicalRows bilan AYNI formulalar.
-        const lab = labWorkEarnings(payments, labTests, serviceByName, shareFor, from, to, e.id, e.fullName);
-        const nurse = nurseEarnings(nurseJobs, from, to, e.id);
-        const tech = techShareFromPayments(payments, services, assignments, from, to, e.id);
+        const lab = labWorkEarnings(payments, labTests, serviceByName, shareFor, from, to, e.id, e.fullName, labCtx);
+        const nurse = nurseEarnings(nurseJobs, from, to, e.id, { payments: payments, nurseIds: labCtx.nurseIds, shareFor: shareFor });
+        const tech = techShareFromPayments(payments, services, assignments, from, to, e.id, treatments, labCtx.texnikIds);
         const labWork = lab.total, labWorkCount = lab.count;
         const nurseAmount = nurse.total;
         const techShare = tech.total, techWorkCount = tech.count;
@@ -332,7 +331,7 @@ export function AdminPayroll({
           payTotal: s.net + extra,
         };
       });
-  }, [employees, payroll, attendance, from, to, query, period, anchor, labTests, serviceByName, shareFor, nurseJobs]);
+  }, [employees, payroll, attendance, from, to, query, period, anchor, labTests, serviceByName, shareFor, labCtx, nurseJobs, payments]);
 
   const medTotals = useMemo(() => medicalRows.reduce((a, r) => ({
     base: a.base + r.baseProrated,
@@ -697,6 +696,7 @@ export function AdminPayroll({
           <SalaryModal
             employeeName={emp.fullName}
             isTech={emp.role === 'texnik' || emp.position === 'Texnik xodim'}
+            labBonusDefault={defaultLabBonus(emp.role)}
             entry={payroll[emp.id]}
             onClose={() => setEditing(null)}
             onSave={(data) => { upsertEntry({ employeeId: emp.id, ...data }); setEditing(null); }}
@@ -893,9 +893,10 @@ function DoctorDetail({
 }
 
 export function SalaryModal({
-  employeeName, isTech = false, entry, onClose, onSave,
+  employeeName, isTech = false, labBonusDefault = DEFAULT_LAB_BONUS, entry, onClose, onSave,
 }: {
   employeeName: string;
+  labBonusDefault?: number;
   isTech?: boolean;
   entry: PayrollEntry | undefined;
   onClose: () => void;
@@ -903,7 +904,7 @@ export function SalaryModal({
 }) {
   const [baseSalary, setBaseSalary] = useState<number>(entry?.baseSalary ?? 0);
   const [currency, setCurrency] = useState<'som' | 'rubl' | 'dollar'>(entry?.currency ?? 'som');
-  const [labBonus, setLabBonus] = useState<number>(entry?.labBonus ?? DEFAULT_LAB_BONUS);
+  const [labBonus, setLabBonus] = useState<number>(entry?.labBonus ?? labBonusDefault);
   const [techBonus, setTechBonus] = useState<number>(entry?.techBonus ?? 0);
   const [note, setNote] = useState(entry?.note ?? '');
 
@@ -939,10 +940,10 @@ export function SalaryModal({
           {!isTech && (
             <label>
               <span>Laboratoriyaga yo'naltirish bonusi — shifokor (har bemor uchun, so'm)</span>
-              <input type="number" min={0} value={labBonus} onChange={(e) => setLabBonus(Number(e.target.value))} placeholder={`Masalan: ${DEFAULT_LAB_BONUS}`} />
+              <input type="number" min={0} value={labBonus} onChange={(e) => setLabBonus(Number(e.target.value))} placeholder={`Masalan: ${labBonusDefault}`} />
               {(entry?.labBonus === undefined || entry?.labBonus === null) && (
                 <small style={{ color: '#b45309', fontSize: 11, display: 'block', marginTop: 4 }}>
-                  ⚠️ Admin belgilamagan — tizim standart qiymatini ishlatmoqda ({DEFAULT_LAB_BONUS.toLocaleString('uz-UZ')} so'm). Aniq qiymat belgilang.
+                  ⚠️ Admin belgilamagan — tizim standart qiymatini ishlatmoqda ({labBonusDefault.toLocaleString('uz-UZ')} so'm). Aniq qiymat belgilang.
                 </small>
               )}
             </label>

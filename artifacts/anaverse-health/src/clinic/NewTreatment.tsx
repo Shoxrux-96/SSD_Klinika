@@ -2,8 +2,7 @@ import { useEffect, useMemo } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
-import { useTreatments, type TreatmentStatus } from '../admin/clinicalData';
-import { useQueue, removeFromQueue, setQueueStatus } from '../admin/store';
+import { useTreatments } from '../admin/clinicalData';
 import { TreatmentWizard } from '../admin/pages/TreatmentWizard';
 
 type Props = {
@@ -11,20 +10,17 @@ type Props = {
   basePath?: string;
   // Shifokorni avtomatik joriy foydalanuvchiga belgilash (klinika rollari)
   selfDoctor?: boolean;
-  // Navbatdagi keyingi bemorni avtomatik qabul qilish (klinika rollari)
-  queueAutoPick?: boolean;
 };
 
 // "Yangi davolash" / "Davolashni tahrirlash" — modal emas, sidebar ichidagi to'liq sahifa.
 // Barcha rollarda ishlatiladi. Stomatolog tish kartasi qadamida 3D maketni ko'radi.
-export function NewTreatment({ basePath = '/clinic/treatments', selfDoctor = true, queueAutoPick = true }: Props) {
+export function NewTreatment({ basePath = '/clinic/treatments', selfDoctor = true }: Props) {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const editId = params.get('id');
   const patientParam = params.get('patient') || undefined;
   const treatments = useTreatments();
-  const queue = useQueue();
 
   // Davolash yozuvini yaratish/tahrirlash faqat shifokor rollariga. Hamshira/laborant — faqat ko'rish:
   // to'g'ridan-to'g'ri URL bilan kelsa ham, ro'yxatga qaytariladi.
@@ -33,30 +29,17 @@ export function NewTreatment({ basePath = '/clinic/treatments', selfDoctor = tru
     if (!canEditTreatment) navigate(basePath, { replace: true });
   }, [canEditTreatment, basePath, navigate]);
 
-  const existing = useMemo(
-    () => (editId ? treatments.find((t) => t.id === editId) : undefined),
-    [editId, treatments],
-  );
+  // Bitta tashrif = bitta davolash yozuvi: bemor oldindan tanlangan bo'lsa va shu shifokorning
+  // bugungi yakunlanmagan yozuvi bo'lsa — o'sha tahrirlanadi (kassada takror qarz chiqmasin).
+  const existing = useMemo(() => {
+    if (editId) return treatments.find((t) => t.id === editId);
+    if (!patientParam) return undefined;
+    const today = new Date().toISOString().slice(0, 10);
+    return treatments.find((t) => !t.kind && !t.cancelled && t.doctor === user?.fullName
+      && t.date === today && t.status !== 'yakunlandi' && t.patient === patientParam);
+  }, [editId, treatments, patientParam, user]);
 
-  // Shu shifokor navbatidagi keyingi bemor (avto-qabul) — faqat klinika rollarida.
-  const nextInQueue = useMemo(() => {
-    if (existing || !queueAutoPick) return undefined;
-    const mine = queue.filter((q) => q.doctor === user?.fullName && q.status !== 'tugatildi');
-    return mine.find((q) => q.status === 'kabinetda') ?? mine.find((q) => q.status === 'navbatda');
-  }, [queue, user, existing, queueAutoPick]);
-
-  // Ochilganda navbatdagi bemorni "kabinetda" holatiga o'tkazamiz.
-  useEffect(() => {
-    if (nextInQueue && nextInQueue.status === 'navbatda') setQueueStatus(nextInQueue.id, 'kabinetda');
-    // faqat birinchi yuklanishda
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  function handleSaved({ status }: { patient: string; doctor: string; status: TreatmentStatus }) {
-    if (nextInQueue) {
-      if (status === 'yakunlandi') removeFromQueue(nextInQueue.id);
-      else if (status === 'rejalashtirildi') setQueueStatus(nextInQueue.id, 'navbatda');
-    }
+  function handleSaved() {
     navigate(basePath);
   }
 
@@ -72,9 +55,10 @@ export function NewTreatment({ basePath = '/clinic/treatments', selfDoctor = tru
         </div>
       </div>
       <TreatmentWizard
+        key={existing?.id ?? 'new'}
         asPage
         existing={existing}
-        initialPatient={!existing ? (patientParam ?? (nextInQueue ? nextInQueue.patient : undefined)) : undefined}
+        initialPatient={!existing ? patientParam : undefined}
         initialDoctor={selfDoctor ? user?.fullName : undefined}
         onClose={() => navigate(basePath)}
         onSaved={handleSaved}

@@ -78,10 +78,10 @@ app.use(express.json({ limit: "256kb" }));
 app.use(express.urlencoded({ extended: true, limit: "256kb" }));
 
 // --- Global rate limit (DDoS/DoS himoyasi) ---
-// Har IP uchun 1 daqiqada 300 so'rov. Admin UI'ning normal ish hajmidan katta, lekin avtomat skanerni to'xtatadi.
+// Har IP uchun 1 daqiqada 3000 so'rov (sekundiga 50 ta). Sahifa ochilishi ~100 ta GET, har o'zgarishdan keyin real-time qayta yuklash ham shuncha — klinika bitta IP ortida ishlaydi, shuning uchun limit keng; avtomat skanerni baribir to'xtatadi.
 const globalLimiter = rateLimit({
   windowMs: 60 * 1000,
-  limit: Number(process.env.RATE_LIMIT_PER_MIN ?? 300),
+  limit: Number(process.env.RATE_LIMIT_PER_MIN ?? 3000),
   standardHeaders: "draft-7",
   legacyHeaders: false,
   message: { error: "Juda ko'p so'rov. Birozdan keyin qayta urining." },

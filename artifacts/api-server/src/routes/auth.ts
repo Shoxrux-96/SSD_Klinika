@@ -19,10 +19,12 @@ const JWT_EXPIRES_IN_SEC = 8 * 60 * 60; // 8 soat
 const LOCKOUT_WINDOW_MS = 15 * 60 * 1000; // 15 daqiqa
 const LOCKOUT_MAX_FAILURES = 5; // 15 daqiqada 5 ta xato = qulflash
 
-// Brute-force himoyasi: har IP uchun 15 daqiqada 20 urinish
+// Brute-force himoyasi: har IP uchun 15 daqiqada 60 ta XATO urinish. Muvaffaqiyatli kirishlar
+// sanalmaydi — klinikadagi barcha xodimlar bitta IP dan kiradi. Hisob bo'yicha qulflash alohida (5 xato).
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  limit: 20,
+  limit: 60,
+  skipSuccessfulRequests: true,
   standardHeaders: "draft-7",
   legacyHeaders: false,
   message: { error: "Juda ko'p urinish. 15 daqiqadan so'ng qayta urining." },
@@ -52,7 +54,7 @@ const ROLE_HOME: Record<string, string> = {
   registrator: "/reception",
   kassir: "/cashier",
   hamshira: "/clinic",
-  texnik: "/admin/my-earnings",
+  texnik: "/admin",
   hodim: "/no-access",
 };
 

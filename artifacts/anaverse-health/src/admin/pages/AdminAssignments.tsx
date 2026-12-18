@@ -11,7 +11,8 @@ import {
 } from '../store';
 import { typeKeyFor } from './EmployeeList';
 
-// Xizmat biriktiriladigan hodimlar: shifokor, stomatolog va laborant
+// Xizmat biriktiriladigan hodimlar: shifokor, stomatolog, laborant va texnik hodim.
+// Texnik hodimning ulushi (%) har bir xizmat uchun admin tomonidan shu yerda belgilanadi.
 const ASSIGNABLE = ['shifokor', 'stomatolog', 'laborant', 'texnik'];
 const ROLE_LABEL: Record<string, string> = { shifokor: 'Shifokor', stomatolog: 'Stomatolog', laborant: 'Laborant', texnik: 'Texnik hodim' };
 
@@ -62,12 +63,17 @@ export function AdminAssignments() {
   const assignments = useAssignments();
 
   const activeEmployees = employees.filter((e) => !e.archived && ASSIGNABLE.includes(typeKeyFor(e.category, e.role)));
-  const activeServices = services.filter((s) => !s.archived);
+  // Biriktirilmaydigan xizmatlar (hamshira xizmatlari) — hech kimga biriktirilmaydi, alohida ko'rsatiladi.
+  const fixedCats = new Set(categories.filter((c) => /hamshira/i.test(c.name)).map((c) => c.id));
+  const activeServices = services.filter((s) => !s.archived && !fixedCats.has(s.categoryId));
+  const fixedServices = services.filter((s) => !s.archived && fixedCats.has(s.categoryId));
+  const [showFixed, setShowFixed] = useState(false);
 
   const [selectedId, setSelectedId] = useState<string>(activeEmployees[0]?.id ?? '');
   const [empQuery, setEmpQuery] = useState('');
   const [svcQuery, setSvcQuery] = useState('');
   const [catFilter, setCatFilter] = useState<string>('all');
+  const [assignFilter, setAssignFilter] = useState<'all' | 'assigned' | 'unassigned'>('all');
 
   const filteredEmployees = useMemo(() => {
     const q = empQuery.trim().toLowerCase();
@@ -89,8 +95,13 @@ export function AdminAssignments() {
     const q = svcQuery.trim().toLowerCase();
     return activeServices
       .filter((s) => catFilter === 'all' || s.categoryId === catFilter)
-      .filter((s) => !q || s.name.toLowerCase().includes(q));
-  }, [activeServices, catFilter, svcQuery]);
+      .filter((s) => !q || s.name.toLowerCase().includes(q))
+      .filter((s) => {
+        if (assignFilter === 'all' || !selected) return true;
+        const isAssigned = selectedAssignmentSet.has(s.id);
+        return assignFilter === 'assigned' ? isAssigned : !isAssigned;
+      });
+  }, [activeServices, catFilter, svcQuery, assignFilter, selected, selectedAssignmentSet]);
 
   const categoryName = (id: string) => categories.find((c) => c.id === id)?.name ?? '—';
   const categoryColor = (id: string) => categories.find((c) => c.id === id)?.color ?? '#999';
@@ -111,19 +122,40 @@ export function AdminAssignments() {
   };
 
   return (
-    <div className="admin-page">
-      <div className="admin-page-head">
-        <div>
+    <div className="admin-page assign-page">
+      <div className="assign-header">
+        <div className="assign-title">
           <h1>Xizmat biriktirish</h1>
-          <p>Har bir shifokor, stomatolog, laborant va texnik hodimga xizmat biriktiring. Bir xizmat bir nechta rolga biriktirilsa, har biri o'z ulushini oladi, qolgani korxonaga qoladi.</p>
+          <p>Har bir shifokor, stomatolog, laborant va texnik hodimga xizmat biriktiring. Texnik hodim ulushi (%) har bir xizmat uchun alohida belgilanadi.</p>
+        </div>
+        <div className="assign-stats">
+          <span><Users size={14} /> <strong>{activeEmployees.length}</strong> hodim</span>
+          <span><Link2 size={14} /> <strong>{assignments.length}</strong> biriktirish</span>
+          <span><Check size={14} /> <strong>{activeServices.length}</strong> xizmat</span>
+          <span><UserCog size={14} /> <strong>{activeEmployees.filter((e) => assignedCount(e.id) === 0).length}</strong> biriktirilmagan</span>
         </div>
       </div>
 
-      <div className="admin-stat-grid">
-        <div className="admin-stat-card"><div className="admin-stat-icon"><Users size={18} /></div><div className="admin-stat-copy"><small>Shifokor, stomatolog, laborant va texnik</small><strong>{activeEmployees.length}</strong><span className="admin-stat-trend trend-flat">faol</span></div></div>
-        <div className="admin-stat-card"><div className="admin-stat-icon"><Link2 size={18} /></div><div className="admin-stat-copy"><small>Jami biriktirishlar</small><strong>{assignments.length}</strong><span className="admin-stat-trend trend-up">yozuv</span></div></div>
-        <div className="admin-stat-card"><div className="admin-stat-icon"><Check size={18} /></div><div className="admin-stat-copy"><small>Xizmatlar</small><strong>{activeServices.length}</strong><span className="admin-stat-trend trend-flat">faol</span></div></div>
-        <div className="admin-stat-card"><div className="admin-stat-icon"><UserCog size={18} /></div><div className="admin-stat-copy"><small>Biriktirilmagan</small><strong>{activeEmployees.filter((e) => assignedCount(e.id) === 0).length}</strong><span className="admin-stat-trend trend-flat">shifokor</span></div></div>
+      <div style={{ marginBottom: 14 }}>
+        <button type="button" className="admin-btn admin-btn-ghost" aria-expanded={showFixed} onClick={() => setShowFixed((v) => !v)}>
+          Biriktirilmaydigan xizmatlar ({fixedServices.length})
+        </button>
+        {showFixed && (
+          <section className="admin-card" style={{ marginTop: 10, padding: 16 }}>
+            <h2 style={{ margin: 0, fontSize: 15 }}>Hamshira xizmatlari</h2>
+            <small style={{ color: '#64748b' }}>Bu xizmatlar hech qaysi hodimga biriktirilmaydi.</small>
+            {fixedServices.length === 0 ? <div className="svc-empty">Xizmat yo‘q</div> : (
+              <ul style={{ listStyle: 'none', padding: 0, margin: '10px 0 0', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 8 }}>
+                {fixedServices.map((s) => (
+                  <li key={s.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, padding: '8px 12px', border: '1px solid #e2e8f0', borderRadius: 8, fontSize: 13 }}>
+                    <span>{s.name}</span>
+                    <strong style={{ whiteSpace: 'nowrap' }}>{(s.somValue ?? s.price).toLocaleString('ru-RU')} so‘m</strong>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
       </div>
 
       <div className="assign-layout">
@@ -132,7 +164,7 @@ export function AdminAssignments() {
           <div className="admin-card-head">
             <div><h2>Hodimlar</h2><small>{filteredEmployees.length} ta ko‘rsatilmoqda</small></div>
           </div>
-          <div className="patients-search assign-search">
+          <div className="admin-search assign-search">
             <Search size={14} />
             <input
               type="search"
@@ -188,8 +220,20 @@ export function AdminAssignments() {
               <label>Kategoriya:</label>
               <select value={catFilter} onChange={(e) => setCatFilter(e.target.value)}>
                 <option value="all">Barchasi</option>
-                {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                {categories.filter((c) => !fixedCats.has(c.id)).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
+            </div>
+            <div className="assign-filter-pills">
+              {(['all', 'assigned', 'unassigned'] as const).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  className={`assign-pill${assignFilter === v ? ' active' : ''}`}
+                  onClick={() => setAssignFilter(v)}
+                >
+                  {v === 'all' ? 'Barchasi' : v === 'assigned' ? '✓ Biriktirilgan' : '○ Biriktirilmagan'}
+                </button>
+              ))}
             </div>
             <div className="patients-search">
               <Search size={14} />
