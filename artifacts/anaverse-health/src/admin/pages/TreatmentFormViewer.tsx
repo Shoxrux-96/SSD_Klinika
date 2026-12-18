@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Printer, X, FileText, Smile as ToothIcon } from 'lucide-react';
-import type { Treatment } from '../clinicalData';
+import { trDoctorLabel, type Treatment } from '../clinicalData';
 import { usePatients } from '../store';
 import { DOC_CSS, printF003, Form003Sheet } from './Form003View';
 
@@ -33,7 +33,7 @@ export function StomatologSheet({ treatment: t }: { treatment: Treatment }) {
         <b style={{ marginLeft: 10 }}>Tug‘ilgan sana:</b> <span className="u" style={{ minWidth: 120 }}>{birth || ' '}</span>
       </div>
       <div className="f003-fld f003-fld-row"><b>Manzil:</b> <span className="u u-flex">{addr || ' '}</span></div>
-      <div className="f003-fld f003-fld-row"><b>Shifokor (stomatolog):</b> <span className="u u-flex">{t.doctor || ' '}</span>
+      <div className="f003-fld f003-fld-row"><b>Shifokor (stomatolog):</b> <span className="u u-flex">{trDoctorLabel(t) || ' '}</span>
         <b style={{ marginLeft: 8 }}>Sana:</b> <span className="u" style={{ minWidth: 100 }}>{t.date || ' '}</span></div>
 
       {/* Tanlangan tishlar */}
@@ -69,7 +69,7 @@ export function StomatologSheet({ treatment: t }: { treatment: Treatment }) {
       <div className="f003-foot-block">
         <div className="f003-sign">
           <b>Stomatolog:</b>
-          <div className="sg"><span className="u">{t.doctor || ' '}</span><small>F.I.O.</small></div>
+          <div className="sg"><span className="u">{trDoctorLabel(t) || ' '}</span><small>F.I.O.</small></div>
           <div className="sg" style={{ maxWidth: 160 }}><span className="u">{' '}</span><small>imzosi</small></div>
         </div>
         <div className="f003-foot">

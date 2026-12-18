@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { Printer, X } from 'lucide-react';
-import type { Treatment } from '../clinicalData';
+import { trDoctorLabel, type Treatment } from '../clinicalData';
 import { usePatients } from '../store';
 
 /* ------------------------------------------------------------------ *
@@ -127,7 +127,7 @@ export function Form003Sheet({ treatment: t }: { treatment: Treatment }) {
       <div className="f003-foot-block">
         <div className="f003-sign">
           <b>Davolash shifokori:</b>
-          <div className="sg"><span className="u">{t.doctor || ' '}</span><small>F.I.O.</small></div>
+          <div className="sg"><span className="u">{trDoctorLabel(t) || ' '}</span><small>F.I.O.</small></div>
           <div className="sg" style={{ maxWidth: 160 }}><span className="u">{' '}</span><small>imzosi</small></div>
         </div>
         <div className="f003-foot">

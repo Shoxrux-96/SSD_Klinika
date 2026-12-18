@@ -68,13 +68,34 @@ async function computeLabCredits(patientId?: string) {
   return out;
 }
 
+// Davolash yozuvlarida patientId/doctorId/serviceId ba'zan ID, ba'zan ism bo'lib saqlangan.
+// Javobga to'g'ri ko'rsatiladigan ismlarni qo'shamiz (patientName/doctorName/serviceName):
+// ID jadvalda topilsa — haqiqiy to'liq ism/nom; topilmasa — saqlangan qiymat (ism bo'lishi mumkin).
+async function withDisplayNames<T extends { patientId?: string | null; doctorId?: string | null; serviceId?: string | null }>(rows: T[]) {
+  const [emps, pats, svcs] = await Promise.all([
+    db.select({ id: employeesTable.id, name: employeesTable.fullName }).from(employeesTable),
+    db.select({ id: patientsTable.id, name: patientsTable.fullName }).from(patientsTable),
+    db.select({ id: servicesTable.id, name: servicesTable.name }).from(servicesTable),
+  ]);
+  const E = new Map(emps.map((x) => [x.id, x.name]));
+  const P = new Map(pats.map((x) => [x.id, x.name]));
+  const S = new Map(svcs.map((x) => [x.id, x.name]));
+  return rows.map((r) => ({
+    ...r,
+    patientName: (r.patientId && P.get(r.patientId)) || null,
+    doctorName: (r.doctorId && E.get(r.doctorId)) || null,
+    serviceName: (r.serviceId && S.get(r.serviceId)) || null,
+  }));
+}
+
 // --- Davolashlar (ambulator) — /treatments. Davolash tarixi va shifokor/stomatolog formalari shu yerdan.
 // GET javobiga labCredit qo'shiladi (to'langan laboratoriya summasi — davolash qarzidan ayiriladi).
 router.get("/treatments", async (_req, res) => {
   try {
     const rows = await db.select().from(treatmentsTable).orderBy(treatmentsTable.createdAt);
     const cr = await computeLabCredits();
-    res.json(rows.map((r) => ({ ...r, labCredit: cr.get(r.id)?.amount ?? 0 })));
+    const named = await withDisplayNames(rows);
+    res.json(named.map((r) => ({ ...r, labCredit: cr.get(r.id)?.amount ?? 0 })));
   } catch (e: any) {
     res.status(500).json({ error: safeErrorMessage(e, "Davolashlarni olishda xatolik") });
   }
@@ -84,7 +105,8 @@ router.get("/treatments/:id", async (req, res) => {
     const [row] = await db.select().from(treatmentsTable).where(eq(treatmentsTable.id, req.params.id));
     if (!row) return res.status(404).json({ error: "Not found" });
     const cr = await computeLabCredits(row.patientId);
-    res.json({ ...row, labCredit: cr.get(row.id)?.amount ?? 0 });
+    const [named] = await withDisplayNames([row]);
+    res.json({ ...named, labCredit: cr.get(row.id)?.amount ?? 0 });
   } catch (e: any) {
     res.status(500).json({ error: safeErrorMessage(e, "Davolashni olishda xatolik") });
   }

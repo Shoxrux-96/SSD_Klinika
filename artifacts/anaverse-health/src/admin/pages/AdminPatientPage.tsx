@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Edit, Edit3, Eye, FileHeart, MapPin, Phone, Plus, Printer, X } from 'lucide-react';
 import { CalendarField } from '../../components/ui/CalendarField';
 import { updatePatient, usePatients, type Patient } from '../store';
-import { labTestDate, useLabTests, useTreatments, treatmentGrandTotal, treatmentTechAmount, treatmentPayable, type LabTestRecord, type Treatment } from '../clinicalData';
+import { labTestDate, useLabTests, useTreatments, treatmentGrandTotal, treatmentTechAmount, treatmentPayable, trDoctorLabel, trServiceLabel, type LabTestRecord, type Treatment } from '../clinicalData';
 import { useTechProducts } from '../techStore';
 import { useAuth, getAuthToken } from '../../auth/AuthContext';
 import { MedicalCardModal, PatientProfileModal, calcAge, fmtDate } from './AdminPatients';
@@ -291,8 +291,8 @@ export function AdminPatientPage({ patientId, embedded }: { patientId?: string; 
                     return (
                       <tr key={t.id}>
                         <td><strong>{t.patient}</strong></td>
-                        <td>{t.service ?? t.diagnosis}</td>
-                        <td className="admin-cell-muted">{t.doctor}</td>
+                        <td>{trServiceLabel(t)}</td>
+                        <td className="admin-cell-muted">{trDoctorLabel(t)}</td>
                         <td>{t.date}</td>
                         <td className="admin-cell-right"><strong>{fmtMoney(treatmentGrandTotal(t, techSaleByName))}</strong></td>
                         <td><span className={`admin-chip chip-${t.status === 'yakunlandi' ? 'ok' : t.status === 'davolanmoqda' ? 'wait' : 'muted'}`}>{t.status}</span></td>

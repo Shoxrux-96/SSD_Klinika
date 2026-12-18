@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth, getAuthToken } from '../auth/AuthContext';
-import { useTreatments, useLabTests } from '../admin/clinicalData';
+import { useTreatments, useLabTests, trServiceLabel } from '../admin/clinicalData';
 import { useQueue, useServices, useEmployees, useAssignments, makeShareLookup } from '../admin/store';
 import { usePayroll } from '../admin/pages/AdminPayroll';
 import { usePaymentRows } from '../admin/paymentsStore';
@@ -246,7 +246,7 @@ export function ClinicOverview() {
                   <tr key={t.id} style={{ borderTop: '1px solid #eef2f7' }}>
                     <td style={{ padding: '8px 10px' }}>{t.date}</td>
                     <td style={{ padding: '8px 10px', fontWeight: 600 }}>{t.patient}</td>
-                    <td style={{ padding: '8px 10px' }}>{t.service ?? '—'}</td>
+                    <td style={{ padding: '8px 10px' }}>{trServiceLabel(t) || '—'}</td>
                     <td style={{ padding: '8px 10px', fontVariantNumeric: 'tabular-nums' }}>
                       {t.amount ? fmtSom(t.amount) : '—'}
                     </td>

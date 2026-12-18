@@ -74,6 +74,9 @@ export type Treatment = {
   patient: string;
   diagnosis: string;
   service?: string;
+  // Server qo'shadi: ID bo'yicha topilgan to'liq ism/nom (ko'rsatish uchun; saqlanmaydi).
+  doctorName?: string;
+  serviceName?: string;
   services?: string[];
   amount?: number;
   teeth?: string[];        // stomatolog: tanlangan tishlar (FDI) — notes JSON ichida saqlanadi
@@ -130,8 +133,10 @@ function trFromApi(row: any): Treatment {
     labCredit: Number(row.labCredit) || 0,
     patientId: row.patientId ?? undefined,
     patientJshshir: row.patientJshshir ?? extra.patientJshshir,
-    patient: extra.patientName ?? row.patientId ?? '', // ko'rsatish uchun
+    patient: row.patientName ?? extra.patientName ?? row.patientId ?? '', // ko'rsatish uchun (server ismi birinchi)
     doctor: row.doctorId ?? '',
+    doctorName: row.doctorName ?? undefined,
+    serviceName: row.serviceName ?? undefined,
     diagnosis: row.diagnosis ?? '',
     service: row.serviceId ?? undefined,
     amount: row.price ?? 0,
@@ -144,6 +149,7 @@ function trFromApi(row: any): Treatment {
 function trToApi(t: Partial<Treatment>) {
   const {
     id, patient, patientId, patientJshshir, doctor, diagnosis, service, amount, date, status, methods,
+    doctorName: _dn, serviceName: _sn, labCredit: _lc,
     ...rest
   } = t as any;
   // Agar yangi yozuv UUID bilan kelgan bo'lsa, ism `notes.patientName` ga ketadi
@@ -162,6 +168,9 @@ function trToApi(t: Partial<Treatment>) {
     notes: Object.keys(mergedExtra).length ? JSON.stringify(mergedExtra) : null,
   };
 }
+/** Jadvallarda ko'rsatish uchun: ID emas, to'liq ism/nom. */
+export const trDoctorLabel = (t: { doctor?: string; doctorName?: string }) => t.doctorName || t.doctor || '';
+export const trServiceLabel = (t: { service?: string; serviceName?: string; diagnosis?: string }) => t.serviceName || t.service || t.diagnosis || '';
 function safeJson(s: string): any { try { return JSON.parse(s); } catch { return {}; } }
 
 let trState: Treatment[] = [];

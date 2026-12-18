@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Edit, Eye, Plus, Search } from 'lucide-react';
-import { useTreatments, type Treatment, type TreatmentStatus } from '../admin/clinicalData';
+import { useTreatments, trServiceLabel, type Treatment, type TreatmentStatus } from '../admin/clinicalData';
 import { TreatmentWizard } from '../admin/pages/TreatmentWizard';
 import { Form003View } from '../admin/pages/Form003View';
 import { useAuth } from '../auth/AuthContext';
@@ -123,7 +123,7 @@ export function DoctorTreatments() {
               ) : pageRows.map((t) => (
                 <tr key={t.id}>
                   <td><strong>{t.patient}</strong></td>
-                  <td>{t.service ?? t.diagnosis}</td>
+                  <td>{trServiceLabel(t)}</td>
                   <td>{t.date}</td>
                   <td className="admin-cell-right"><strong>{formatSom(t.amount)}</strong></td>
                   <td><span className={`admin-chip chip-${t.status === 'yakunlandi' ? 'ok' : t.status === 'davolanmoqda' ? 'wait' : 'muted'}`}>{t.status}</span></td>

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlertTriangle, ChevronLeft, ChevronRight, Edit, Eye, Plus, Search, Trash2, X } from 'lucide-react';
-import { useTreatments, treatmentGrandTotal, removeTreatment, type Treatment } from '../clinicalData';
+import { useTreatments, treatmentGrandTotal, removeTreatment, trDoctorLabel, trServiceLabel, type Treatment } from '../clinicalData';
 import { useTechProducts } from '../techStore';
 import { useEmployees } from '../store';
 import { TreatmentFormViewer } from './TreatmentFormViewer';
@@ -64,13 +64,13 @@ export function AdminTreatments() {
 
   const services = useMemo(() => {
     const set = new Set<string>();
-    treatments.forEach((t) => { if (t.service) set.add(t.service); });
+    treatments.forEach((t) => { if (t.service || t.serviceName) set.add(trServiceLabel(t)); });
     return Array.from(set).sort();
   }, [treatments]);
 
   const doctors = useMemo(() => {
     const set = new Set<string>();
-    treatments.forEach((t) => { if (t.doctor) set.add(t.doctor); });
+    treatments.forEach((t) => { if (t.doctor) set.add(trDoctorLabel(t)); });
     return Array.from(set).sort();
   }, [treatments]);
 
@@ -79,8 +79,8 @@ export function AdminTreatments() {
     return treatments.filter((t) => {
       if (onlyMine && t.doctor !== myName && t.doctor !== user?.id) return false;
       if (needle && !t.patient.toLowerCase().includes(needle)) return false;
-      if (serviceFilter !== 'all' && t.service !== serviceFilter) return false;
-      if (doctorFilter !== 'all' && t.doctor !== doctorFilter) return false;
+      if (serviceFilter !== 'all' && trServiceLabel(t) !== serviceFilter) return false;
+      if (doctorFilter !== 'all' && trDoctorLabel(t) !== doctorFilter) return false;
       if (statusFilter !== 'all' && t.status !== statusFilter) return false;
       return true;
     });
@@ -180,8 +180,8 @@ export function AdminTreatments() {
               ) : pageRows.map((t) => (
                 <tr key={t.id}>
                   <td><strong>{t.patient}</strong></td>
-                  <td>{t.service ?? t.diagnosis}</td>
-                  <td className="admin-cell-muted">{t.doctor}</td>
+                  <td>{trServiceLabel(t)}</td>
+                  <td className="admin-cell-muted">{trDoctorLabel(t)}</td>
                   <td>{t.date}</td>
                   <td className="admin-cell-right"><strong>{formatSom(treatmentGrandTotal(t, techSaleByName))}</strong></td>
                   <td><span className={`admin-chip chip-${t.status === 'yakunlandi' ? 'ok' : t.status === 'davolanmoqda' ? 'wait' : 'muted'}`}>{t.status}</span></td>
