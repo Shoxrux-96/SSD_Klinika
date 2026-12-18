@@ -133,10 +133,12 @@ function trFromApi(row: any): Treatment {
     labCredit: Number(row.labCredit) || 0,
     patientId: row.patientId ?? undefined,
     patientJshshir: row.patientJshshir ?? extra.patientJshshir,
-    patient: row.patientName ?? extra.patientName ?? row.patientId ?? '', // ko'rsatish uchun (server ismi birinchi)
+    // Asl saqlangan ism/nom birinchi; server topgan to'liq ism faqat ID chiqib qolganda ishlatiladi.
+    patient: extra.patientName ?? row.patientName ?? row.patientId ?? '', // ko'rsatish uchun
     doctor: row.doctorId ?? '',
     doctorName: row.doctorName ?? undefined,
-    serviceName: row.serviceName ?? undefined,
+    // Davolashda xizmatlar matni (notes.service) bo'lsa — o'sha aslidek ko'rsatiladi, katalog nomi qo'llanmaydi.
+    serviceName: extra.service ? undefined : (row.serviceName ?? undefined),
     diagnosis: row.diagnosis ?? '',
     service: row.serviceId ?? undefined,
     amount: row.price ?? 0,
@@ -170,7 +172,12 @@ function trToApi(t: Partial<Treatment>) {
 }
 /** Jadvallarda ko'rsatish uchun: ID emas, to'liq ism/nom. */
 export const trDoctorLabel = (t: { doctor?: string; doctorName?: string }) => t.doctorName || t.doctor || '';
-export const trServiceLabel = (t: { service?: string; serviceName?: string; diagnosis?: string }) => t.serviceName || t.service || t.diagnosis || '';
+/** Davolashdagi xizmatlar: yozuvda saqlangan haqiqiy ro'yxat (notes.services) aslidek; bo'lmasa katalog nomi; oxirida saqlangan qiymat. */
+export const trServiceLabel = (t: { service?: string; serviceName?: string; services?: string[]; diagnosis?: string }) => {
+  const list = Array.isArray(t.services) ? t.services.filter(Boolean) : [];
+  if (list.length) return list.join(', ');
+  return t.serviceName || t.service || t.diagnosis || '';
+};
 function safeJson(s: string): any { try { return JSON.parse(s); } catch { return {}; } }
 
 let trState: Treatment[] = [];
