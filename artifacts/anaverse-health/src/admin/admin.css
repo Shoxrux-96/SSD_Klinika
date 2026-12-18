@@ -5124,6 +5124,18 @@ html:has(.assign-page) body {
 .tr-count { margin-left: auto; font-size: 13px; color: #64748b; }
 .tr-count strong { color: #ff3c00; }
 
+/* Davolash tarixi: qidiruv va dropdownlar bitta qatorda (uzun xizmat nomlari kengaytirib yubormasin).
+   Torroq ekranda an'anaviy o'ralish — elementlar ustma-ust tushmasin. */
+.tr-toolbar .tr-filter select { max-width: 200px; text-overflow: ellipsis; }
+@media (min-width: 1200px) {
+  .tr-toolbar { flex-wrap: nowrap; }
+  .tr-toolbar .tr-search { flex: 1 1 200px; min-width: 150px; }
+  .tr-toolbar .tr-filter { flex: 0 1 auto; min-width: 0; }
+  .tr-toolbar .tr-filter label { white-space: nowrap; }
+  .tr-toolbar .tr-filter select { width: 150px; max-width: 170px; text-overflow: ellipsis; }
+  .tr-toolbar .tr-count { white-space: nowrap; flex: 0 0 auto; }
+}
+
 .tr-pagination {
   display: flex;
   align-items: center;
