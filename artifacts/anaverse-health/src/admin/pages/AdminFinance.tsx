@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownRight, ArrowUpRight, Calculator,
   Printer, Save, Stethoscope, TrendingDown, TrendingUp, Wallet, X,
@@ -85,7 +85,11 @@ const ROLE_ORDER = ['shifokor', 'stomatolog', 'laborant', 'texnik', 'hamshira', 
 export function AdminFinance() {
   const [txns, setTxns] = useState<Txn[]>([]);
   const [period, setPeriod] = useState<Period>('monthly');
-  const [anchor, setAnchor] = useState<Date>(new Date());
+  const [anchor, setAnchorRaw] = useState<Date>(new Date());
+  // Foydalanuvchi sana tanlamagan bo'lsa, yangi kun/oy boshlanganda hisobot o'zi bugunga o'tadi.
+  const pickedRef = useRef(false);
+  const setAnchor = (d: Date) => { pickedRef.current = true; setAnchorRaw(d); };
+  const [todayKey, setTodayKey] = useState(() => ymd(new Date()));
   const [filter, setFilter] = useState<'all' | 'income' | 'expense'>('all');
   const [modal, setModal] = useState<null | {
     type: 'expense' | 'income';
@@ -118,7 +122,25 @@ export function AdminFinance() {
     // Real-time: boshqa rol tranzaksiya/ma'lumot o'zgartirganда — qayta yuklaymiz.
     const onChange = () => { reload(); };
     window.addEventListener('ssd:data-changed', onChange);
-    return () => window.removeEventListener('ssd:data-changed', onChange);
+    // Yarim tunda kun almashsa yoki oyna qayta faollashsa — bugungi sana va ma'lumot yangilanadi.
+    const tick = () => {
+      const k = ymd(new Date());
+      setTodayKey((prev) => {
+        if (prev !== k) {
+          if (!pickedRef.current) setAnchorRaw(new Date());
+          reload();
+        }
+        return k;
+      });
+    };
+    const iv = setInterval(tick, 20000);
+    const onVis = () => { if (document.visibilityState === 'visible') { tick(); reload(); } };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('ssd:data-changed', onChange);
+      clearInterval(iv);
+      document.removeEventListener('visibilitychange', onVis);
+    };
   }, []);
 
   const range = useMemo(() => periodRange(period, anchor), [period, anchor]);
@@ -395,9 +417,9 @@ export function AdminFinance() {
     return { income: inc + mi, expense: exp + me, net: inc + mi - exp - me };
   };
   const now = new Date();
-  const todaySnap = useMemo(() => periodSnapshot('daily', now), [statsDeps, treatments, techByName, txns]); // eslint-disable-line
-  const monthSnap = useMemo(() => periodSnapshot('monthly', now), [statsDeps, treatments, techByName, txns]); // eslint-disable-line
-  const yearSnap = useMemo(() => periodSnapshot('yearly', now), [statsDeps, treatments, techByName, txns]); // eslint-disable-line
+  const todaySnap = useMemo(() => periodSnapshot('daily', now), [statsDeps, treatments, techByName, txns, todayKey]); // eslint-disable-line
+  const monthSnap = useMemo(() => periodSnapshot('monthly', now), [statsDeps, treatments, techByName, txns, todayKey]); // eslint-disable-line
+  const yearSnap = useMemo(() => periodSnapshot('yearly', now), [statsDeps, treatments, techByName, txns, todayKey]); // eslint-disable-line
 
   function openExpenseModal() {
     setModal({
