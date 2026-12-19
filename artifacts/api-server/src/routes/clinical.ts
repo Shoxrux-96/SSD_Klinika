@@ -119,9 +119,29 @@ const guardRoute = (fn: (req: any) => Promise<void>) => async (req: any, res: an
     next(e);
   }
 };
+// Davolash yozuvi qisman yangilanganda (masalan faqat status yoki techOrder) `notes` JSON'i
+// butunlay o'chib ketmasligi kerak: shikoyat, xizmatlar, 003 ma'lumotlari shu yerda saqlanadi.
+// null/bo'sh `notes` — tegilmaydi; JSON obyekt kelsa — mavjud `notes` bilan birlashtiriladi.
+const mergeTreatmentNotes = async (req: any, _res: any, next: any) => {
+  try {
+    const b = req.body;
+    if (!b || typeof b !== "object" || !("notes" in b)) return next();
+    if (b.notes === null || b.notes === undefined || b.notes === "") { delete b.notes; return next(); }
+    const [row] = await db.select().from(treatmentsTable).where(eq(treatmentsTable.id, req.params.id));
+    if (!row?.notes) return next();
+    let oldN: any, newN: any;
+    try { oldN = JSON.parse(row.notes); newN = typeof b.notes === "string" ? JSON.parse(b.notes) : b.notes; } catch { return next(); }
+    if (oldN && typeof oldN === "object" && !Array.isArray(oldN) && newN && typeof newN === "object" && !Array.isArray(newN)) {
+      b.notes = JSON.stringify({ ...oldN, ...newN });
+    }
+    next();
+  } catch (e) { next(e); }
+};
 router.delete("/treatments/:id", guardRoute((req) => guardTreatmentDelete(req.params.id)));
 router.patch("/treatments/:id", guardRoute((req) => guardTreatmentUpdate(req.params.id, req.body ?? {})));
 router.put("/treatments/:id", guardRoute((req) => guardTreatmentUpdate(req.params.id, req.body ?? {})));
+router.patch("/treatments/:id", mergeTreatmentNotes);
+router.put("/treatments/:id", mergeTreatmentNotes);
 router.use(crudRouter({
   path: "/treatments",
   table: treatmentsTable,

@@ -1182,11 +1182,20 @@ export function MedicalCardModal({ patient, onClose }: { patient: Patient; onClo
   const perVisit = (b: VisitBundle, pick: (t: Treatment) => string | undefined) => {
     const visits = b.treatments.filter((t) => (t as any).kind !== 'lab_referral');
     if (visits.length === 0) return 'Kiritilmagan';
-    const multi = visits.length > 1;
-    return visits.map((t) => {
-      const txt = (pick(t) ?? '').trim() || 'Kiritilmagan';
-      const doc = nameOf(trDoctorLabel(t));
-      return multi && doc ? `${doc}: ${txt}` : txt;
+    // Shifokor bo'yicha guruhlaymiz: bir shifokorning bir nechta yozuvidan faqat yozilgan matnlar olinadi
+    // (bittasi to'ldirilgan, ikkinchisi bo'sh bo'lsa — "Kiritilmagan" aralashmaydi).
+    const byDoc = new Map<string, string[]>();
+    for (const t of visits) {
+      const doc = nameOf(trDoctorLabel(t)) || '—';
+      const list = byDoc.get(doc) ?? [];
+      const txt = (pick(t) ?? '').trim();
+      if (txt && !list.includes(txt)) list.push(txt);
+      byDoc.set(doc, list);
+    }
+    const multi = byDoc.size > 1;
+    return Array.from(byDoc.entries()).map(([doc, list]) => {
+      const txt = list.length ? list.join('; ') : 'Kiritilmagan';
+      return multi && doc !== '—' ? `${doc}: ${txt}` : txt;
     }).join('\n');
   };
 
@@ -1201,10 +1210,9 @@ export function MedicalCardModal({ patient, onClose }: { patient: Patient; onClo
     prescriptions: joinUniq(b.prescriptions.map((p) => p.meds)),
   });
 
-  const [openDate, setOpenDate] = useState<string | null>(bundles[0]?.date ?? null);
+  // Barcha ko'riklar sukut bo'yicha ochiq (onlayn karta); foydalanuvchi alohida yopishi mumkin.
+  const [closedDates, setClosedDates] = useState<Set<string>>(new Set());
   const [a4Open, setA4Open] = useState(false);
-  // Ma'lumot yuklangach eng so'nggi ko'rik avtomatik ochiladi.
-  useEffect(() => { if (openDate === null && bundles[0]) setOpenDate(bundles[0].date); }, [bundles]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const initials = patient.fullName.split(' ').map((n) => n[0]).slice(0, 2).join('').toUpperCase();
   const age = patient.birthDate ? calcAge(patient.birthDate) : null;
@@ -1308,14 +1316,14 @@ export function MedicalCardModal({ patient, onClose }: { patient: Patient; onClo
             {bundles.map((b) => {
               const sections = sectionsFor(b);
               const filled = SECTION_DEFS.filter((s) => (sections[s.key] || '').trim());
-              const isOpen = openDate === b.date;
+              const isOpen = !closedDates.has(b.date);
               const doctorList = Array.from(b.doctors).join(', ');
               return (
                 <article key={b.date} className={`med-visit${isOpen ? ' is-open' : ''}`}>
                   <button
                     type="button"
                     className="med-visit-head"
-                    onClick={() => setOpenDate(isOpen ? null : b.date)}
+                    onClick={() => setClosedDates((prev) => { const n = new Set(prev); if (isOpen) n.add(b.date); else n.delete(b.date); return n; })}
                   >
                     <div className="med-visit-date">
                       <Calendar size={16} />
