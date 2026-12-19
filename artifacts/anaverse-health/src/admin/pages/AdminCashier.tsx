@@ -8,7 +8,7 @@ import {
   AlertCircle, ArrowRight,
 } from 'lucide-react';
 import { CalendarField } from '../../components/ui/CalendarField';
-import { usePatients, useServices, useEmployees, useAssignments, makeShareLookup } from '../store';
+import { usePatients, useServices, useEmployees, useAssignments, useServiceCategories, makeShareLookup } from '../store';
 import { useTreatments, treatmentTechAmount, treatmentPayable, useLabTests, labTestDate, type Treatment } from '../clinicalData';
 import { treatmentLines, allocatePatientLines, treatmentSharePct, shareBreakdown, shareEntries, type ShareEntry, type LineDebt } from '../kassaLines';
 import { useStationary, computeStationary, statEffectiveDate, useStationaryEarnings, attributeStationaryEarnings } from '../stationaryStore';
@@ -25,7 +25,7 @@ import { type Payment, paymentFromRow } from '../paymentsStore';
 import { usePayroll } from './AdminPayroll';
 import {
   treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings,
-  labReferralBonus, techReferralBonus, defaultLabBonus, makeLabContext, getLabRefPct } from '../earnings';
+  labReferralBonus, techReferralBonus, defaultLabBonus, makeLabContext, getLabRefPct, servicePriceSom } from '../earnings';
 
 /* ---------------- Types & API glue ---------------- */
 type Method = 'naqd' | 'plastik' | 'bank';
@@ -2030,6 +2030,18 @@ function PaymentModal({
   const [patientId, setPatientId] = useState(prefill?.patientId ?? '');
   const [serviceId, setServiceId] = useState(prefill?.serviceId ?? '');
   const [doctorId, setDoctorId] = useState(prefill?.doctorId ?? '');
+  // Hamshira xizmati: shifokor qabulisiz, kassada to'g'ridan-to'g'ri to'lov — 100% klinika kirimi (xodim ulushi yo'q).
+  const [nurseMode, setNurseMode] = useState(false);
+  const [nurseSvcId, setNurseSvcId] = useState('');
+  // Hamshira xizmatlari — asosiy xizmatlar katalogidagi "Hamshira xizmatlari" kategoriyasi (jonli:
+  // xizmat qo'shilsa/o'chirilsa yoki narxi o'zgarsa, real-time shu ro'yxat ham yangilanadi).
+  const svcCategories = useServiceCategories();
+  const nurseCatalog = useMemo(() => {
+    const catIds = new Set(svcCategories.filter((c) => /hamshira/i.test(c.name)).map((c) => c.id));
+    return services.filter((x) => catIds.has(x.categoryId) && !x.archived)
+      .map((x) => ({ id: x.id, name: x.name, price: servicePriceSom(x) }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [services, svcCategories]);
   // Bemor to'liq to'lamasa shu yerda kam summa kiritiladi; qolgani qarz daftariga yoziladi.
   const [paidAmount, setPaidAmount] = useState<number>(prefill?.amount ?? 0);
   const [discount, setDiscount] = useState<number>(0);
@@ -2074,8 +2086,9 @@ function PaymentModal({
 
   const patient = patients.find((p) => p.id === patientId);
   const service = services.find((s) => s.id === serviceId);
-  const serviceLabel = service?.name ?? prefill?.serviceName ?? '';
-  const fullAmount = debtMode ? (prefill?.amount ?? 0) : (service?.price ?? 0);
+  const nurseSvc = nurseCatalog.find((n) => n.id === nurseSvcId);
+  const serviceLabel = (nurseMode ? nurseSvc?.name : service?.name) ?? prefill?.serviceName ?? '';
+  const fullAmount = debtMode ? (prefill?.amount ?? 0) : (nurseMode ? (nurseSvc?.price ?? 0) : (service?.price ?? 0));
   // debt mode: bemor kiritgan summa (kam ham, to'liq ham); oddiy rejimda — to'liq narx.
   const price = debtMode ? Math.max(0, Math.min(fullAmount, Math.round(paidAmount))) : fullAmount;
   // Promo chegirmasi to'liq narxga (fullAmount) nisbatan belgilanadi — qisman to'lov qiymati
@@ -2089,7 +2102,7 @@ function PaymentModal({
   // Faqat summa, chegirma/promo va to'lov turi tanlanadi. (Laboratoriya buyurtmasida hodim kerak emas.)
   const lockedDoctor = debtMode ? employees.find((e) => e.id === prefill?.doctorId) : undefined;
   const noStaff = !!prefill?.labResultId || !!prefill?.treatmentId?.startsWith('nj:'); // ulushsiz to'lov — hodim shart emas
-  const canSubmit = !!patientId && (!!doctorId || noStaff) && total > 0 && (debtMode || !!serviceId || !!prefill?.labResultId);
+  const canSubmit = !!patientId && (!!doctorId || noStaff) && total > 0 && (debtMode || (nurseMode ? !!nurseSvcId : !!serviceId) || !!prefill?.labResultId);
 
   const filteredPatients = useMemo(() => {
     const q = patientQuery.trim().toLowerCase();
@@ -2137,7 +2150,8 @@ function PaymentModal({
     const svc = services.find((s) => s.id === serviceId);
     const doc = employees.find((e) => e.id === doctorId);
     if (!p) return;
-    if (!debtMode && !svc) return; // oddiy to'lovda xizmat majburiy; qarz to'lovida — davolash jami
+    if (!debtMode && nurseMode && !nurseSvc) return;
+    if (!debtMode && !nurseMode && !svc) return; // oddiy to'lovda xizmat majburiy; qarz to'lovida — davolash jami
     const totalDiscount = discount + promoDiscount;
     setSubmitting(true);
     try {
@@ -2190,6 +2204,25 @@ function PaymentModal({
         }
         onClose();
         if (group[0]) onPaid?.(group[0], group);
+        return;
+      }
+      if (nurseMode && nurseSvc) {
+        // Hamshira xizmati: katalog (nurse_services) narxi; sharePct=0 → hech kimga ulush yo'q, 100% korxona kirimi.
+        // 'nj:direct:' treatmentId — davolash yozuvi avtomatik yaratilmasin va ulush hisobiga kirmasin.
+        const created = await addPayment({
+          patientId: p.id, patientName: p.fullName,
+          serviceId: nurseSvc.id, serviceName: `Hamshira xizmati: ${nurseSvc.name}`,
+          doctorId: doc?.id, doctorName: doc?.fullName,
+          sharePct: 0,
+          amount: price, discount: totalDiscount, total, method,
+          note: note.trim() || undefined,
+          usedPromoCode: appliedPromo?.code,
+          usedPromoAmount: appliedPromo ? promoDiscount : undefined,
+          treatmentId: `nj:direct:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+        });
+        if (appliedPromo) markPromoUsed(appliedPromo.id);
+        onClose();
+        onPaid?.(created, [created]);
         return;
       }
       const paySvcId = svc?.id ?? prefill?.serviceId ?? '';
@@ -2293,6 +2326,14 @@ function PaymentModal({
             {/* Service */}
             <div className="pay-field">
               <label className="pay-label"><Briefcase size={13} /> {debtMode && prefill?.items?.length ? 'Xizmatlar' : 'Xizmat'}</label>
+              {!debtMode && (
+                <div style={{ display: 'flex', gap: 6, margin: '2px 0 8px' }}>
+                  <button type="button" className={`pay-quick ${!nurseMode ? 'is-active' : ''}`} style={{ flex: 1 }}
+                    onClick={() => { setNurseMode(false); setNurseSvcId(''); setDoctorId(''); }}>Shifokor xizmati</button>
+                  <button type="button" className={`pay-quick ${nurseMode ? 'is-active' : ''}`} style={{ flex: 1 }}
+                    onClick={() => { setNurseMode(true); setServiceId(''); setServiceQuery(''); setDoctorId(''); }}>Hamshira xizmati</button>
+                </div>
+              )}
               {debtMode && prefill?.items?.length ? (
                 <PayItemsTable items={prefill.items} />
               ) : debtMode ? (
@@ -2300,6 +2341,15 @@ function PaymentModal({
                   <strong>{serviceLabel || '—'}</strong>
                   <small>Davolash bo‘yicha qarz summasi</small>
                 </div>
+              ) : nurseMode ? (
+              <div className="pay-select-wrap">
+                <select value={nurseSvcId} onChange={(e) => { setNurseSvcId(e.target.value); setDiscount(0); setDiscountPct(0); }}>
+                  <option value="">— Hamshira xizmatini tanlang —</option>
+                  {nurseCatalog.map((n) => (<option key={n.id} value={n.id}>{n.name} — {fmtSum(n.price)}</option>))}
+                </select>
+                <ChevronDown size={14} className="pay-select-chev" />
+                {nurseCatalog.length === 0 && <small style={{ color: '#b45309' }}>"Hamshira xizmatlari" kategoriyasida xizmat yo'q (Xizmatlar sahifasida qo'shiladi).</small>}
+              </div>
               ) : (
               <div className="pay-combo">
                 <div className="pay-combo-input">
@@ -2342,7 +2392,7 @@ function PaymentModal({
 
             {/* Doctor */}
             <div className="pay-field">
-              <label className="pay-label"><Stethoscope size={13} /> Hodim {!lockedDoctor && !noStaff && <span style={{ color: '#ef4444' }}>*</span>}</label>
+              <label className="pay-label"><Stethoscope size={13} /> {nurseMode ? 'Hamshira' : 'Hodim'} {!lockedDoctor && !noStaff && <span style={{ color: '#ef4444' }}>*</span>}</label>
               {lockedDoctor || noStaff ? (
                 <div className="pay-locked">
                   <strong>{lockedDoctor?.fullName ?? (prefill?.labResultId ? 'Laboratoriya' : 'Hamshira xizmati')}</strong>
@@ -2352,7 +2402,7 @@ function PaymentModal({
               <div className="pay-select-wrap">
                 <select value={doctorId} onChange={(e) => setDoctorId(e.target.value)}>
                   <option value="">— Hodimni tanlang —</option>
-                  {employees.filter((e) => ['shifokor','stomatolog','laborant','texnik'].includes(e.role ?? '')).map((e) => (<option key={e.id} value={e.id}>{e.fullName} ({e.role})</option>))}
+                  {employees.filter((e) => (nurseMode ? ['hamshira'] : ['shifokor','stomatolog','laborant','texnik','hamshira']).includes(e.role ?? '')).map((e) => (<option key={e.id} value={e.id}>{e.fullName} ({e.role})</option>))}
                 </select>
                 <ChevronDown size={14} className="pay-select-chev" />
               </div>
