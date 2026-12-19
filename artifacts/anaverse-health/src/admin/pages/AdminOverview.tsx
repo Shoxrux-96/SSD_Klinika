@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useDayKey } from '../realtime';
 import {
   Activity, CalendarCheck, DollarSign, Stethoscope, Users, TrendingUp, TrendingDown,
   Receipt, ClipboardList, FlaskConical, PiggyBank, AlertCircle,
@@ -44,6 +45,7 @@ export function AdminOverview() {
   const debtSummary = usePatientDebts();
   const [txns, setTxns] = useState<Txn[]>([]);
   const { period, setPeriod } = usePeriod('month');
+  const dayKey = useDayKey();
 
   useEffect(() => {
     // Real-time: server o'zgarishi haqida signal kelganda (ssd:data-changed) qayta yuklaymiz.
@@ -56,12 +58,12 @@ export function AdminOverview() {
     return () => window.removeEventListener('ssd:data-changed', load);
   }, []);
 
-  const { from: periodFrom } = useMemo(() => periodWindow(period), [period]);
+  const { from: periodFrom } = useMemo(() => periodWindow(period), [period, dayKey]);
 
   // Reyting bloklari — YAGONA analitika manbasidan (admin/analytics.ts), ya'ni
   // AdminPayroll va "Mening daromadim" bilan bir xil formulalar.
   const rangeFrom = useMemo(() => new Date(periodFrom).toISOString().slice(0, 10), [periodFrom]);
-  const rangeTo = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const rangeTo = useMemo(() => new Date().toISOString().slice(0, 10), [dayKey]);
   const statsDeps = useStatsDeps();
   const staffStats = useMemo(() => computeStaffStats(statsDeps, rangeFrom, rangeTo), [statsDeps, rangeFrom, rangeTo]);
   const svcStats = useMemo(() => computeServiceStats(statsDeps, rangeFrom, rangeTo), [statsDeps, rangeFrom, rangeTo]);

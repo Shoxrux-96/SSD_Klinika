@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { CalendarCheck, Search, Users, Clock, XCircle, Wallet } from 'lucide-react';
 import { useEmployees } from '../store';
+import { registerRefetcher } from '../realtime';
 import { useAuth } from '../../auth/AuthContext';
 import {
   useAttendance, setAttendance, salaryInRange, dailyRateFor, workingDaysInMonth,
@@ -121,8 +122,8 @@ function pRoleFromToken(): string | null {
   } catch { return null; }
 }
 let hydrated = false;
-async function hydrate() {
-  if (hydrated || typeof window === 'undefined') return;
+async function hydrate(force = false) {
+  if ((hydrated && !force) || typeof window === 'undefined') return;
   hydrated = true;
   try {
     // Moliya/admin — barcha payroll'lar; boshqa rollar to'g'ridan-to'g'ri o'zinikini (/payrolls/me).
@@ -147,7 +148,11 @@ async function hydrate() {
   } catch (e) { console.error('payrolls hydrate failed', e); }
 }
 function usePayroll() {
-  useEffect(() => { hydrate(); }, []);
+  useEffect(() => {
+    hydrate();
+    // Real-time: maosh/baza o'zgarganda barcha sahifalarda yangilansin.
+    return registerRefetcher(() => hydrate(true));
+  }, []);
   return useSyncExternalStore(pSub, () => payrollState, () => payrollState);
 }
 async function upsertBase(employeeId: string, baseSalary: number) {

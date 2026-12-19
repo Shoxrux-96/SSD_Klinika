@@ -103,6 +103,13 @@ export function DentalChart({ patientId, patientJshshir, canEdit }: Props) {
     }
   }
   useEffect(() => { setLoading(true); load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [patientId]);
+  // Real-time: boshqa foydalanuvchi tish xaritasini o'zgartirsa, bu yerda ham yangilanadi.
+  useEffect(() => {
+    const on = () => { load(); };
+    window.addEventListener('ssd:data-changed', on);
+    return () => window.removeEventListener('ssd:data-changed', on);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [patientId]);
 
   const byTooth = useMemo(() => new Map(rows.map((r) => [r.tooth, r])), [rows]);
   const recordedFdi = useMemo(() => new Set(rows.map((r) => Number(r.tooth))), [rows]);

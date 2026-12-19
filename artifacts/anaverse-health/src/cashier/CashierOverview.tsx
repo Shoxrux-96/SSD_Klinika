@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useDayKey } from '../admin/realtime';
 import { useAuth } from '../auth/AuthContext';
 import {
   Receipt, Wallet, TrendingUp, TrendingDown, Banknote, PiggyBank, AlertCircle, Clock,
@@ -25,6 +26,7 @@ export function CashierOverview() {
   const [txns, setTxns] = useState<Txn[]>([]);
   const [lastUpdated, setLastUpdated] = useState<number>(Date.now());
   const { period, setPeriod } = usePeriod('month');
+  const dayKey = useDayKey();
 
   const refreshTransactions = async () => {
     try {
@@ -45,7 +47,7 @@ export function CashierOverview() {
     return () => { window.clearInterval(interval); window.removeEventListener('ssd:data-changed', onChange); };
   }, []);
 
-  const { from: periodFrom, label: periodLabel } = useMemo(() => periodWindow(period), [period]);
+  const { from: periodFrom, label: periodLabel } = useMemo(() => periodWindow(period), [period, dayKey]);
 
   // Davrga mos tranzaksiyalar (tile'lar davr bo'yicha filtrlanadi)
   const incomes = useMemo(

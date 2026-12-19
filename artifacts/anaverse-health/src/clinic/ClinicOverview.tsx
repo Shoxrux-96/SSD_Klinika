@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useDayKey } from '../admin/realtime';
 import { Navigate } from 'react-router-dom';
 import { useAuth, getAuthToken } from '../auth/AuthContext';
 import { useTreatments, useLabTests, trServiceLabel } from '../admin/clinicalData';
@@ -38,6 +39,7 @@ export function ClinicOverview() {
   const queue = useQueue();
   const isLaborant = user?.role === 'laborant';
   const { period, setPeriod } = usePeriod('month');
+  const dayKey = useDayKey();
   const [baseSalary, setBaseSalary] = useState<number>(0);
 
   const me = useMemo(
@@ -71,7 +73,7 @@ export function ClinicOverview() {
     return treatments.filter((t) => t.doctor === user.fullName || t.doctor === user.id);
   }, [treatments, user, isLaborant]);
 
-  const { from: periodFrom, label: periodLabel } = useMemo(() => periodWindow(period), [period]);
+  const { from: periodFrom, label: periodLabel } = useMemo(() => periodWindow(period), [period, dayKey]);
   const periodMine = useMemo(() => mine.filter((t) => (t.date ?? '') >= periodFrom), [mine, periodFrom]);
 
   const myQueue = useMemo(() => (user ? queue.filter((q) => q.doctor === user.fullName) : []), [queue, user]);

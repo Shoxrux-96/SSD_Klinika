@@ -83,6 +83,7 @@ export function AdminPatientPage({ patientId, embedded }: { patientId?: string; 
 
   useEffect(() => {
     let alive = true;
+    const load = () => {
     const empty = Promise.resolve([] as any[]);
     Promise.all([
       canFinance ? getJson<any>('/transactions') : empty,
@@ -93,7 +94,10 @@ export function AdminPatientPage({ patientId, embedded }: { patientId?: string; 
       if (!alive) return;
       setTxns(t); setCalls(c); setTasks(tk); setPromos(pr);
     });
-    return () => { alive = false; };
+    };
+    load();
+    window.addEventListener('ssd:data-changed', load); // real-time
+    return () => { alive = false; window.removeEventListener('ssd:data-changed', load); };
   }, [id, canFinance, canCalls]);
 
   // Bemorga tegishli yozuv: avval patientId, bo'lmasa ism bo'yicha (eski yozuvlar)
