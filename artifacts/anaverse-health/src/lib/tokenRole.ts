@@ -13,4 +13,5 @@ export function tokenRole(): string | null {
 // api-server/src/middlewares/rbac.ts bilan mos bo'lishi shart.
 export const canReadAllTransactions = (r: string | null) => r === 'admin' || r === 'kassir' || r === 'registrator';
 export const canReadNurseJobs = (r: string | null) => r === 'admin' || r === 'kassir' || r === 'registrator' || r === 'hamshira';
+export const canReadNurseAssignments = (r: string | null) => r === 'admin' || r === 'shifokor' || r === 'hamshira' || r === 'registrator' || r === 'kassir'; // GET /nurse-assignments (RBAC bilan bir xil)
 export const canReadNurseServices = (r: string | null) => !!r; // GET /nurse-services — barcha xodim (narx ro'yxati)

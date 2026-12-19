@@ -8,12 +8,14 @@ import {
 import { CalendarField } from '../../components/ui/CalendarField';
 import { PatientCardA4 } from './PatientCardA4';
 import {
-  labTestDate, useLabTests, usePrescriptions, useTreatments,
+  labTestDate, useLabTests, usePrescriptions, useTreatments, trDoctorLabel, trServiceLabel,
   type LabTestRecord, type Prescription, type Treatment,
 } from '../clinicalData';
+import { useStationary, type StationaryTreatment } from '../stationaryStore';
 import {
   addPatient,
   archivePatient,
+  useEmployees,
   deletePatient,
   unarchivePatient,
   updatePatient,
@@ -1052,17 +1054,19 @@ function InfoCard({
 /*  MEDICAL CARD — Patient visits history                                  */
 /* ====================================================================== */
 
-type SectionKey = 'complaints' | 'diagnoses' | 'advice' | 'labResults' | 'treatments' | 'prescriptions';
+type SectionKey = 'services' | 'complaints' | 'diagnoses' | 'advice' | 'labResults' | 'treatments' | 'prescriptions' | 'stationary';
 
 type SectionDef = { key: SectionKey; label: string; icon: typeof Heart; color: string; source: string };
 
 const SECTION_DEFS: SectionDef[] = [
+  { key: 'services',      label: 'Bajarilgan xizmatlar',    icon: Activity,      color: '#0d9488', source: 'Davolash tarixi' },
   { key: 'complaints',    label: 'Shikoyatlar',             icon: Heart,         color: '#dc2626', source: 'Davolash tarixi' },
   { key: 'diagnoses',     label: 'Tashxislar',              icon: Stethoscope,   color: '#2563eb', source: 'Davolash tarixi' },
   { key: 'advice',        label: 'Maslahatlar',             icon: ClipboardList, color: '#059669', source: 'Davolash tarixi' },
   { key: 'labResults',    label: 'Laboratoriya natijalari', icon: FlaskConical,  color: '#9333ea', source: 'Laboratoriya' },
   { key: 'treatments',    label: 'Davolash usullari',       icon: Activity,      color: '#f97316', source: 'Davolash tarixi' },
   { key: 'prescriptions', label: 'Retseptlar',              icon: Pill,          color: '#0ea5e9', source: 'Retseptlar' },
+  { key: 'stationary',    label: 'Statsionar davolash',     icon: Home,          color: '#7c3aed', source: 'Statsionar' },
 ];
 
 function todayYmd() {
@@ -1085,6 +1089,7 @@ type VisitBundle = {
   treatments: Treatment[];
   prescriptions: Prescription[];
   labTests: LabTestRecord[];
+  stationary: StationaryTreatment[];
 };
 
 function joinUniq(parts: string[]) {
@@ -1100,11 +1105,11 @@ function joinUniq(parts: string[]) {
   return out.join('\n\n');
 }
 
-function formatLabResults(labs: LabTestRecord[]) {
+function formatLabResults(labs: LabTestRecord[], nameOf: (v: string) => string = (v) => v) {
   if (labs.length === 0) return '';
   return labs.map((t) => {
     const entries = Object.entries(t.results ?? {}).filter(([, v]) => v && v.trim());
-    const head = `• ${t.testType}${t.labDoctor ? ` — ${t.labDoctor}` : ''}`;
+    const head = `• ${t.testType}${t.labDoctor ? ` — ${nameOf(t.labDoctor)}` : ''}`;
     if (entries.length === 0) return head;
     const body = entries.slice(0, 8).map(([k, v]) => `   ${k}: ${v}`).join('\n');
     const more = entries.length > 8 ? `\n   … va yana ${entries.length - 8} koʻrsatkich` : '';
@@ -1116,6 +1121,10 @@ export function MedicalCardModal({ patient, onClose }: { patient: Patient; onClo
   const treatments = useTreatments();
   const prescriptions = usePrescriptions();
   const labTests = useLabTests();
+  const stationary = useStationary();
+  const employees = useEmployees();
+  // Xodim ID si (emp-...) bo'lsa — to'liq ism; ism bo'lsa — o'zi.
+  const nameOf = (v: string) => employees.find((e) => e.id === v)?.fullName ?? v;
 
   // Yozuvni ushbu bemor bilan bog'lashni 3 qatlamda tekshiramiz:
   // 1) patientId === patient.id (UUID — eng ishonchli)
@@ -1136,7 +1145,7 @@ export function MedicalCardModal({ patient, onClose }: { patient: Patient; onClo
     const ensure = (date: string) => {
       let b = byDate.get(date);
       if (!b) {
-        b = { date, doctors: new Set(), treatments: [], prescriptions: [], labTests: [] };
+        b = { date, doctors: new Set(), treatments: [], prescriptions: [], labTests: [], stationary: [] };
         byDate.set(date, b);
       }
       return b;
@@ -1145,40 +1154,92 @@ export function MedicalCardModal({ patient, onClose }: { patient: Patient; onClo
       if (!belongs(t)) continue;
       const b = ensure(t.date);
       b.treatments.push(t);
-      if (t.doctor) b.doctors.add(t.doctor);
+      if (trDoctorLabel(t)) b.doctors.add(nameOf(trDoctorLabel(t)));
     }
     for (const p of prescriptions) {
       if (!belongs(p)) continue;
       const b = ensure(p.date);
       b.prescriptions.push(p);
-      if (p.doctor) b.doctors.add(p.doctor);
+      if (p.doctor) b.doctors.add(nameOf(p.doctor));
     }
     for (const l of labTests) {
       if (!belongs(l)) continue;
       const b = ensure(labTestDate(l));
       b.labTests.push(l);
-      if (l.labDoctor) b.doctors.add(l.labDoctor);
+      if (l.labDoctor) b.doctors.add(nameOf(l.labDoctor));
+    }
+    for (const st of stationary) {
+      if (!belongs({ patientId: st.patientId, patientJshshir: st.patientJshshir, patientName: st.patientName })) continue;
+      const b = ensure(st.admitDate);
+      b.stationary.push(st);
+      if (st.doctorName) b.doctors.add(nameOf(st.doctorName));
     }
     return Array.from(byDate.values()).sort((a, b) => b.date.localeCompare(a.date));
-  }, [patient.id, patient.fullName, patient.jshshir, treatments, prescriptions, labTests]);
+  }, [patient.id, patient.fullName, patient.jshshir, treatments, prescriptions, labTests, stationary, employees]);
 
   const sectionsFor = (b: VisitBundle): Record<SectionKey, string> => ({
+    services:      joinUniq(b.treatments.map((t) => trServiceLabel(t))),
+    stationary:    b.stationary.map((st) => `${formatYmd(st.admitDate)} → ${st.dischargeDate ? formatYmd(st.dischargeDate) : 'hali yotibdi'} · ${st.days} kun${st.roomNo ? ` · ${st.roomNo}` : ''}${st.department ? ` · ${st.department}` : ''}${st.diagnosis ? `\nTashxis: ${st.diagnosis}` : ''}${st.doctorName ? `\nShifokor: ${st.doctorName}` : ''}`).join('\n\n'),
     complaints:    joinUniq(b.treatments.map((t) => t.complaints ?? '')),
     diagnoses:     joinUniq(b.treatments.map((t) => t.diagnosis)),
     advice:        joinUniq(b.treatments.map((t) => t.advice ?? '')),
     treatments:    joinUniq(b.treatments.map((t) => t.methods ?? '')),
-    labResults:    formatLabResults(b.labTests),
+    labResults:    formatLabResults(b.labTests, nameOf),
     prescriptions: joinUniq(b.prescriptions.map((p) => p.meds)),
   });
 
   const [openDate, setOpenDate] = useState<string | null>(bundles[0]?.date ?? null);
   const [a4Open, setA4Open] = useState(false);
+  // Ma'lumot yuklangach eng so'nggi ko'rik avtomatik ochiladi.
+  useEffect(() => { if (openDate === null && bundles[0]) setOpenDate(bundles[0].date); }, [bundles]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const initials = patient.fullName.split(' ').map((n) => n[0]).slice(0, 2).join('').toUpperCase();
   const age = patient.birthDate ? calcAge(patient.birthDate) : null;
   const genderLabel = patient.gender ? (patient.gender === 'erkak' ? 'Erkak' : 'Ayol') : '—';
 
-  const print = () => window.print();
+  // Chop etish: butun ko'rik tarixi (barcha sanalar ochiq) alohida hujjat sifatida, sahifa uslublaridan mustaqil.
+  const print = () => {
+    const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const addr = [patient.region, patient.district, patient.mahalla].filter(Boolean).join(', ') || patient.address || '';
+    const visits = bundles.map((b) => {
+      const sec = sectionsFor(b);
+      const rows = SECTION_DEFS.filter((d) => (sec[d.key] || '').trim())
+        .map((d) => `<tr><th>${esc(d.label)}</th><td>${esc(sec[d.key]).replace(/\n/g, '<br>')}</td></tr>`).join('');
+      const docs = Array.from(b.doctors).join(', ');
+      return `<section class="v"><div class="vh"><b>${esc(formatYmd(b.date))}</b>${docs ? ` <span>· ${esc(docs)}</span>` : ''}</div><table>${rows || '<tr><td>Shu sanada maʼlumot topilmadi.</td></tr>'}</table></section>`;
+    }).join('');
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>Elektron tibbiy karta — ${esc(patient.fullName)}</title><style>
+      @page { size: A4; margin: 14mm; }
+      body { font: 12px/1.45 Arial, sans-serif; color: #0f172a; }
+      h1 { font-size: 18px; margin: 0 0 2px; } .sub { color: #475569; margin-bottom: 10px; }
+      .pi { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 18px; border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 10px; margin-bottom: 12px; }
+      .pi span { color: #64748b; } h2 { font-size: 14px; margin: 10px 0 6px; }
+      .v { break-inside: avoid; border: 1px solid #cbd5e1; border-radius: 6px; margin-bottom: 8px; }
+      .vh { background: #f1f5f9; padding: 5px 9px; border-bottom: 1px solid #cbd5e1; } .vh span { color: #475569; }
+      table { width: 100%; border-collapse: collapse; } th, td { text-align: left; vertical-align: top; padding: 4px 9px; border-top: 1px solid #e2e8f0; }
+      tr:first-child th, tr:first-child td { border-top: 0; } th { width: 26%; color: #334155; font-weight: 600; }
+      .ft { margin-top: 10px; color: #64748b; font-size: 10px; }
+    </style></head><body>
+      <h1>SSD Klinika — Elektron tibbiy karta</h1><div class="sub">Bemorning koʻrik tarixi</div>
+      <div class="pi">
+        <div><span>F.I.Sh.:</span> <b>${esc(patient.fullName)}</b></div><div><span>Tugʻilgan sana:</span> ${esc(patient.birthDate ? formatYmd(patient.birthDate) : '—')}${age !== null ? ` (${age} yosh)` : ''}</div>
+        <div><span>Jinsi:</span> ${esc(genderLabel)}</div><div><span>Telefon:</span> ${esc(patient.phone || '—')}</div>
+        <div><span>JSHSHIR:</span> ${esc(patient.jshshir || '—')}</div><div><span>Manzil:</span> ${esc(addr || '—')}</div>
+      </div>
+      <h2>Koʻrik tarixi (${bundles.length} ta)</h2>${visits || '<p>Hali koʻriklar yozilmagan.</p>'}
+      <div class="ft">Chop etilgan: ${esc(new Date().toLocaleString('uz-UZ'))}</div>
+    </body></html>`;
+    const f = document.createElement('iframe');
+    f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
+    f.srcdoc = html;
+    f.onload = () => {
+      const w = f.contentWindow;
+      if (!w) { f.remove(); return; }
+      w.focus(); w.print();
+      setTimeout(() => f.remove(), 2000);
+    };
+    document.body.appendChild(f);
+  };
 
   return (
     <div className="appt-modal-backdrop" onClick={onClose}>
@@ -1205,7 +1266,7 @@ export function MedicalCardModal({ patient, onClose }: { patient: Patient; onClo
         <div className="med-card-toolbar no-print">
           <div className="med-card-toolbar-left">
             <strong>Koʻrik tarixi</strong>
-            <small>Avtomatik yigʻiladi: <b>Davolash tarixi</b>, <b>Laboratoriya</b>, <b>Retseptlar</b> sahifalaridan sana boʻyicha</small>
+            <small>Avtomatik yigʻiladi: <b>Davolash tarixi</b>, <b>Laboratoriya</b>, <b>Retseptlar</b>, <b>Statsionar</b> sahifalaridan sana boʻyicha</small>
           </div>
           <div className="med-card-toolbar-right">
             <button type="button" className="admin-btn admin-btn-ghost" onClick={print}>

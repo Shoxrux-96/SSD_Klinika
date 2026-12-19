@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { registerRefetcher } from './realtime';
+import { tokenRole, canReadNurseAssignments } from '../lib/tokenRole';
 
 export type NurseAssignmentStatus = 'kutilmoqda' | 'bajarildi' | 'bekor';
 
@@ -63,6 +64,7 @@ let hydrated = false;
 async function hydrate() {
   if (hydrated || typeof window === 'undefined') return;
   hydrated = true;
+  if (!canReadNurseAssignments(tokenRole())) return; // RBAC: laborant/stomatolog/texnik uchun yo'q — 403 shovqini bo'lmasin
   try {
     const rows = await api<any[]>('/nurse-assignments');
     state = (Array.isArray(rows) ? rows : []).map(fromApi);
