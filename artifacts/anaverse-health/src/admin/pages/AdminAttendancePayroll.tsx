@@ -500,6 +500,8 @@ export function AdminAttendancePayroll({
       {salaryFor && (
         <SalaryModal
           employeeName={salaryFor.fullName}
+          employeeId={salaryFor.id}
+          isTech={salaryFor.role === 'texnik' || salaryFor.position === 'Texnik xodim'}
           entry={payroll[salaryFor.id]}
           onClose={() => setSalaryFor(null)}
           onSave={(data) => { upsertEntry({ employeeId: salaryFor.id, ...data }); setSalaryFor(null); }}

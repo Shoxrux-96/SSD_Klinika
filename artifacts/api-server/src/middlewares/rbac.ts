@@ -48,6 +48,9 @@ const RULES: Rule[] = [
   { path: "/settings/queue-rooms", methods: ["PUT", "PATCH"], roles: ALL_STAFF },
   // Daromad solig'i stavkasi — FAQAT admin o'zgartiradi.
   { path: "/settings/ssd-income-tax", methods: ["PUT", "PATCH", "DELETE", "POST"], roles: ADMIN_ONLY },
+  // Laboratoriyaga yo'naltirish ulushi (%) — FAQAT admin o'zgartiradi.
+  { path: "/settings/referral-rates", methods: ["PUT", "PATCH", "DELETE", "POST"], roles: ADMIN_ONLY },
+  { path: "/settings/lab-referral-pct", methods: ["PUT", "PATCH", "DELETE", "POST"], roles: ADMIN_ONLY },
   // Tizim sozlamalarini o'zgartirish — admin va registrator (admin qo'shimcha ruxsat bergan).
   { path: "/settings", methods: ["PUT", "PATCH", "DELETE", "POST"], roles: ["admin", "registrator"] },
 

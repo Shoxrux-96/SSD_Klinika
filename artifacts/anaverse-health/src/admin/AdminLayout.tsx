@@ -57,6 +57,7 @@ const topItems: NavItem[] = [
   { to: '/admin/services', icon: Briefcase, label: 'Xizmatlar', roles: ALL },
   { to: '/admin/assignments', icon: Link2, label: 'Xizmat biriktirish', roles: ['admin', 'registrator'] },
   { to: '/admin/attendance', icon: Clock, label: 'Davomat va oylik', roles: [...FINANCE_REG, 'texnik'] },
+  { to: '/admin/payroll', icon: Wallet, label: 'Shifokorlar daromadi', roles: ADMIN },
   { to: '/admin/call-center', icon: PhoneCall, label: 'Call markaz', roles: FRONTDESK },
   { to: '/admin/reports', icon: FileBarChart, label: 'Hisobotlar', roles: REPORTS },
   { to: '/admin/roles', icon: Shield, label: 'Rollar va huquqlar', roles: ADMIN },

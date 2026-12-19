@@ -2,6 +2,7 @@ import { Suspense, useEffect, useMemo, useState } from 'react';
 import { lazyRetry } from '../../lib/lazyRetry';
 import { Check, ChevronLeft, ChevronRight, Save, Search, X } from 'lucide-react';
 import { usePatients, useServices, useServiceCategories, useEmployees, useAssignments, labServiceIds, labLaborant, saveReferral } from '../store';
+import { statReferrerAmount } from '../referralRates';
 import { addTreatment, updateTreatment, useTreatments, type AdmissionTests, type Treatment, type TreatmentStatus } from '../clinicalData';
 import { getTeethByDentition } from '../dental3d/dentalData';
 import type { CustomGlbRegistry } from '../dental3d/glbPipeline';
@@ -732,7 +733,8 @@ export function TreatmentWizard({ onClose, existing, initialPatient, initialDoct
             doctorName: statDoctor || doctor, referrerName: doctor, diagnosis, department: '',
             roomNo: statRoom, admitDate: date, dischargeDate: '', days: 1,
             dailyPrice: statRooms.find((r) => r.name === statRoom)?.price ?? statFee,
-            doctorSharePercent: 40, referrerAmount: 50000, status: 'yotibdi', note: '',
+            doctorSharePercent: 40, status: 'yotibdi', note: '',
+            referrerAmount: statReferrerAmount(employees.find((e) => e.fullName === doctor)?.id, 1 * (statRooms.find((r) => r.name === statRoom)?.price ?? statFee)),
           });
         } catch (e) { alert(`Statsionar yozuvi ochilmadi: ${(e as Error)?.message ?? 'xatolik'}`); }
       }

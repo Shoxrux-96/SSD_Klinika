@@ -25,7 +25,7 @@ import { type Payment, paymentFromRow } from '../paymentsStore';
 import { usePayroll } from './AdminPayroll';
 import {
   treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings,
-  labReferralBonus, techReferralBonus, defaultLabBonus, makeLabContext } from '../earnings';
+  labReferralBonus, techReferralBonus, defaultLabBonus, makeLabContext, getLabRefPct } from '../earnings';
 
 /* ---------------- Types & API glue ---------------- */
 type Method = 'naqd' | 'plastik' | 'bank';
@@ -801,7 +801,7 @@ function HisoblashishPanel({
         entries.push({ pid: `tx:${r.paymentId}`, ts: Number(pay?.date) || dts(r.date), patient: r.patientName || '', name: r.serviceName, paid: r.paid, pct: r.pct, share: r.share, kind: 'Texnik' });
       }
       for (const r of labRef.rows) {
-        entries.push({ pid: `lr:${r.id}`, ts: dts(r.date), patient: r.patientName || '', name: `Lab yo'naltirish: ${r.testType}`, paid: 0, pct: null, share: labBonusPer, kind: 'Lab bonus' });
+        entries.push({ pid: `lr:${r.id}`, ts: dts(r.date), patient: r.patientName || '', name: `Lab yo'naltirish: ${r.testType}`, paid: r.paid ?? 0, pct: getLabRefPct(e.id), share: r.share, kind: 'Lab bonus' });
       }
       for (const r of techRef.rows) {
         entries.push({ pid: `tb:${r.id}`, ts: dts(r.date), patient: r.patientName || '', name: `Texnikka yo'naltirish: ${r.service}`, paid: 0, pct: null, share: techBonusPer, kind: 'Tex. bonus' });

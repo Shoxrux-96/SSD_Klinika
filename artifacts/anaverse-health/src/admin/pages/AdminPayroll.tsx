@@ -1,21 +1,22 @@
 import { Fragment, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import {
-  Banknote, Calculator, CheckCircle2, ChevronDown, ChevronRight, Edit3, Package,
+  Banknote, Calculator, CheckCircle2, ChevronDown, ChevronRight, Edit3,
   Printer, Search, Users, Wallet, X,
 } from 'lucide-react';
 import { CalendarField } from '../../components/ui/CalendarField';
+import { useAuth } from '../../auth/AuthContext';
+import { getRate, saveRate, type Rate, type RateMode } from '../referralRates';
 import { registerRefetcher } from '../realtime';
 import { useAssignments, useEmployees, useServices, makeShareLookup } from '../store';
 import {
   useAttendance, salaryInRange, dailyRateFor, INCOME_TAX,
 } from '../attendanceStore';
 import { useTreatments, useLabTests, labTestDate } from '../clinicalData';
-import { useTechProducts } from '../techStore';
 import { useStationaryEarnings, attributeStationaryEarnings } from '../stationaryStore';
 import { useNurseJobs } from '../nurseStore';
 import { usePaymentRows } from '../paymentsStore';
 import {
-  treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings, labReferralBonus, techReferralBonus, DEFAULT_LAB_BONUS, defaultLabBonus, makeLabContext } from '../earnings';
+  treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings, labReferralBonus, techReferralBonus, servicePriceSom, DEFAULT_LAB_BONUS, defaultLabBonus,  makeLabContext } from '../earnings';
 
 type Period = 'daily' | 'monthly' | 'yearly';
 
@@ -163,7 +164,6 @@ export function AdminPayroll({
   const payroll = usePayroll();
   const attendance = useAttendance();
   const treatments = useTreatments();
-  const techProducts = useTechProducts();
   const statEarnRows = useStationaryEarnings();
   const labTests = useLabTests();
   const nurseJobs = useNurseJobs();
@@ -190,11 +190,6 @@ export function AdminPayroll({
   const assignments = useAssignments();
   const shareFor = useMemo(() => makeShareLookup(employees, services, assignments), [employees, services, assignments]);
   const labCtx = useMemo(() => makeLabContext(employees, services, assignments, treatments as any), [employees, services, assignments, treatments]);
-  const techPriceByName = useMemo(() => {
-    const m = new Map<string, number>();
-    techProducts.forEach((p) => m.set(p.name, p.salePrice));
-    return m;
-  }, [techProducts]);
 
   // Statsionar to'lovlari /transactions da doctorId bilan yoziladi — davolash
   // ulushidan chiqarilmasa statsionar ikki marta hisoblanadi.
@@ -204,7 +199,7 @@ export function AdminPayroll({
     const q = query.trim().toLowerCase();
     return employees
       // allStaff: tizimdagi BARCHA hodim bitta ro'yxatda — har biriga maosh va ulush birgalikda.
-      .filter((e) => allStaff || e.category === 'medical')
+      .filter((e) => allStaff || e.category === 'medical' || e.role === 'laborant')
       .filter((e) => !q || e.fullName.toLowerCase().includes(q) || e.position.toLowerCase().includes(q))
       .map((e) => {
         const entry = payroll[e.id];
@@ -230,30 +225,6 @@ export function AdminPayroll({
           d.count += 1; d.services.push(r.serviceName); d.revenue += r.paid; d.share += r.share;
           byDate[r.date] = d;
         }
-
-        // Shifokor tavsiya etgan texnik buyurtmalar — hajm ko'rsatkichi (daromad emas).
-        const docTreatments = treatments.filter(
-          (t) => t.doctor === e.fullName
-            && t.date >= from && t.date <= to
-            && Array.isArray(t.techOrderItems) && (t.techOrderItems?.length ?? 0) > 0,
-        );
-        type OrderLine = { date: string; productName: string; qty: number; unitPrice: number; totalAmount: number; patient?: string };
-        const orderList: OrderLine[] = [];
-        const orderByProduct: Record<string, { qty: number; amount: number }> = {};
-        let orderQty = 0, orderAmount = 0;
-        for (const t of docTreatments) {
-          for (const it of (t.techOrderItems ?? [])) {
-            const price = techPriceByName.get(it.name) ?? 0;
-            const total = it.qty * price;
-            orderList.push({ date: t.date, productName: it.name, qty: it.qty, unitPrice: price, totalAmount: total, patient: t.patient });
-            orderQty += it.qty;
-            orderAmount += total;
-            const agg = orderByProduct[it.name] ?? { qty: 0, amount: 0 };
-            agg.qty += it.qty; agg.amount += total;
-            orderByProduct[it.name] = agg;
-          }
-        }
-        const orders = { count: orderQty, amount: orderAmount, list: orderList, byProduct: orderByProduct };
 
         // Statsionar — API, kassaga to'langan ulush asosida.
         const stat = attributeStationaryEarnings(statEarnRows, from, to, e.id, e.fullName);
@@ -289,14 +260,13 @@ export function AdminPayroll({
           techShare, techWorkCount,
           techRefBonus, techRefCount,
           baseGross, baseTax, baseProrated, total,
-          orders,
           breakdown, byDate,
           stationaryRecords: stat.records,
           treatRows: treat.rows,
           techRows: tech.rows,
         };
       });
-  }, [employees, payments, stationaryIds, serviceByName, shareFor, labCtx, payroll, from, to, period, query, treatments, techPriceByName, statEarnRows, labTests, nurseJobs, allStaff, attendance]);
+  }, [employees, payments, stationaryIds, serviceByName, shareFor, labCtx, payroll, from, to, period, query, treatments, statEarnRows, labTests, nurseJobs, allStaff, attendance]);
 
   const serviceRows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -333,18 +303,23 @@ export function AdminPayroll({
       });
   }, [employees, payroll, attendance, from, to, query, period, anchor, labTests, serviceByName, shareFor, labCtx, nurseJobs, payments]);
 
+  // Har bir xodimga biriktirilgan (katalogda mavjud) xizmatlar soni.
+  const assignedCount = useMemo(() => {
+    const ids = new Set(services.map((x) => x.id));
+    const m = new Map<string, number>();
+    for (const a of assignments) if (ids.has(a.serviceId)) m.set(a.employeeId, (m.get(a.employeeId) ?? 0) + 1);
+    return m;
+  }, [services, assignments]);
   const medTotals = useMemo(() => medicalRows.reduce((a, r) => ({
     base: a.base + r.baseProrated,
     baseGross: a.baseGross + r.baseGross,
     baseTax: a.baseTax + r.baseTax,
     revenue: a.revenue + r.revenue,
     share: a.share + r.shareAmount + r.stat.total + r.labBonus + r.labWork + r.nurseAmount + r.techShare + (r.techRefBonus ?? 0),
-    orders: a.orders + r.orders.amount,
-    ordersCount: a.ordersCount + r.orders.count,
     total: a.total + r.total,
     count: a.count + r.serviceCount,
     staff: a.staff + 1,
-  }), { base: 0, baseGross: 0, baseTax: 0, revenue: 0, share: 0, orders: 0, ordersCount: 0, total: 0, count: 0, staff: 0 }),
+  }), { base: 0, baseGross: 0, baseTax: 0, revenue: 0, share: 0, total: 0, count: 0, staff: 0 }),
   [medicalRows]);
 
   const svcTotals = useMemo(() => serviceRows.reduce((a, r) => ({
@@ -360,8 +335,8 @@ export function AdminPayroll({
   const medTotalPages = Math.max(1, Math.ceil(medicalRows.length / pageSize));
   const medPageSafe = Math.min(medPage, medTotalPages);
   const medPageRows = useMemo(
-    () => medicalRows.slice((medPageSafe - 1) * pageSize, medPageSafe * pageSize),
-    [medicalRows, medPageSafe, pageSize]
+    () => (allStaff ? medicalRows.slice((medPageSafe - 1) * pageSize, medPageSafe * pageSize) : medicalRows),
+    [medicalRows, medPageSafe, pageSize, allStaff]
   );
 
   const periodLabel =
@@ -374,7 +349,7 @@ export function AdminPayroll({
       <div className="admin-page-head">
         <div>
           <h1>{title}</h1>
-          <p>{subtitle ?? 'Shifokorlar — bajarilgan xizmatlar va texnik buyurtmalar boʻyicha ulush. Hodimlar — davomat asosida.'}</p>
+          <p>{subtitle ?? 'Shifokorlar — xizmatlari, daromadi va ulushini boshqarish. Kunlik kassa yozuvlari Kassa sahifasida.'}</p>
         </div>
         <div className="admin-page-actions" style={{ gap: 8, flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', gap: 4 }}>
@@ -422,13 +397,6 @@ export function AdminPayroll({
           </div>
         </div>
         <div className="admin-stat-card">
-          <div className="admin-stat-icon"><Package size={18} /></div>
-          <div className="admin-stat-copy">
-            <small>Texnik buyurtmalar</small><strong>{fmtMoney(medTotals.orders)}</strong>
-            <span className="admin-stat-trend trend-up">{medTotals.ordersCount} ta buyurtma</span>
-          </div>
-        </div>
-        <div className="admin-stat-card">
           <div className="admin-stat-icon"><Calculator size={18} /></div>
           <div className="admin-stat-copy">
             <small>Umumiy toʻlov</small>
@@ -437,15 +405,6 @@ export function AdminPayroll({
           </div>
         </div>
       </div>
-
-      {!allStaff && (
-        <div style={{ display: 'flex', gap: 6, margin: '6px 0 12px' }}>
-          <button className={`admin-btn ${tab === 'medical' ? 'admin-btn-primary' : 'admin-btn-ghost'}`}
-            onClick={() => setTab('medical')}>Shifokorlar (ulush)</button>
-          <button className={`admin-btn ${tab === 'service' ? 'admin-btn-primary' : 'admin-btn-ghost'}`}
-            onClick={() => setTab('service')}>Hodimlar (davomat)</button>
-        </div>
-      )}
 
       <section className="admin-card">
         <div className="admin-card-head" style={{ gap: 12, flexWrap: 'wrap' }}>
@@ -469,11 +428,9 @@ export function AdminPayroll({
                 <tr>
                   <th style={{ width: 30 }}></th>
                   <th>{allStaff ? 'Hodim' : 'Shifokor'}</th>
-                  <th style={{ textAlign: 'center' }}>Xizmatlar</th>
-                  <th style={{ textAlign: 'right' }}>Daromad</th>
-                  <th style={{ textAlign: 'right' }}>Ulush</th>
-                  <th style={{ textAlign: 'center' }}>Tavsiya etilgan (dona)</th>
-                  <th style={{ textAlign: 'right' }}>Tavsiya summasi</th>
+                  <th style={{ textAlign: 'center' }}>{allStaff ? 'Xizmatlar' : 'Xizmatlari soni'}</th>
+                  <th style={{ textAlign: 'right' }}>{allStaff ? 'Daromad' : 'Daromad (ulushlar jami)'}</th>
+                  {allStaff && <th style={{ textAlign: 'right' }}>Ulush</th>}
                   <th style={{ textAlign: 'right' }}>Baza brutto ({period === 'yearly' ? '×12' : period === 'daily' ? '/30' : '×1'})</th>
                   <th style={{ textAlign: 'right' }}>Soliq (12%)</th>
                   <th style={{ textAlign: 'right' }}>Baza netto</th>
@@ -483,7 +440,7 @@ export function AdminPayroll({
               </thead>
               <tbody>
                 {medicalRows.length === 0 && (
-                  <tr><td colSpan={12} style={{ textAlign: 'center', padding: 24, color: '#64748b' }}>
+                  <tr><td colSpan={allStaff ? 10 : 9} style={{ textAlign: 'center', padding: 24, color: '#64748b' }}>
                     Natija yoʻq
                   </td></tr>
                 )}
@@ -500,7 +457,8 @@ export function AdminPayroll({
                           </button>
                         </td>
                         <td>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}
+                            onClick={() => setExpanded(open ? null : r.employee.id)}>
                             <div className="payroll-avatar">{r.employee.fullName.charAt(0)}</div>
                             <div>
                               <strong>{r.employee.fullName}</strong>
@@ -509,8 +467,24 @@ export function AdminPayroll({
                           </div>
                         </td>
                         <td style={{ textAlign: 'center' }}>
-                          <span className="admin-chip">{r.serviceCount}</span>
+                          <span className="admin-chip">{allStaff ? r.serviceCount : (assignedCount.get(r.employee.id) ?? 0)}</span>
                         </td>
+                        {!allStaff && (() => {
+                          const parts: Array<[string, number]> = [
+                            ['davolash ulushi', r.shareAmount], ['statsionar', r.stat.total], ["lab yo'naltirish", r.labBonus],
+                            ['lab ishi', r.labWork], ['hamshira ishi', r.nurseAmount], ['texnik ishi', r.techShare], ["texnikka yo'naltirish", r.techRefBonus ?? 0],
+                          ];
+                          const income = parts.reduce((x, [, v]) => x + v, 0);
+                          return (
+                            <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: '#16a34a', fontWeight: 600 }}>
+                              {income > 0 ? fmtMoney(income) : <span style={{ color: '#94a3b8' }}>—</span>}
+                              {parts.filter(([, v]) => v > 0).map(([k, v]) => (
+                                <div key={k} style={{ fontSize: 11, fontWeight: 500, color: '#64748b' }}>{k}: {fmtMoney(v)}</div>
+                              ))}
+                            </td>
+                          );
+                        })()}
+                        {allStaff && (<>
                         <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
                           {r.revenue > 0 ? fmtMoney(r.revenue) : <span style={{ color: '#94a3b8' }}>—</span>}
                         </td>
@@ -522,12 +496,7 @@ export function AdminPayroll({
                           {r.nurseAmount > 0 && <div style={{ fontSize: 11, fontWeight: 500, color: '#64748b' }}>hamshira ishi: {fmtMoney(r.nurseAmount)}</div>}
                           {r.techShare > 0 && <div style={{ fontSize: 11, fontWeight: 500, color: '#64748b' }}>texnik ishi: {fmtMoney(r.techShare)}</div>}
                         </td>
-                        <td style={{ textAlign: 'center' }}>
-                          <span className="admin-chip">{r.orders.count}</span>
-                        </td>
-                        <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
-                          {r.orders.amount > 0 ? fmtMoney(r.orders.amount) : <span style={{ color: '#94a3b8' }}>—</span>}
-                        </td>
+                        </>)}
                         <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
                           {r.baseGross > 0 ? fmtMoney(r.baseGross, r.cur) : <span style={{ color: '#94a3b8' }}>belg. emas</span>}
                         </td>
@@ -550,15 +519,17 @@ export function AdminPayroll({
                       {open && (
                         <tr>
                           <td></td>
-                          <td colSpan={11} style={{ background: '#f8fafc', padding: 12 }}>
-                            <DoctorDetail
-                              byDate={r.byDate}
-                              breakdown={r.breakdown}
-                              orders={r.orders.list}
-                              ordersByProduct={r.orders.byProduct}
-                              stationaryRecords={r.stationaryRecords}
-                              employeeName={r.employee.fullName}
-                            />
+                          <td colSpan={allStaff ? 9 : 8} style={{ background: '#f8fafc', padding: 12 }}>
+                            {allStaff ? (
+                              <DoctorDetail
+                                byDate={r.byDate}
+                                breakdown={r.breakdown}
+                                stationaryRecords={r.stationaryRecords}
+                                employeeName={r.employee.fullName}
+                              />
+                            ) : (
+                              <DoctorServices employeeId={r.employee.id} employeeName={r.employee.fullName} />
+                            )}
                           </td>
                         </tr>
                       )}
@@ -571,11 +542,9 @@ export function AdminPayroll({
                   <tr style={{ fontWeight: 700, background: '#f1f5f9' }}>
                     <td></td>
                     <td>Jami</td>
-                    <td style={{ textAlign: 'center' }}>{medTotals.count}</td>
-                    <td style={{ textAlign: 'right' }}>{fmtMoney(medTotals.revenue)}</td>
+                    <td style={{ textAlign: 'center' }}>{allStaff ? medTotals.count : medicalRows.reduce((a, r) => a + (assignedCount.get(r.employee.id) ?? 0), 0)}</td>
+                    {allStaff && <td style={{ textAlign: 'right' }}>{fmtMoney(medTotals.revenue)}</td>}
                     <td style={{ textAlign: 'right', color: '#16a34a' }}>{fmtMoney(medTotals.share)}</td>
-                    <td style={{ textAlign: 'center' }}>{medTotals.ordersCount}</td>
-                    <td style={{ textAlign: 'right' }}>{fmtMoney(medTotals.orders)}</td>
                     <td style={{ textAlign: 'right' }}>{fmtMoney(medTotals.baseGross)}</td>
                     <td style={{ textAlign: 'right', color: '#64748b' }}>{fmtMoney(medTotals.baseTax)}</td>
                     <td style={{ textAlign: 'right' }}>{fmtMoney(medTotals.base)}</td>
@@ -585,7 +554,7 @@ export function AdminPayroll({
                 </tfoot>
               )}
             </table>
-            {medicalRows.length > 0 && (
+            {allStaff && medicalRows.length > 0 && (
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 4px', flexWrap: 'wrap' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#475569' }}>
                   <span>Qatorlar:</span>
@@ -697,6 +666,7 @@ export function AdminPayroll({
             employeeName={emp.fullName}
             isTech={emp.role === 'texnik' || emp.position === 'Texnik xodim'}
             labBonusDefault={defaultLabBonus(emp.role)}
+            employeeId={emp.id}
             entry={payroll[emp.id]}
             onClose={() => setEditing(null)}
             onSave={(data) => { upsertEntry({ employeeId: emp.id, ...data }); setEditing(null); }}
@@ -724,19 +694,73 @@ type StatDetailRow = {
   earnedAttending?: number;
   earnedReferrer?: number;
 };
+/** Shifokorga biriktirilgan xizmatlar: nomi, narxi, ulushi (%) va bitta xizmatdan oladigan ulush summasi. Kassa yozuvlari bu yerda ko'rsatilmaydi. */
+function DoctorServices({ employeeId, employeeName }: { employeeId: string; employeeName: string }) {
+  const services = useServices();
+  const assignments = useAssignments();
+  const rows = useMemo(() => {
+    const byId = new Map(services.map((s) => [s.id, s]));
+    return assignments
+      .filter((a) => a.employeeId === employeeId)
+      .map((a) => {
+        const svc = byId.get(a.serviceId);
+        const price = servicePriceSom(svc as any);
+        const pct = Number(a.doctorShare ?? 0);
+        return { id: a.serviceId, name: svc?.name ?? '—', price, pct, share: Math.round((price * pct) / 100) };
+      })
+      .filter((r) => r.name !== '—')
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [services, assignments, employeeId]);
+  const labRate = getRate(employeeId, 'lab');
+  const statRate = getRate(employeeId, 'stat');
+  const rateTxt = (r: Rate | undefined) => !r ? "qat'iy 50 000 so'm (standart)" : r.mode === 'percent' ? `${r.value}% (kassa to'lovidan)` : `${fmtMoney(r.value)} (qat'iy)`;
+  return (
+    <div>
+      <div style={{ fontWeight: 700, marginBottom: 6 }}>{employeeName} — xizmatlari va ulushlari ({rows.length} ta)</div>
+      <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', fontSize: 12, color: '#475569', marginBottom: 8 }}>
+        <span>Laboratoriyaga yo'naltirish: <b>{rateTxt(labRate)}</b></span>
+        <span>Statsionarga yo'naltirish: <b>{statRate ? (statRate.mode === 'percent' ? `${statRate.value}% (statsionar jami summasidan)` : `${fmtMoney(statRate.value)} (qat'iy)`) : "qat'iy 50 000 so'm (standart)"}</b></span>
+      </div>
+      {rows.length === 0 ? (
+        <div style={{ color: '#64748b', fontSize: 13 }}>Bu shifokorga xizmat biriktirilmagan.</div>
+      ) : (
+        <table className="admin-table">
+          <thead>
+            <tr>
+              <th style={{ width: 44 }}>№</th>
+              <th>Xizmat nomi</th>
+              <th style={{ textAlign: 'right' }}>Narxi</th>
+              <th style={{ textAlign: 'right' }}>Ulushi</th>
+              <th style={{ textAlign: 'right' }}>Bitta xizmatdan oladi</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={r.id}>
+                <td style={{ color: '#64748b' }}>{i + 1}</td>
+                <td>{r.name}</td>
+                <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{fmtMoney(r.price)}</td>
+                <td style={{ textAlign: 'right' }}>{r.pct}%</td>
+                <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: '#16a34a', fontWeight: 600 }}>{fmtMoney(r.share)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
 function DoctorDetail({
-  byDate, breakdown, orders, ordersByProduct, stationaryRecords, employeeName,
+  byDate, breakdown, stationaryRecords, employeeName,
 }: {
   byDate: Record<string, { count: number; services: string[]; revenue: number; share: number }>;
   breakdown: Record<string, { count: number; revenue: number; share: number }>;
-  orders: { date: string; productName: string; qty: number; unitPrice: number; totalAmount: number; patient?: string }[];
-  ordersByProduct: Record<string, { qty: number; amount: number }>;
   stationaryRecords?: StatDetailRow[];
   employeeName?: string;
 }) {
   const dates = Object.keys(byDate).sort();
   const svcNames = Object.keys(breakdown).sort();
-  const productNames = Object.keys(ordersByProduct).sort();
 
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))', gap: 12 }}>
@@ -777,54 +801,6 @@ function DoctorDetail({
                   <td style={{ textAlign: 'center' }}>{breakdown[n].count}</td>
                   <td style={{ textAlign: 'right' }}>{fmtMoney(breakdown[n].revenue)}</td>
                   <td style={{ textAlign: 'right', color: '#16a34a' }}>{fmtMoney(breakdown[n].share)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
-
-      <div>
-        <div style={{ fontWeight: 600, marginBottom: 6 }}>Tavsiya etilgan texnik buyurtmalar (mahsulot bo'yicha)</div>
-        {productNames.length === 0 ? <div style={{ color: '#94a3b8' }}>Tavsiyalar yoʻq</div> : (
-          <table className="admin-table" style={{ fontSize: 13 }}>
-            <thead>
-              <tr><th>Mahsulot</th>
-                <th style={{ textAlign: 'center' }}>Soni</th>
-                <th style={{ textAlign: 'right' }}>Jami summa</th></tr>
-            </thead>
-            <tbody>
-              {productNames.map((n) => (
-                <tr key={n}>
-                  <td>{n}</td>
-                  <td style={{ textAlign: 'center' }}>{ordersByProduct[n].qty}</td>
-                  <td style={{ textAlign: 'right' }}>{fmtMoney(ordersByProduct[n].amount)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
-
-      <div style={{ gridColumn: '1 / -1' }}>
-        <div style={{ fontWeight: 600, marginBottom: 6 }}>Tavsiyalar — batafsil (davolash yozuvi)</div>
-        {orders.length === 0 ? <div style={{ color: '#94a3b8' }}>Yozuvlar yoʻq</div> : (
-          <table className="admin-table" style={{ fontSize: 13 }}>
-            <thead>
-              <tr><th>Sana</th><th>Bemor</th><th>Mahsulot</th>
-                <th style={{ textAlign: 'center' }}>Soni</th>
-                <th style={{ textAlign: 'right' }}>Dona narxi</th>
-                <th style={{ textAlign: 'right' }}>Summa</th></tr>
-            </thead>
-            <tbody>
-              {orders.map((o, i) => (
-                <tr key={i}>
-                  <td>{o.date}</td>
-                  <td>{o.patient ?? '—'}</td>
-                  <td>{o.productName}</td>
-                  <td style={{ textAlign: 'center' }}>{o.qty}</td>
-                  <td style={{ textAlign: 'right' }}>{fmtMoney(o.unitPrice)}</td>
-                  <td style={{ textAlign: 'right', fontWeight: 600 }}>{fmtMoney(o.totalAmount)}</td>
                 </tr>
               ))}
             </tbody>
@@ -893,9 +869,10 @@ function DoctorDetail({
 }
 
 export function SalaryModal({
-  employeeName, isTech = false, labBonusDefault = DEFAULT_LAB_BONUS, entry, onClose, onSave,
+  employeeName, employeeId, isTech = false, labBonusDefault = DEFAULT_LAB_BONUS, entry, onClose, onSave,
 }: {
   employeeName: string;
+  employeeId?: string;
   labBonusDefault?: number;
   isTech?: boolean;
   entry: PayrollEntry | undefined;
@@ -907,9 +884,23 @@ export function SalaryModal({
   const [labBonus, setLabBonus] = useState<number>(entry?.labBonus ?? labBonusDefault);
   const [techBonus, setTechBonus] = useState<number>(entry?.techBonus ?? 0);
   const [note, setNote] = useState(entry?.note ?? '');
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
+  const rateInit = (k: 'lab' | 'stat') => { const r = employeeId ? getRate(employeeId, k) : undefined; return { mode: (r?.mode ?? '') as RateMode | '', value: r ? String(r.value) : '' }; };
+  const [labRate, setLabRate] = useState(() => rateInit('lab'));
+  const [statRate, setStatRate] = useState(() => rateInit('stat'));
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
+    // Yo'naltirish ulushlari — faqat admin (mode bo'sh = sozlanmagan, standart qiymat).
+    if (isAdmin && employeeId) {
+      const toRate = (x: { mode: RateMode | ''; value: string }): Rate | undefined => {
+        const n = Number(x.value.trim().replace(',', '.'));
+        return x.mode && x.value.trim() !== '' && Number.isFinite(n) && n >= 0 ? { mode: x.mode, value: x.mode === 'percent' ? Math.min(100, n) : Math.round(n) } : undefined;
+      };
+      void saveRate(employeeId, 'lab', toRate(labRate));
+      void saveRate(employeeId, 'stat', toRate(statRate));
+    }
     onSave({ baseSalary: Number(baseSalary) || 0, currency, labBonus: Number(labBonus) || 0, techBonus: Number(techBonus) || 0, note: note.trim() || undefined });
   };
 
@@ -937,9 +928,31 @@ export function SalaryModal({
               </select>
             </label>
           </div>
+          {!isTech && isAdmin && ([
+            ['Laboratoriyaga yo\'naltirish ulushi', labRate, setLabRate, 'kassa to\'lovidan'],
+            ['Statsionarga yo\'naltirish ulushi', statRate, setStatRate, 'statsionar jami summasidan'],
+          ] as const).map(([label, val, set, base]) => (
+            <div key={label} className="appt-modal-row">
+              <label>
+                <span>{label}</span>
+                <select value={val.mode} onChange={(e) => set({ ...val, mode: e.target.value as RateMode | '' })}>
+                  <option value="">Standart (qat'iy 50 000)</option>
+                  <option value="fixed">Qat'iy summa (so'm)</option>
+                  <option value="percent">Foiz (%) — {base}</option>
+                </select>
+              </label>
+              {val.mode && (
+                <label style={{ maxWidth: 150 }}>
+                  <span>{val.mode === 'percent' ? 'Foiz, %' : "Summa, so'm"}</span>
+                  <input type="number" min={0} max={val.mode === 'percent' ? 100 : undefined} step={val.mode === 'percent' ? 0.5 : 1000}
+                    value={val.value} onChange={(e) => set({ ...val, value: e.target.value })} />
+                </label>
+              )}
+            </div>
+          ))}
           {!isTech && (
             <label>
-              <span>Laboratoriyaga yo'naltirish bonusi — shifokor (har bemor uchun, so'm)</span>
+              <span>Standart lab bonus — har bir to'langan yo'naltirish uchun, so'm (yuqorida sozlanmagan bo'lsa)</span>
               <input type="number" min={0} value={labBonus} onChange={(e) => setLabBonus(Number(e.target.value))} placeholder={`Masalan: ${labBonusDefault}`} />
               {(entry?.labBonus === undefined || entry?.labBonus === null) && (
                 <small style={{ color: '#b45309', fontSize: 11, display: 'block', marginTop: 4 }}>

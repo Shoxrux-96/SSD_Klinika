@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { BedDouble, CheckCircle2, Edit, Eye, FolderOpen, Plus, Save, Search, Trash2, X } from 'lucide-react';
 import { CalendarField } from '../../components/ui/CalendarField';
 import { useEmployees, usePatients, useServices, useServiceCategories } from '../store';
@@ -11,6 +11,7 @@ import {
   useStationary, useStationaryDailyFee, setStationaryDailyFee, useStationaryRooms, setStationaryRooms, roomPrice, type StationaryTreatment,
 } from '../stationaryStore';
 import { useNurseServices } from '../nurseStore';
+import { statReferrerAmount } from '../referralRates';
 import {
   useNurseAssignments, addNurseAssignment, removeNurseAssignment, updateNurseAssignment,
 } from '../nurseAssignmentsStore';
@@ -184,12 +185,23 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false, actionSlot 
     return patients.filter((p) => !p.archived && p.fullName.toLowerCase().includes(needle)).slice(0, 6);
   }, [patients, patientQ]);
 
+  // Yo'naltirgan summa: xodimga belgilangan qoida (qat'iy yoki foiz) bo'yicha avtomatik;
+  // admin qo'lda o'zgartirsa — shu qiymat qoladi.
+  const refManual = useRef(false);
+  function withAutoRef(f: FormState): FormState {
+    if (refManual.current) return f;
+    const refId = employees.find((e) => e.fullName === f.referrerName)?.id;
+    const total = (Number(f.days) || 0) * roomPrice(f.roomNo, rooms, dailyFee);
+    return { ...f, referrerAmount: String(statReferrerAmount(refId, total)) };
+  }
   function openCreate() {
+    refManual.current = false;
     setErr('');
     setPatientQ('');
     setModal(emptyForm());
   }
   function openEdit(r: StationaryTreatment) {
+    refManual.current = true; // saqlangan summa o'zgarmasin
     setErr('');
     setPatientQ(r.patientName);
     setModal({
@@ -230,7 +242,7 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false, actionSlot 
     const end = next.dischargeDate || todayIso();
     const d = daysBetween(next.admitDate, end);
     if (d > 0) next.days = String(d);
-    setModal(next);
+    setModal(withAutoRef(next));
   }
 
   // Majburiy maydonlar — barchasi to'ldirilmaguncha saqlab bo'lmaydi
@@ -449,7 +461,7 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false, actionSlot 
                 </label>
                 <label className="tw-label">
                   <span>Yo'naltirgan shifokor <b className="stat-req">*</b></span>
-                  <select value={modal.referrerName} onChange={(e) => setModal({ ...modal, referrerName: e.target.value })}>
+                  <select value={modal.referrerName} onChange={(e) => setModal(withAutoRef({ ...modal, referrerName: e.target.value }))}>
                     <option value="">— Tanlang —</option>
                     {doctors.map((d) => <option key={d} value={d}>{d}</option>)}
                     {modal.referrerName && !doctors.includes(modal.referrerName) && (
@@ -506,7 +518,7 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false, actionSlot 
                 </label>
                 <label className="tw-label" style={{ maxWidth: 240 }}>
                   <span>Xona</span>
-                  <select value={modal.roomNo} onChange={(e) => setModal({ ...modal, roomNo: e.target.value })}>
+                  <select value={modal.roomNo} onChange={(e) => setModal(withAutoRef({ ...modal, roomNo: e.target.value }))}>
                     <option value="">Xonasiz — {som(dailyFee)}</option>
                     {rooms.map((r) => <option key={r.name} value={r.name}>{r.name} — {som(r.price)}</option>)}
                     {modal.roomNo && !rooms.some((r) => r.name === modal.roomNo) && <option value={modal.roomNo}>{modal.roomNo}</option>}
@@ -554,7 +566,7 @@ export function StationaryTreatments({ onlyDoctor, readOnly = false, actionSlot 
                     </label>
                     <label className="tw-label">
                       <span>Yo'naltirganga (so'm)</span>
-                      <input type="number" min={0} value={modal.referrerAmount} onChange={(e) => setModal({ ...modal, referrerAmount: e.target.value })} />
+                      <input type="number" min={0} value={modal.referrerAmount} onChange={(e) => { refManual.current = true; setModal({ ...modal, referrerAmount: e.target.value }); }} />
                     </label>
                   </>)}
                 </div>

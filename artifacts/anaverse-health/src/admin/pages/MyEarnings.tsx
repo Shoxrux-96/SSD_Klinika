@@ -7,7 +7,7 @@ import { useStationaryEarnings, attributeStationaryEarnings, type StationaryEarn
 import { usePaymentRows } from '../paymentsStore';
 import {
   treatShareFromPayments, techShareFromPayments, labWorkEarnings, nurseEarnings,
-  labReferralBonus, techReferralBonus, defaultLabBonus, makeLabContext } from '../earnings';
+  labReferralBonus, techReferralBonus, defaultLabBonus, makeLabContext, getLabRefPct } from '../earnings';
 import { useNurseJobs } from '../nurseStore';
 import { usePayroll } from './AdminPayroll';
 import { useAttendance, salaryInRange, INCOME_TAX } from '../attendanceStore';
@@ -206,8 +206,8 @@ function StaffEarnings() {
         key: `lr:${r.id}`,
         date: r.date, kind: 'Lab yo\'naltirish bonusi', tone: 'violet',
         patient: r.patientName || '—', detail: r.testType,
-        meta: r.laborant ? `laborant: ${r.laborant}` : undefined,
-        amount: labBonusPer,
+        meta: (r.paid && getLabRefPct(me.id) != null) ? `${som(r.paid)} \u00d7 ${getLabRefPct(me.id)}%` : (r.laborant ? `laborant: ${r.laborant}` : undefined),
+        amount: r.share,
       });
     }
     for (const r of lab.rows) {
@@ -326,7 +326,7 @@ function StaffEarnings() {
         <div className="me-card">
           <div className="me-ic" style={{ background: '#f5f3ff', color: '#7c3aed' }}><FlaskConical size={18} /></div>
           <div><small>Laboratoriyaga yo'naltirishlar</small><strong>{som(d.labBonus)}</strong>
-            <span><b>{d.labRows.length}</b> ta{d.labBonusPer > 0 ? ` × ${som(d.labBonusPer)}` : ''}</span></div>
+            <span><b>{d.labRows.length}</b> ta{getLabRefPct(me.id) != null ? ` · ${getLabRefPct(me.id)}%` : (d.labBonusPer > 0 ? ` × ${som(d.labBonusPer)}` : '')}</span></div>
         </div>
         </>)}
         {d.labWorkRows.length > 0 && (

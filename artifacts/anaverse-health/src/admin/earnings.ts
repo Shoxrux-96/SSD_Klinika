@@ -362,60 +362,56 @@ export function labWorkEarnings(
 /* 4) LAB YO'NALTIRISH BONUSI (shifokor uchun)                         */
 /* ------------------------------------------------------------------ */
 
-export type LabRefRow = { id: string; date: string; patientName: string; testType: string; status: string; laborant?: string };
+export type LabRefRow = { id: string; date: string; patientName: string; testType: string; status: string; laborant?: string; paid?: number; share: number };
+
+import { getRate } from './referralRates';
+/** Xodimda lab yo'naltirish FOIZI belgilangan bo'lsa shu foiz, aks holda null. */
+export const getLabRefPct = (empId: string): number | null => {
+  const r = getRate(empId, 'lab');
+  return r?.mode === 'percent' ? r.value : null;
+};
 
 /**
- * Shifokorning laboratoriyaga yo'naltirishlari: soni × admin belgilagan bonus.
- *
- * Yangi oqim (`ref` berilsa): bitta yo'naltirish = davolash yozuvidagi bitta laboratoriya
- * yozuvi (kind 'lab_referral'), necha tahlil bo'lishidan qat'i nazar BITTA bonus. Bonus
- * kassada to'langandan keyin, birinchi to'lov sanasida hisoblanadi (to'lanmagan yo'naltirish
- * uchun bonus yo'q). Eski lab natijalari (labDoctor) ham sanaladi, ammo shu bemorga shu kuni
- * yo'naltirish yozuvi bo'lsa — takror sanalmaydi.
+ * Shifokorning laboratoriyaga yo'naltirishlari (faqat KASSAGA TO'LANGAN yo'naltirishlar).
+ *  - xodimga foiz belgilangan bo'lsa: davr ichida tushgan to'lovning shu foizi;
+ *  - qat'iy summa belgilangan bo'lsa: har bir yo'naltirish uchun shu summa;
+ *  - belgilanmagan bo'lsa: "Oylik baza"dagi qat'iy `bonusPer` (standart 50 000).
+ * To'lov bilan bog'lanmagan eski lab natijalari (labDoctor) ENDI hisoblanmaydi.
  */
 export function labReferralBonus(
-  labTests: LabTestRecord[], from: string, to: string, empId: string, empName: string, bonusPer: number,
+  _labTests: LabTestRecord[], from: string, to: string, empId: string, empName: string, bonusPer: number,
   ref?: { treatments: Array<any>; payments: Payment[] },
 ): { total: number; count: number; rows: LabRefRow[] } {
   const rows: LabRefRow[] = [];
-  const refKeys = new Set<string>();
   if (ref) {
-    const firstPaid = new Map<string, number>();
+    const rate = getRate(empId, 'lab');
+    const pct = rate?.mode === 'percent' ? rate.value : null;
+    const fixedAmt = rate?.mode === 'fixed' ? rate.value : (Number(bonusPer) || 0);
+    const paidIn = new Map<string, { sum: number; last: string }>();
     for (const p of ref.payments) {
       if (!p.treatmentId) continue;
-      const cur = firstPaid.get(p.treatmentId);
-      if (cur === undefined || p.date < cur) firstPaid.set(p.treatmentId, p.date);
+      const d = paymentYmd(p.date);
+      if (!inRange(d, from, to)) continue;
+      const cur = paidIn.get(p.treatmentId) ?? { sum: 0, last: d };
+      cur.sum += Number(p.total) || 0;
+      if (d > cur.last) cur.last = d;
+      paidIn.set(p.treatmentId, cur);
     }
     for (const t of ref.treatments) {
       if (t.kind !== 'lab_referral' || t.cancelled) continue;
-      refKeys.add(`${t.patientId ?? t.patient}|${t.date}`);
       if (t.referredById !== empId && t.referredBy !== empName) continue;
-      const paidAt = firstPaid.get(t.id);
-      if (paidAt === undefined) continue;
-      const d = paymentYmd(paidAt);
-      if (!inRange(d, from, to)) continue;
+      const pd = paidIn.get(t.id);
+      if (!pd || pd.sum <= 0) continue;
       rows.push({
-        id: t.id, date: d, patientName: t.patient ?? '',
+        id: t.id, date: pd.last, patientName: t.patient ?? '',
         testType: (Array.isArray(t.services) ? t.services : [t.service]).filter(Boolean).join(', '),
         status: t.status ?? '', laborant: t.doctor,
+        paid: pd.sum, share: pct != null ? (pd.sum * pct) / 100 : fixedAmt,
       });
     }
   }
-  const refIds = new Set((ref?.treatments ?? []).filter((t) => t.kind === 'lab_referral').map((t) => t.id));
-  for (const l of labTests as any[]) {
-    if (l.treatmentId && refIds.has(l.treatmentId)) continue; // yo'naltirish bonusi yuqorida sanalgan
-    const who = l.labDoctor;
-    if (!who || (who !== empId && who !== empName)) continue;
-    const d = labTestDate(l);
-    if (!inRange(d, from, to)) continue;
-    if (refKeys.has(`${l.patientId ?? l.patientName}|${d}`)) continue;
-    rows.push({
-      id: l.id, date: d as string, patientName: l.patientName ?? '',
-      testType: l.testType, status: l.status, laborant: l.laborant,
-    });
-  }
   rows.sort((a, b) => b.date.localeCompare(a.date));
-  return { total: rows.length * (Number(bonusPer) || 0), count: rows.length, rows };
+  return { total: rows.reduce((s, r) => s + r.share, 0), count: rows.length, rows };
 }
 
 /* ------------------------------------------------------------------ */
