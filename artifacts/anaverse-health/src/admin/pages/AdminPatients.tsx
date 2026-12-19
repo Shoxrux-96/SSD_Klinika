@@ -1059,9 +1059,9 @@ type SectionKey = 'services' | 'complaints' | 'diagnoses' | 'advice' | 'labResul
 type SectionDef = { key: SectionKey; label: string; icon: typeof Heart; color: string; source: string };
 
 const SECTION_DEFS: SectionDef[] = [
+  { key: 'complaints',    label: 'Shikoyat',                icon: Heart,         color: '#dc2626', source: 'Davolash tarixi' },
+  { key: 'diagnoses',     label: 'Tashxis',                 icon: Stethoscope,   color: '#2563eb', source: 'Davolash tarixi' },
   { key: 'services',      label: 'Bajarilgan xizmatlar',    icon: Activity,      color: '#0d9488', source: 'Davolash tarixi' },
-  { key: 'complaints',    label: 'Shikoyatlar',             icon: Heart,         color: '#dc2626', source: 'Davolash tarixi' },
-  { key: 'diagnoses',     label: 'Tashxislar',              icon: Stethoscope,   color: '#2563eb', source: 'Davolash tarixi' },
   { key: 'advice',        label: 'Maslahatlar',             icon: ClipboardList, color: '#059669', source: 'Davolash tarixi' },
   { key: 'labResults',    label: 'Laboratoriya natijalari', icon: FlaskConical,  color: '#9333ea', source: 'Laboratoriya' },
   { key: 'treatments',    label: 'Davolash usullari',       icon: Activity,      color: '#f97316', source: 'Davolash tarixi' },
@@ -1177,11 +1177,24 @@ export function MedicalCardModal({ patient, onClose }: { patient: Patient; onClo
     return Array.from(byDate.values()).sort((a, b) => b.date.localeCompare(a.date));
   }, [patient.id, patient.fullName, patient.jshshir, treatments, prescriptions, labTests, stationary, employees]);
 
+  // Har bir ko'rik uchun alohida: shikoyat/tashxis. Bir sanada bir nechta shifokor ko'rigi bo'lsa — "Shifokor: matn".
+  // Yozilmagan bo'lsa ham bo'lim ko'rsatiladi ("Kiritilmagan"), chunki har ko'rikda bo'lishi kerak.
+  const perVisit = (b: VisitBundle, pick: (t: Treatment) => string | undefined) => {
+    const visits = b.treatments.filter((t) => (t as any).kind !== 'lab_referral');
+    if (visits.length === 0) return 'Kiritilmagan';
+    const multi = visits.length > 1;
+    return visits.map((t) => {
+      const txt = (pick(t) ?? '').trim() || 'Kiritilmagan';
+      const doc = nameOf(trDoctorLabel(t));
+      return multi && doc ? `${doc}: ${txt}` : txt;
+    }).join('\n');
+  };
+
   const sectionsFor = (b: VisitBundle): Record<SectionKey, string> => ({
     services:      joinUniq(b.treatments.map((t) => trServiceLabel(t))),
     stationary:    b.stationary.map((st) => `${formatYmd(st.admitDate)} → ${st.dischargeDate ? formatYmd(st.dischargeDate) : 'hali yotibdi'} · ${st.days} kun${st.roomNo ? ` · ${st.roomNo}` : ''}${st.department ? ` · ${st.department}` : ''}${st.diagnosis ? `\nTashxis: ${st.diagnosis}` : ''}${st.doctorName ? `\nShifokor: ${st.doctorName}` : ''}`).join('\n\n'),
-    complaints:    joinUniq(b.treatments.map((t) => t.complaints ?? '')),
-    diagnoses:     joinUniq(b.treatments.map((t) => t.diagnosis)),
+    complaints:    perVisit(b, (t) => t.complaints),
+    diagnoses:     perVisit(b, (t) => t.diagnosis),
     advice:        joinUniq(b.treatments.map((t) => t.advice ?? '')),
     treatments:    joinUniq(b.treatments.map((t) => t.methods ?? '')),
     labResults:    formatLabResults(b.labTests, nameOf),
